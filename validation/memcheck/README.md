@@ -24,6 +24,15 @@ g++ -std=c++17 -O2 -g -DREPS=9 -Icore/include validation/memcheck/memcheck_capi.
 valgrind --error-exitcode=9 --leak-check=full --track-origins=yes ./memcheck_vg
 ```
 
+`memcheck_capi` takes minutes to hours in one process. Its parts can run as separate processes: `./memcheck k` runs only repetition
+`k` (0 to 35), `./memcheck fixed` only the invalid input and the random forests, for example
+
+```sh
+{ echo fixed; seq 0 35; } | xargs -P "$(nproc)" -I{} ./memcheck {}
+```
+
+The exit status is 1 if an invalid input was accepted.
+
 A clean run prints the number of calls and `invalid inputs refused 1157 of 1157` (`memcheck_capi`) or `95 of 95` (`memcheck_support`), with no sanitizer
 report and, for valgrind, `ERROR SUMMARY: 0 errors` and no leaks. Non-zero return codes in the
 count are expected: they are invalid combinations (for example an AFT form of a family that has

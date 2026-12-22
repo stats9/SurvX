@@ -1,5 +1,6 @@
 # Memory and undefined-behaviour check of the C++ core (validation/memcheck): AddressSanitizer + UBSan
-# with gcc, UBSan with clang (trap mode), valgrind (fewer repetitions). Any report fails the run.
+# with gcc, UBSan with clang (trap mode), valgrind (fewer repetitions). Any report, and any invalid input that is
+# accepted, fails the run. The repetitions of memcheck_capi run as separate processes, one per processor.
 # The core sources are those vendored in python/core_vendor (identical to r/src/survcore).
 on:
   push:
@@ -10,6 +11,7 @@ name: memcheck
 
 permissions: read-all
 
+# a new push cancels the runs of older pushes still waiting or running
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -17,6 +19,7 @@ concurrency:
 jobs:
   memcheck:
     runs-on: ubuntu-latest
+    timeout-minutes: 150
     name: ${{ matrix.tool }} / ${{ matrix.program }}
     strategy:
       fail-fast: false
@@ -27,23 +30,27 @@ jobs:
       CORE: python/core_vendor
       SRC: validation/memcheck
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Install tools
         run: |
           sudo apt-get update
           sudo apt-get install -y clang valgrind
-      - name: Build and run
+      - name: Build
         run: |
           case "${{ matrix.tool }}" in
-            asan-ubsan)
-              g++ -std=c++17 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined \
-                  -fno-sanitize-recover=undefined -I$CORE/include $SRC/${{ matrix.program }}.cpp $CORE/src/*.cpp -o mc
-              ./mc ;;
-            clang-ubsan)
-              clang++ -std=c++17 -O1 -g -fsanitize=undefined -fsanitize-trap=undefined \
-                  -I$CORE/include $SRC/${{ matrix.program }}.cpp $CORE/src/*.cpp -o mc
-              ./mc ;;
-            valgrind)
-              g++ -std=c++17 -O2 -g -DREPS=9 -I$CORE/include $SRC/${{ matrix.program }}.cpp $CORE/src/*.cpp -o mc
-              valgrind --error-exitcode=9 --leak-check=full --track-origins=yes ./mc ;;
+            asan-ubsan)  CC="g++ -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined" ;;
+            clang-ubsan) CC="clang++ -O1 -fsanitize=undefined -fsanitize-trap=undefined" ;;
+            valgrind)    CC="g++ -O2 -DREPS=9" ;;
           esac
+          $CC -std=c++17 -g -I$CORE/include $SRC/${{ matrix.program }}.cpp $CORE/src/*.cpp -o mc -lpthread
+      - name: Run
+        run: |
+          run=""; last=35
+          if [ "${{ matrix.tool }}" = valgrind ]; then
+            run="valgrind -q --error-exitcode=9 --leak-check=full --errors-for-leak-kinds=definite,indirect"; last=8
+          fi
+          if [ "${{ matrix.program }}" = memcheck_capi ]; then
+            { echo fixed; seq 0 $last; } | xargs -P "$(nproc)" -I{} $run ./mc {}
+          else
+            $run ./mc
+          fi

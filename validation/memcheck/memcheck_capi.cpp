@@ -6,7 +6,9 @@
 #include "memcheck_forest.hpp"
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <random>
+#include <string>
 #include <vector>
 
 using V = std::vector<double>;
@@ -39,12 +41,19 @@ static Data make(int n, int p, int K, bool ties) {
   return d;
 }
 
-int main() {
-  sc_fit_info info;
-  #ifndef REPS
+#ifndef REPS
 #define REPS 36
 #endif
-  for (int rep = 0; rep < REPS; ++rep) {
+
+// Without arguments: the repetitions 0, ..., REPS - 1 and the fixed part (invalid input, random forests). With the argument k
+// only repetition k, with the argument "fixed" only the fixed part, so that they can run as separate processes. Every
+// repetition has its own seed: its data do not depend on which others are run. Exit status 1: an invalid input was accepted.
+int main(int argc, char** argv) {
+  sc_fit_info info;
+  const bool fixed = argc > 1 && std::string(argv[1]) == "fixed", one = argc > 1 && !fixed;
+  const int first = one ? std::atoi(argv[1]) : 0, last = fixed ? 0 : (one ? first + 1 : REPS);
+  for (int rep = first; rep < last; ++rep) {
+    rng.seed(11 + rep);
     const int n = 30 + (rep * 37) % 260, p = rep % 3, K = 1 + rep % 3;
     Data d = make(n, p, K, rep % 4 == 0);
     const double* X = p ? d.X.data() : nullptr;
@@ -610,7 +619,9 @@ int main() {
       }
     }
   }
+  if (one) { std::printf("repetition %d: calls %d (rc != 0: %d)\n", first, calls, nonzero); return 0; }
   // ---- invalid input: refused, never read or written out of bounds
+  rng.seed(10);
   int refused = 0, tried = 0;
   { const int n = 10; V t(n, 1.0), o(n); I s(n, 1); int m;
     V tneg(t); tneg[3] = -1; V tnan(t); tnan[2] = NAN;
@@ -2794,5 +2805,5 @@ int main() {
     calls += T.calls; nonzero += T.failed + T.refused; tried += T.tried; refused += T.refused;
   }
   std::printf("calls %d (rc != 0: %d), invalid inputs refused %d of %d\n", calls, nonzero, refused, tried);
-  return 0;
+  return refused == tried ? 0 : 1;
 }

@@ -407,5 +407,5 @@ int main() {
       ++tried; refused += sc_poly_predict(4, px.data(), 2, nullptr, zero4.data(), pz.data()) != 0; }
   }
   std::printf("calls %d (rc != 0: %d), invalid inputs refused %d of %d\n", calls, nonzero, refused, tried);
-  return 0;
+  return refused == tried ? 0 : 1;
 }
