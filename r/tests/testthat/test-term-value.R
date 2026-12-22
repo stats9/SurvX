@@ -1,5 +1,6 @@
 # term_value(): the value of the terms of a model (R9 step S4). The likelihood-ratio tests are checked against survival::coxph() and
 # anova(); the half chi-square test of frailty() against the frailty fit itself; the prediction block against compare_models().
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 library(survival)
 
 .tv_data <- function(n = 250, seed = 3) {

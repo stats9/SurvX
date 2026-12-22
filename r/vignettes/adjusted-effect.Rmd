@@ -57,13 +57,21 @@ plot(km(Event(years, death) ~ hormon, d), xlab = "Years", title = "Unadjusted su
 * **IPW**: weight each woman by the inverse of the probability of the treatment she received, from a treatment model;
 * **AIPTW**: combine both. It is consistent if either of the two models is right (Ozenne et al. 2020).
 
-```{r adjusted}
+```{r adjusted-code, eval = FALSE}
 fit <- cox(Event(years, death) ~ hormon + age10 + meno + size + factor(grade) + log(nodes + 1), d)
 ps <- hormon ~ age10 + meno + size + factor(grade) + log(nodes + 1)
 a <- adjusted_risk(fit, d, "hormon", times = c(5, 10), method = "all", ps_formula = ps, trim = 0.01,
                    B = 100, seed = 1)
 a
 ```
+
+```{r adjusted, echo = FALSE}
+a <- readRDS("precomputed/adjusted_effect_fit.rds")
+a
+```
+
+The models are refitted in each of the 100 bootstrap samples, which takes up to a minute; the result shown was computed
+beforehand by this code (script `precompute/adjusted_effect_fit.R`).
 
 Read three things. The **balance** of the covariates after weighting: standardised mean differences near 0 show that
 the treatment model removed the measured differences. The **agreement** of the three estimators: they rest on
@@ -88,7 +96,7 @@ covariate profile, without a model of the interaction.
 
 ```{r forest}
 cf <- causal_forest(Event(years, death) ~ age + meno + size + grade + nodes + pgr + er, d,
-                    treatment = "hormon", horizon = 10, ntree = 2000, seed = 1, rng = "core")
+                    treatment = "hormon", horizon = 10, ntree = 2000, seed = 1, rng = "core", threads = 2)
 cf
 average_effect(cf)
 ```

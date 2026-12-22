@@ -1,5 +1,6 @@
 # link_test(): Wald, likelihood ratio and score tests of the link parameter alpha of directcif() fits (Jeong & Fine 2007, sec.
 # 5; Klein & Moeschberger 2003, eq. (8.5.1)-(8.5.3); Lin & Wei 1989, sec. 1).
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 skip_if_not_installed("survival")
 
 ll_at <- function(fit, d, theta) {

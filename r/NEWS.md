@@ -3,6 +3,7 @@
 - numerical change: `predictive_bound()` with a formula meets the share given in `split`: a share that is not one over a whole number is
   taken from 20 folds (0.7 gives 70% of the data to the calibration; before, it gave 50%, and 0.3 gave 33%). Shares 0.5, 0.25, 0.2 are unchanged.
 - `term_value()` prints Wald p-values below about 1e-16 instead of 0.
+- The slow part of the vignette `adjusted-effect` is precomputed; the longest test files are not run on CRAN.
 - The vignettes were checked against their output; the scripts in `inst/` run without errors with this version
   and write to the temporary folder of the session unless `out_dir` is given (before: to the working directory).
 - `DESCRIPTION` and `inst/COPYRIGHTS` name every part of the C++ code that is ported from other software (R besides cmprsk); no result changes.

@@ -1,5 +1,6 @@
 # model_guide() (R9): the question is asked, the rows follow the rules of docs/R9_MODEL_GUIDE_DESIGN.md, the family step and the nested tests
 # are checked against parsurv() and the likelihood-ratio test, the checks against ph_test().
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 library(survival)
 
 .mg_data <- function(n = 300, seed = 11) {

@@ -1,4 +1,5 @@
 # The C++ core gives the numbers of the R code it replaced (helper-reference.R).
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 test_that("distribution functions and sample quantiles agree with R", {
   set.seed(1)

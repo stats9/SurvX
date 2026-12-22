@@ -2,6 +2,7 @@
 # option A, 2026-12-01): models that can use them are compared, models that cannot are reported with the reason and left
 # out, never fitted without them. The joint and weighted directcif() models take strata, clusters and offsets (ADR-027,
 # ADR-028).
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 cmx_data <- function(n = 200, seed = 61) {
   set.seed(seed)

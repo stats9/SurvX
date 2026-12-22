@@ -1,6 +1,7 @@
 # parsurv() with weights, robust variance, cluster(), offset(), strata() and anc (shape covariates): identities that need no
 # other package (replicated rows, shifted coefficients, closed-form means, residuals from predictions), survival::survreg, and
 # the messages of refused combinations (project rule 13).
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 skip_if_not_installed("survival")
 
 pm_data <- function(n = 400, seed = 21) {

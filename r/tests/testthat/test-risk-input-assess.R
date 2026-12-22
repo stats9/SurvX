@@ -1,4 +1,5 @@
 # risk_input() and assess(): evaluation of predicted risks from any source
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 ra_data <- function(n = 400, seed = 8) {
   set.seed(seed)

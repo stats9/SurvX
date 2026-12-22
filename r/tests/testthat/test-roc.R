@@ -1,4 +1,5 @@
 # roc_curve(): estimators, control definitions, binary outcomes, cut-offs, combinations with the model classes.
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 skip_if_not_installed("survival")
 
 roc_data <- function(n = 200, seed = 3) {

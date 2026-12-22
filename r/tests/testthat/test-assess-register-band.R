@@ -1,4 +1,5 @@
 # assess_register(), the calibration band and autoplot() of assess().
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 .rb_data <- function(n = 300, seed = 5) {
   set.seed(seed)
   x <- rnorm(n); t1 <- rexp(n, 0.2 * exp(0.5 * x)); cc <- runif(n, 0, 8)

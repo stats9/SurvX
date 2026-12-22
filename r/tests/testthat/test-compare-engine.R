@@ -1,4 +1,5 @@
 # compare_models() with sx_model() and the refit loop shared with model_scan() and assess()
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 library(survival)
 set.seed(3); n <- 300L
 d <- data.frame(x = rbinom(n, 1, .5), z = rnorm(n), id = sample(1:60, n, TRUE), grp = factor(sample(1:3, n, TRUE)))

@@ -2,6 +2,7 @@
 # core sc_par_frailty2: identity with the former path without modifiers, whole-number weights equal to replicated rows, an
 # offset equal to a fixed coefficient, the marginal likelihood (Klein 1992) evaluated independently at the estimates, and
 # predictions of a new cluster against (1 + theta H)^(-1/theta).
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 pfm_data <- function() {
   set.seed(31); C <- 80; m <- 5; n <- C * m

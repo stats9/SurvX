@@ -1,4 +1,5 @@
 # sample_size_surv() and power_surv(): closed forms written here, the example of Lakatos (1988), errors and generics.
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 test_that("Schoenfeld events and subjects equal the closed forms", {
   z <- qnorm(0.975) + qnorm(0.8)

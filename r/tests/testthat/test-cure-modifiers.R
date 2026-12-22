@@ -1,4 +1,5 @@
 # cure() with case weights, robust = TRUE and cluster() (sc_cure_fit2)
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 sim_cure_mod <- function(n = 400, seed = 7) {
   set.seed(seed)

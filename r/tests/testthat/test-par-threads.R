@@ -1,4 +1,5 @@
 # predictions of parametric csc() fits on several threads (on CRAN no more than 2)
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 many <- function(k) if (identical(Sys.getenv("NOT_CRAN"), "true")) k else 2L
 test_that("threads do not change the predictions of a parametric csc() fit or its adjusted risks", {
   set.seed(4); n <- 150; x <- rnorm(n); g <- factor(sample(c("a", "b"), n, TRUE))

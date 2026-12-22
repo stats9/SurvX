@@ -1,5 +1,6 @@
 # Group-sequential core, stage S5 (R8b): crossing probabilities, spending functions, boundaries; oracles gsDesign and rpact.
 # These packages are not in Suggests: the comparison is skipped when they are absent.
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 test_that("spending functions agree with gsDesign", {
   skip_if_not_installed("gsDesign")

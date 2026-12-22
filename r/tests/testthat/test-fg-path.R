@@ -1,4 +1,5 @@
 # Penalised Fine-Gray regression, fg_path() (Fu et al. 2017; ADR-033).
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 pen_data <- function(n = 250, seed = 2, comp = TRUE) {
   set.seed(seed)

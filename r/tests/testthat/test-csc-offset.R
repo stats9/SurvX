@@ -1,5 +1,6 @@
 # offset() and cause_offset in csc() (ADR-011, plan R3). Oracle: one survival::coxph per cause with the offset of that cause
 # (shared + cause-specific) and survfit(newdata); identities need no oracle.
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 csc_offset_data <- function(n = 260, seed = 21) {
   set.seed(seed)

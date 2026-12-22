@@ -1,4 +1,5 @@
 # Random forests (plan R8d): exact identities with the package's own estimators, known truth, reproducibility and messages.
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 .rf_data_test <- function(n = 300) {
   set.seed(1)

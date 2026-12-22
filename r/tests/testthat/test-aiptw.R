@@ -1,4 +1,5 @@
 # adjusted_risk(method = "aiptw"): augmented inverse probability of treatment weighting of the cumulative incidence
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 aiptw_data <- function(seed = 21, n = 500) {
   set.seed(seed)

@@ -1,5 +1,6 @@
 # One-standard-error ranking with the paired standard error (ADR-022): the core routine against a
 # plain-R implementation of the rule, on random fold losses with non-finite entries.
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 rank_one_se_r <- function(loss, fold_loss) {
   M <- length(loss); fin <- is.finite(loss)
   out <- list(rank = integer(M), diff = rep(NaN, M), se = rep(NaN, M), equivalent = logical(M))

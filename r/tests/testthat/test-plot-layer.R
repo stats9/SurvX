@@ -1,5 +1,6 @@
 # R9 step S8 (project rule 15 (5), (6)): every figure takes the five texts and switches its layers off without computing again;
 # the shared layer (aad-plot-layer.R) places the legend outside the data region.
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 library(survival)
 set.seed(41)
 pl_n <- 160

@@ -1,4 +1,5 @@
 # sim_describe() and report() of simulated data: every option of sim_surv() is described, with the values used.
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 sd_text <- function(x, ...) paste(as.character(sim_describe(x, ...)), collapse = " ")
 sd_flat <- function(x) gsub("\\s+", " ", sd_text(x))

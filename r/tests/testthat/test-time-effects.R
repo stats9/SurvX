@@ -1,4 +1,5 @@
 # time_effects(): screening, choice of the form, final model, predictions and output
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 te_data <- function(seed = 4, n = 400) {
   set.seed(seed)

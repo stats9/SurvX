@@ -1,4 +1,5 @@
 # gs_design(), sample_size_surv(design = ), power_surv(design = ) (R8b, stage S7); oracles rpact and gsDesign (skipped when absent).
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 test_that("events, subjects, calendar times and expected events agree with rpact", {
   skip_if_not_installed("rpact")

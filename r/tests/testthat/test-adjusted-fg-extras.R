@@ -1,6 +1,7 @@
 # adjusted_risk(), cindex() with fg() models that have weights, strata(), cluster(), offset() (plan R4 consumers).
 # compare_models(), model_scan() and cv_compare() refuse strata()/cluster()/offset() in their formulas with a clear error
 # (checked here, so that they never drop them silently).
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 afx_data <- function(n = 220, seed = 81) {
   set.seed(seed)

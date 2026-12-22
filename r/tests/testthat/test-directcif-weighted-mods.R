@@ -1,6 +1,7 @@
 # Weighted directcif() (estimation = "weighted") with delayed entry, case weights, clusters, strata, offsets, time-varying
 # effects, censoring groups and Cox models for the censoring and entry times (ADR-028): identities, the same nuisance fits as
 # fg(), refusals, and the functions that take a fit (project rule 13).
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 dwm_data <- function(n = 400, seed = 11) {
   set.seed(seed)

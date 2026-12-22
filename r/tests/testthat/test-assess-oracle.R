@@ -1,5 +1,6 @@
 # assess() with predictions from models of other packages, against riskRegression::Score (Brier score, AUC, standard errors)
 # and survival/prodlim (observed risk in calibration groups); the full study is validation/assess/oracle_assess.R
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 test_that("assess equals riskRegression::Score for predictions from riskRegression, cmprsk and survival models", {
   skip_if_not_installed("riskRegression"); skip_if_not_installed("cmprsk"); skip_if_not_installed("prodlim"); skip_if_not_installed("survival")

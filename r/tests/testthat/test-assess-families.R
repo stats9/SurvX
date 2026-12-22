@@ -1,6 +1,7 @@
 # assess() with models of further families of other packages (study: validation/assess/oracle_families.R).
 # Each block skips when the package is absent. Brier score, AUC and their standard errors are compared with
 # riskRegression::Score on the same prediction matrix; the route (direct or predict =) is checked as well.
+skip_on_cran()   # long-running file: run with NOT_CRAN=true (tools/run_tests.R does)
 
 fam_data <- function() {
   set.seed(11); n <- 300
