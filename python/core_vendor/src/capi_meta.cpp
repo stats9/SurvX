@@ -1,7 +1,7 @@
 #include "survcore/survcore.h"
 
 #ifndef SURVCORE_VERSION_STRING
-#define SURVCORE_VERSION_STRING "1.0.0"
+#define SURVCORE_VERSION_STRING "1.0.1"
 #endif
 
 const char* sc_version(void) { return SURVCORE_VERSION_STRING; }

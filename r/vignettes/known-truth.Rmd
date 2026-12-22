@@ -103,7 +103,7 @@ str(sims, max.level = 1)
 * A result holds for the mechanisms simulated, not for all data. Choose them near the real application and include
   ones that break the assumptions.
 * A method that wins on data from its own model is only shown to be consistent with itself.
-* Numbers drawn with a version before 1.0.0 may differ; record the version and the seed.
+* Numbers drawn with a version before 1.0.1 may differ; record the version and the seed.
 
 ## References
 

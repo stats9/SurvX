@@ -1,4 +1,4 @@
-# SurvX 1.0.0
+# SurvX 1.0.1
 
 - numerical change: `predictive_bound()` with a formula meets the share given in `split`: a share that is not one over a whole number is
   taken from 20 folds (0.7 gives 70% of the data to the calibration; before, it gave 50%, and 0.3 gave 33%). Shares 0.5, 0.25, 0.2 are unchanged.
@@ -904,7 +904,7 @@
 
 # SurvX 1.0.0
 
-First release on CRAN.
+First public version.
 
 * New data set `fertility`: time from marriage to a live birth or a stillbirth/abortion of 652
   women in Shiraz (Shayan, Ayatollahi and Zare 2011), a real competing risks example with many

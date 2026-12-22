@@ -4,8 +4,8 @@
 # Writes check_SurvX_report.csv, SurvX_output_examples.txt and SurvX_plots.pdf in the folder out_dir (default: the temporary
 # folder of the session; its path is printed at the end). Every block is wrapped, so that an error is recorded in the report and the script continues.
 suppressPackageStartupMessages({ library(SurvX); library(survival) })
-if (packageVersion("SurvX") < "1.0.0")
-  stop("this script needs SurvX 1.0.0 or later, but version ", packageVersion("SurvX"), " is loaded from ",
+if (packageVersion("SurvX") < "1.0.1")
+  stop("this script needs SurvX 1.0.1 or later, but version ", packageVersion("SurvX"), " is loaded from ",
        find.package("SurvX"), ".\nInstall the new tar.gz in a fresh R session (restart R first), then run the script again.")
 cat("SurvX", format(packageVersion("SurvX")), "from", find.package("SurvX"), "\n")
 out_dir <- sub("^out_dir=", "", grep("^out_dir=", commandArgs(trailingOnly = TRUE), value = TRUE))

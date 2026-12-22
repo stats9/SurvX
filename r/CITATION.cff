@@ -5,8 +5,8 @@ type: software
 authors:
   - family-names: Ezzatabadipour
     given-names: Habib
-version: 1.0.0
-date-released: 2026-11-16
+version: 1.0.1
+date-released: 2026-12-23
 license: GPL-3.0-or-later
 repository-code: "https://github.com/stats9/SurvX"
 keywords:

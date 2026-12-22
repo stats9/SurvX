@@ -1,6 +1,6 @@
 ## Resubmission
 
-This is a resubmission. In reply to the comments of the review of 2026-11-21:
+This is a resubmission, with the version number increased to 1.0.1. In reply to the comments of the review of 2026-11-21:
 
 * References in the Description field are written as `Author (year) <doi:...>`, with the year in parentheses.
 * `sx_references()` no longer writes to the console itself: it returns an object of class `SurvXReferences`
@@ -18,9 +18,18 @@ dependencies, with an S7 interface.
 
 ## Test environments and R CMD check results
 
-Local, Windows 11, R 4.6.2 (2026-12-22): `R CMD check --as-cran` gives 0 errors, 0 warnings and 1 note ("New submission"). The
-results of the other platforms (Ubuntu release and devel, macOS release, Windows, from the continuous-integration runs) are to be added
-from their runs of the resubmitted version.
+`R CMD check --as-cran` gives 0 errors, 0 warnings and 1 note ("New submission") on
+
+* Windows 11 (local), R 4.6.2;
+* Windows Server (GitHub Actions), R 4.6.2;
+* Ubuntu (GitHub Actions), R 4.6.2;
+* Ubuntu (GitHub Actions), R-devel (2026-12-20 r91124).
+
+`R CMD check` with the complete test suite, including the long-running files that are skipped on CRAN, gives no error,
+warning or note on macOS 26 (arm64), Windows and Ubuntu with R 4.6.2, and on Ubuntu with R-devel (2026-12-21 r91136).
+
+With the settings of CRAN the check takes about 9 minutes on Windows and 7 to 8 minutes on Ubuntu. The C++ core was also
+run under the address and undefined-behaviour sanitizers and under valgrind, without a report.
 
 ## Notes for the reviewers
 

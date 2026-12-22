@@ -841,7 +841,7 @@ pip install "git+https://github.com/stats9/SurvX.git#subdirectory=python"
 citation("SurvX")
 ```
 
-Ezzatabadipour, H. (2026). *SurvX: Survival, Competing Risks and Cure Regression Models*. R package version 1.0.0.
+Ezzatabadipour, H. (2026). *SurvX: Survival, Competing Risks and Cure Regression Models*. R package version 1.0.1.
 <https://github.com/stats9/SurvX>
 
 When you use the direct models, please also cite Jeong and Fine (2006, 2007). For the weighted and constrained estimators, also cite the
