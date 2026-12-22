@@ -1,0 +1,20 @@
+{
+  "name": "roc_compare",
+  "title": "Compare two ROC analyses",
+  "aliases": "roc_compare",
+  "description": "Difference of the areas under two ROC curves made by separate calls of 'roc_curve',\nwith the test of equal areas and, for binary outcomes, the permutation test of equal\ncurves.",
+  "usage": "roc_compare(\n  a,\n  b,\n  paired = NULL,\n  level = 0.95,\n  B = 2000L,\n  seed = NULL,\n  rng = c(\"R\", \"core\")\n)",
+  "arguments": {
+    "a,b": "results of 'roc_curve' with one predictor each.",
+    "paired": "'TRUE' when the two analyses are of the same subjects in the same order, 'FALSE'\nwhen the samples are independent; the default ('NULL') is 'TRUE' when both binary\noutcomes are identical.",
+    "level": "confidence level.",
+    "B": "number of permutations of the Venkatraman test (at least 100); 0 leaves the test\nout.",
+    "seed,rng": "as in 'roc_curve'."
+  },
+  "details": "*Use it when* the two curves come from different samples (two studies, two centres,\ntwo groups of subjects), or from two analyses of the same subjects. *Use something\nelse when* the markers are in one data set: give them together to 'roc_curve(list(a\n= , b = ))', which compares them directly.\n\nFor independent samples the variance of the difference is the sum of the two\nvariances; for paired analyses of a binary outcome the variance of DeLong, DeLong\nand Clarke-Pearson (1988) with the covariance of the two areas is used.\nTime-dependent analyses are compared at their common times, for independent samples\nonly, with the standard errors of the two analyses. The Venkatraman test (paired:\nVenkatraman and Begg 1996; independent: Venkatraman 2000) compares the whole curves\nand can reject when two areas are equal and the curves cross.",
+  "value": "A data frame of class 'data.frame': time, auc1, auc2, diff, se, lower, upper, p, and\nfor binary outcomes venkatraman and venkatraman_p.",
+  "references": "DeLong ER, DeLong DM, Clarke-Pearson DL (1988). _Biometrics_ 44:837-845. Venkatraman\nES, Begg CB (1996). _Biometrika_ 83:835-848. Venkatraman ES (2000). _Biometrics_\n56:1134-1138.\n\nAll references: 'sx_references(\"roc_compare\")'.",
+  "seealso": "'roc_curve'.",
+  "examples": "set.seed(1)\ny1 <- rbinom(100, 1, 0.5); x1 <- rnorm(100, y1)\ny2 <- rbinom(120, 1, 0.5); x2 <- rnorm(120, 0.5 * y2)\na <- roc_curve(x1, outcome = y1, cutoff = NULL)\nb <- roc_curve(x2, outcome = y2, cutoff = NULL)\nroc_compare(a, b, B = 200, seed = 1)",
+  "links": "roc_curve"
+}

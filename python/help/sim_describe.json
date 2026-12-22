@@ -1,0 +1,24 @@
+{
+  "name": "sim_describe",
+  "title": "Describe how a simulated data set was generated",
+  "aliases": "sim_describe",
+  "description": "Writes the complete data-generating mechanism of a result of 'sim_surv': the\ncovariate distributions, the model of every event type with the parameter values\nused, the numbered algorithm, how the stored truth was computed, the random-number\nstreams that reproduce the data, and the source of every step.\n\n*Use it when* a simulation has to be reported in a thesis or an article, checked by\na second person, or re-implemented in other software. *Use something else when* only\na short overview is wanted ('print()' or 'summary()' of the simulated data), or an\nHTML file with the data summary is wanted ('report').",
+  "usage": "sim_describe(x, format = c(\"text\", \"markdown\", \"latex\"))",
+  "arguments": {
+    "x": "a result of 'sim_surv' (class 'SurvXSim').",
+    "format": "'\"text\"' (default, plain text), '\"markdown\"' or '\"latex\"' (a fragment to be included\nin a document; it needs no package beyond the standard classes)."
+  },
+  "value": "An S7 object of class 'SurvXSimDescription'. 'print()' and 'summary()' show the text\n('summary()' the table of parameters only), 'as.character()' gives the lines of the\ntext (to be written with 'writeLines()'), and 'as.data.frame()' gives the table of\nparameters ('component', 'element', 'parameter', 'value'). The properties\n'sections', 'parameters', 'references' and 'format' hold the content.",
+  "sections": {
+    "Details": "The text is built from the evaluated arguments that 'sim_surv' stores with the data,\nnot from the unevaluated call, so values held in variables are written as numbers.\nWith 'target' the solved parameters are reported. Numbers are written with 15\nsignificant digits. An argument or element for which no description exists stops the\nfunction, so that nothing is omitted silently. The structure follows the reporting\nof data-generating mechanisms and of seeds recommended by Morris, White and Crowther\n(2019); the aims, estimands, methods and performance measures of a whole simulation\nstudy are not known to the function and are left to the user.",
+    "Interpreting the result": "A source in square brackets after a sentence is the work on which the step rests;\nthe words \"extension of the source\" mark a step that goes beyond it and was checked\nby simulation. The table of parameters is complete for the model: together with the\nalgorithm and the seeds it determines the data.",
+    "Assumptions": "The description is that of the generating mechanism, so no statistical assumption is\ninvolved. Functions supplied by the user are listed as code, and their distributions\nare not described.",
+    "Messages": "An object that is not a result of 'sim_surv' stops with a message that names its\nclass; an object made by a version that did not store the arguments stops and asks\nfor it to be created again.",
+    "Works with": "'sim_surv' (every option) and 'report'. The regression generics, 'predict()' and\n'plot()' are not defined for the description and say so.",
+    "Validation": "Tests describe a result for every option of 'sim_surv' and check that the parameter\nvalues appear ('test-sim-describe.R'). Completeness of the text: a re-implementation\nin Python from the printed description and the table of parameters alone\n('validation/simulate/reproduce_from_description.py' of the source repository)\nrebuilds the data of 66 scenarios covering the generators and options (offsets,\ncovariates on shape parameters, strata, case weights, time-varying covariates, trial\nlayout, treatment switching and hazard functions h(t,x) included) subject by subject\nwith 'rng = \"core\"': statuses, categories and clusters are equal and the times and\ncovariates agree to a relative tolerance of 1e-8. Not covered: 'rng = \"R\"'. Of a\nfunction supplied by the user the code is printed; the re-implementation translates\nit by hand. See 'vignette(\"known-truth\", package = \"SurvX\")' for the generators and\ntheir validation."
+  },
+  "references": "'sx_references(\"sim_describe\")'",
+  "seealso": "'sim_surv', 'report'",
+  "examples": "d <- sim_surv(n = 200, causes = list(baseline = \"weibull\", rate = 0.2, shape = 1.2, formula = ~ x,\n  coef = 0.5),\n              covariates = list(x = sim_normal()), censoring = cens_uniform(0, 8), seed = 1,\n                rng = \"core\")\nsim_describe(d)",
+  "links": ["sim_surv", "report"]
+}

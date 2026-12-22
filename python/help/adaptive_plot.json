@@ -1,0 +1,29 @@
+{
+  "name": "adaptive_plot",
+  "title": "Figures for the analysis of an adaptive trial",
+  "aliases": "adaptive_plot",
+  "description": "Draws the p-value function of 'adaptive_inference' (with the exact lower confidence\nbound and the median unbiased estimate marked) or the stage-wise hazard ratios of\n'adaptive_logrank' with the repeated confidence intervals. (The conditional power of\nthe second stage is drawn by 'plot()' and 'autoplot()' of the result of\n'adaptive_analysis'; the rejection region and the conditional error function by\nthose of 'adaptive_design'.)\n\n*Use it when* the results of the final analysis of an adaptive trial are to be\nshown, or when the confidence bound of 'adaptive_inference()' should be seen as the\npoint where the p-value function meets the confidence level. *Use something else\nwhen* the trial was group-sequential without adaptation ('monitor_plot'), or the\ndata frame comes from another function (the message names the functions accepted).",
+  "usage": "adaptive_plot(\n  x,\n  engine = c(\"base\", \"ggplot2\"),\n  row = 1L,\n  title = .sx_auto,\n  subtitle = .sx_auto,\n  xlab = .sx_auto,\n  ylab = .sx_auto,\n  caption = NULL,\n  legend = TRUE,\n  reference = TRUE,\n  interval = TRUE,\n  shade = TRUE,\n  ...\n)",
+  "arguments": {
+    "x": "the data frame returned by 'adaptive_inference()' called with estimates and standard\nerrors ('est1', 'se1', ...), or by 'adaptive_logrank()'.",
+    "engine": "'\"base\"' (default) or '\"ggplot2\"'; the ggplot2 engine returns an ordinary 'ggplot'\nobject that can be changed with '+'.",
+    "row": "for the p-value function: the row of 'x' (one trial) to draw; default 1.",
+    "title,subtitle,xlab,ylab": "texts of the figure: the default is the package text, a string replaces it, 'NULL'\nremoves it.",
+    "caption": "a note under the figure (a string; 'NULL', the default, for none).",
+    "legend,reference,interval,shade": "switch a layer of the figure off with 'FALSE': the legend, the reference lines, the\nerror bars and the shaded ranges (a switch has no effect where the figure has no\nsuch layer).",
+    "...": "further arguments of 'plot()' (base engine only)."
+  },
+  "value": "The base engine returns 'x' invisibly; the ggplot2 engine returns a 'ggplot' object.",
+  "sections": {
+    "Editing the figure and drawing it yourself": "The texts of the figure are arguments ('title', 'subtitle', 'xlab', 'ylab',\n'caption'; a string replaces the text of the package, 'NULL' removes it). The\nggplot2 figure ('ggplot2::autoplot()', or 'engine = \"ggplot2\"' where offered) is an\nordinary 'ggplot' object that is changed with '+', and the numbers drawn are in\n'p$data' and 'p$layers[[i]]$data'. Every base figure accepts 'xlim' and 'ylim'. See\n'SurvX-figures', also for what cannot be changed in a base figure.",
+    "Interpreting the result": "P-value function: the curve is the overall one-sided p-value of the combination test\n(second stage chosen after the interim data, stage-wise ordering, Wassmer and\nBrannath 2016, sec. 8.1) for each hypothesised effect. It rises as the hypothesised\neffect grows. The square marks the exact lower confidence bound, the effect at which\nthe curve equals one minus the confidence level: effects below it are contradicted\nby the data at that level. The diamond marks the median unbiased estimate, where the\ncurve equals 0.5. The dotted vertical line is no effect: the trial rejects when the\ncurve is below the level at that line. Hazard ratios: each point is the hazard ratio\nimplied by the cumulative log-rank statistic at the analysis; the bars are the\nrepeated intervals (valid at every analysis together, for any rule that sets the\nlater stages from earlier data).",
+    "Assumptions and how to check them": "Those of 'adaptive_inference' and 'adaptive_logrank': independent stage-wise\nstatistics that are normal with known standard errors, and combination weights fixed\nbefore the trial.",
+    "Messages and common problems": "'the p-value function needs the estimates': 'adaptive_inference()' was called with\np-values. ''x' must be the result of ...': another data frame was given. ''row' must\nbe one row number': the row does not exist. The p-value function is not drawn for\ndesigns with more than two stages (stop with a message).",
+    "Works with": "'adaptive_inference', 'adaptive_logrank', 'adaptive_design', 'adaptive_analysis',\n'monitor_plot'.",
+    "Validation": "The numbers drawn are those of the two functions; the figures were drawn in both\nengines for each kind of data frame and looked at against the four criteria of\nproject rule 15 ('r/tests/testthat/test-gs-adaptive.R')."
+  },
+  "references": "* Wassmer and Brannath (2016), ch. 8 and 9. 'sx_references(\"adaptive_plot\")'.",
+  "seealso": "'adaptive_inference', 'adaptive_logrank', 'adaptive_analysis', 'monitor_plot'",
+  "examples": "d <- adaptive_design(\"inverse_normal\", alpha = 0.025, futility = 0.5)\nr <- adaptive_inference(d, est1 = 0.3, se1 = 0.2, est2 = 0.4, se2 = 0.15)\nadaptive_plot(r)\na <- adaptive_logrank(c(1.1, 2.4), c(60, 160), design = d)\nadaptive_plot(a, subtitle = NULL)",
+  "links": ["adaptive_inference", "adaptive_logrank", "adaptive_analysis", "adaptive_design", "monitor_plot", "SurvX-figures"]
+}

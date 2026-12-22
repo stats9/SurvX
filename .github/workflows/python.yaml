@@ -1,0 +1,39 @@
+# Python front end: build from source on three systems and run the test suite against the installed package.
+on:
+  push:
+  pull_request:
+
+name: python
+
+permissions: read-all
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.os }} / py${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ['3.12', '3.13', '3.14']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install "./python[test,pandas]"
+      - run: python -m pytest python/tests -q
+
+  sdist:
+    runs-on: ubuntu-latest
+    name: sdist is self-contained
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install build
+          python -m build --sdist python --outdir dist
+          mkdir empty && cp dist/*.tar.gz empty/ && cd empty
+          python -m pip wheel --no-deps -w out *.tar.gz

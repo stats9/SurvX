@@ -1,0 +1,33 @@
+{
+  "name": "hazard_plot",
+  "title": "Fitted hazard, cumulative hazard and survival of parametric models",
+  "aliases": "hazard_plot",
+  "description": "Draws the fitted hazard (or cumulative hazard, or survival) of one or several\nparametric models at typical or chosen covariate values, with delta-method\nconfidence bands, and overlays the non-parametric estimate of the same data\n('hazard_np', Nelson-Aalen or Kaplan-Meier) as a reference. Agreement of the fitted\nand the non-parametric curve is the visual check of the chosen distribution.\n\n*Use it when* a parametric model ('parsurv', or 'csc' with a parametric baseline)\nhas been fitted and its distribution is to be checked against the data, or several\ndistributions are to be compared visually.",
+  "usage": "hazard_plot(\n  x,\n  newdata = NULL,\n  type = c(\"hazard\", \"cumhaz\", \"survival\"),\n  cause = NULL,\n  reference = TRUE,\n  conf.int = TRUE,\n  level = 0.95,\n  times = NULL,\n  col = NULL,\n  lwd = 2,\n  title = NULL,\n  subtitle = .sx_auto,\n  xlab = .sx_auto,\n  ylab = .sx_auto,\n  caption = NULL,\n  main = NULL,\n  legend = TRUE,\n  cex = 0.85,\n  engine = c(\"base\", \"ggplot2\"),\n  ...\n)",
+  "arguments": {
+    "x": "a model fitted by 'parsurv' or by 'csc' with a parametric baseline, or a named list\nof such models fitted to the same data.",
+    "newdata": "data frame of covariate values, one curve per row; default typical values (mean of\nnumeric covariates, most frequent level of categorical covariates). A model with an\noffset ('offset()', or 'cause_offset' of 'csc') needs the offset variables in\n'newdata'; the typical values have each offset at its sample mean.",
+    "type": "'\"hazard\"', '\"cumhaz\"' or '\"survival\"'.",
+    "cause": "causes to show (cause-specific models); default all.",
+    "reference": "overlay the non-parametric estimate of all subjects. It is a fair check of the\nfitted curve at typical covariate values or without covariates.",
+    "conf.int": "draw pointwise confidence bands.",
+    "level": "confidence level.",
+    "times": "time grid; default 201 points up to the largest observed time.",
+    "col,lwd": "colours and line width of the models.",
+    "title,subtitle,xlab,ylab,caption": "the texts of the figure: the package text when not given (no title; the subtitle\nnames the quantity and the intervals), a string to replace it, 'NULL' to remove it.\n'caption' is a note under the figure (none by default). With several causes the\ntexts belong to the first panel.",
+    "main": "earlier name of 'title'.",
+    "legend": "draw a legend.",
+    "cex": "character expansion.",
+    "engine": "'\"base\"' (default, no dependencies) or '\"ggplot2\"', which needs 'ggplot2' and\nreturns an ordinary 'ggplot' object with the same content and texts.",
+    "...": "passed to 'plot.default'."
+  },
+  "value": "invisibly, a data frame of the plotted curves.",
+  "sections": {
+    "Interpreting the plot": "The fitted curve should run inside the confidence band of the non-parametric\nestimate over the range where many subjects are at risk. Systematic departures (a\nfitted monotone hazard where the non-parametric one rises and falls, for example)\nsuggest another distribution: try a log-normal or log-logistic, or the flexible\n'\"rp\"' spline, and compare them with 'AIC()'. Departures in the far tail, where few\nsubjects remain, matter less.",
+    "Editing the figure and drawing it yourself": "The texts of the figure are arguments ('title', 'subtitle', 'xlab', 'ylab',\n'caption'; a string replaces the text of the package, 'NULL' removes it). The\nggplot2 figure ('ggplot2::autoplot()', or 'engine = \"ggplot2\"' where offered) is an\nordinary 'ggplot' object that is changed with '+', and the numbers drawn are in\n'p$data' and 'p$layers[[i]]$data'. Every base figure accepts 'xlim' and 'ylim'. See\n'SurvX-figures', also for what cannot be changed in a base figure."
+  },
+  "references": "Klein JP, Moeschberger ML (2003) Survival Analysis: Techniques for Censored and\nTruncated Data, 2nd ed. Springer, Chapter 12.\n\nNelson W (1972) Theory and applications of hazard plotting for censored failure\ndata.  Technometrics 14:945-966.\n\nRamlau-Hansen H (1983) Smoothing counting process intensities by means of kernel\nfunctions. Annals of Statistics 11:453-466.\n\nMueller HG, Wang JL (1994) Hazard rate estimation under random censoring with\nvarying kernels and bandwidths. Biometrics 50:61-76.\n\nAll references: 'sx_references(\"hazard_plot\")'.",
+  "seealso": "'hazard_np', 'dist_plot', 'parsurv', 'csc', 'cure'.",
+  "examples": "set.seed(1)\nn <- 300\nt <- rweibull(n, shape = 1.5, scale = 4); cens <- runif(n, 0, 8)\nd <- data.frame(time = pmin(t, cens), status = as.integer(t <= cens), x = rnorm(n))\nfits <- list(Weibull = parsurv(Event(time, status) ~ x, d),\n             exponential = parsurv(Event(time, status) ~ x, d, baseline = \"exponential\"))\nhazard_plot(fits)\nhazard_plot(fits, type = \"cumhaz\")",
+  "links": ["parsurv", "csc", "hazard_np", "SurvX-figures", "dist_plot", "cure"]
+}

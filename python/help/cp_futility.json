@@ -1,0 +1,24 @@
+{
+  "name": "cp_futility",
+  "title": "Futility level that corresponds to a conditional power threshold",
+  "aliases": "cp_futility",
+  "description": "The first-stage p-value at which the conditional power of the second stage equals\n'cp0', for a design from 'adaptive_design', an effect size and a second-stage size.\nStopping when the conditional power is below 'cp0' is the same as stopping when the\nfirst-stage p-value exceeds this value, so the value can be given as 'futility' when\nthe design is built.\n\n*Use it when* the stopping rule at the interim analysis is stated as a conditional\npower threshold but the design needs a p-value level (Wassmer and Brannath 2016,\nsec. 7.2).\n\n*Use something else when* only the conditional power at an observed p-value is\nwanted ('adaptive_analysis').",
+  "usage": "cp_futility(\n  design,\n  cp0,\n  hr = NULL,\n  theta = NULL,\n  info2 = NULL,\n  events2 = NULL,\n  ratio = 1\n)",
+  "arguments": {
+    "design": "an object from 'adaptive_design'.",
+    "cp0": "conditional power threshold(s), in (0, 1).",
+    "hr,theta,info2,events2,ratio": "the effect size and the second-stage size, as in 'adaptive_analysis' (log-rank\nscale: 'hr', 'events2', 'ratio'; information scale: 'theta', 'info2')."
+  },
+  "details": "The conditional error A = pnorm(qnorm(cp0) - theta * sqrt(I2)) gives alpha0 =\nA^(-1)(A) through the conditional error function of the design (eq. 7.2 solved for\nA(alpha0); the inverse of the conditional error function is explicit for the three\ntests). The inverse of Fisher's product test and of the inverse normal test does not\ndepend on the futility level when the critical value is that of the test without\nearly rejection (the default of 'adaptive_design'); for the circular function it\ndepends on the first-stage level of the design, so the value belongs to the design\ngiven and the design has to be rebuilt with it.",
+  "value": "A data frame with 'cp0', 'theta' (and 'hr'), 'information2' (and 'events2'), the\nconditional error 'conditional_error', the first-stage level 'p1' and its statistic\n'z1', and 'design_futility', the level of the design given.  'p1' is 'NA' when the\nconditional error function of the design has no such value (below the first-stage\nlevel, or above one half for the circular function).",
+  "sections": {
+    "Interpreting the result": "Stopping the trial when p1 exceeds 'p1' stops it when the conditional power at the\nstated effect and second-stage size is below 'cp0'. If 'p1' differs from\n'design_futility' the design stops at a different conditional power than 'cp0';\nbuild the design with 'futility = p1'. A large 'cp0' with a small effect gives a low\nlevel: the trial stops early.",
+    "Assumptions and how to check them": "As for 'adaptive_analysis': normal statistics, independent stages, the effect and\nthe second-stage size given are those of the conditional power.",
+    "Messages and common problems": "''cp0' must be numbers in (0, 1)'. A value 'NA' in 'p1' means that no first-stage\np-value of the continuation region has that conditional error.",
+    "Works with": "'adaptive_design', 'adaptive_analysis', 'cond_error'."
+  },
+  "references": "* Wassmer and Brannath (2016), sec. 7.2. 'sx_references(\"cp_futility\")'.\n\n* Lan, Simon and Halperin (1982). Stochastically curtailed tests in long-term\n  clinical trials. Sequential Analysis 1:207-219.",
+  "seealso": "'adaptive_analysis', 'adaptive_design', 'cond_power'",
+  "examples": "d <- adaptive_design(\"fisher\", alpha = 0.05, futility = 0.5)\ncp_futility(d, cp0 = c(0.1, 0.2, 0.3), hr = 0.7, events2 = 80)",
+  "links": ["adaptive_design", "adaptive_analysis", "cond_error", "cond_power"]
+}

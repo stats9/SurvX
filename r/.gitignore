@@ -1,0 +1,35 @@
+# compiled code
+src/*.o
+src/*.so
+src/*.dll
+src/*.dylib
+# R
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+*.Rproj
+# build and check output
+*.tar.gz
+SurvX.Rcheck/
+# outputs of the validation, simulation and analysis scripts
+check_SurvX_report.csv
+SurvX_output_examples.txt
+SurvX_plots*.pdf
+direct_vs_finegray_results*.csv
+analysis_*
+# vignette outputs
+vignettes/*.html
+vignettes/*.R
+vignettes/*_files/
+inst/doc
+doc
+Meta
+benchmark_results/
+validation_results/
+validation/validation_results/
+# outputs of validation/check_time_effects.R
+check_time_effects*
+check_adjusted_risk*
+check_interval*
+check_frailty*

@@ -1,0 +1,30 @@
+{
+  "name": "sim_covariates",
+  "title": "Covariate specifications for sim_surv",
+  "aliases": ["sim_covariates", "sim_normal", "sim_binary", "sim_uniform", "sim_categorical", "sim_fixed"],
+  "description": "Constructors of the marginal distributions accepted by the argument 'covariates' of\n'sim_surv'. 'sim_normal()', 'sim_binary()', 'sim_categorical()' and 'sim_uniform()'\nare drawn by the core; 'sim_fixed()' reuses given values.\n\n*Use it when* the covariates of simulated data should be drawn from a distribution\ninstead of being supplied as a data frame. *Use something else when* the covariates\nalready exist as data (give them as 'data' to 'sim_surv') or have a distribution\nthat is not offered here (give a function of 'n' as the element of 'covariates').",
+  "usage": "sim_normal(mean = 0, sd = 1)\n\nsim_binary(p, formula = NULL, coef = NULL)\n\nsim_uniform(min = 0, max = 1)\n\nsim_categorical(levels, prob = NULL)\n\nsim_fixed(values)",
+  "arguments": {
+    "mean,sd": "mean and standard deviation of the normal distribution ('sd > 0').",
+    "p": "probability of the value 1 ('0 <= p <= 1'); with 'formula', the probability when\nevery covariate of the formula is zero ('0 < p < 1').",
+    "formula": "for 'sim_binary()': a one-sided formula of other covariates of the same list, which\nmakes the value depend on them through a logistic model, for example the assignment\nof a treatment in an observational study; 'NULL' (default) draws it independently\nwith probability 'p'.",
+    "coef": "for 'sim_binary()' with 'formula': the log odds ratios, one per column of its design\nmatrix (without intercept).",
+    "min,max": "limits of the uniform distribution ('min < max').",
+    "levels": "the labels of the categories, in the order of their probabilities (at least two); a\nsingle whole number L >= 2 gives the labels '\"1\"', ..., '\"L\"'. The first level is\nthe reference level of a model (project rule 4).",
+    "prob": "probabilities of the categories (sum 1); default equal probabilities.",
+    "values": "the covariate values, one per subject (the length must equal 'n'); a factor, a\nlogical or a number."
+  },
+  "value": "A specification object (class 'sx_simcov') to be placed in the list 'covariates' of\n'sim_surv'.",
+  "sections": {
+    "Details": "Covariates are drawn independently, or with a Gaussian copula when 'cor' is given to\n'sim_surv' (an extension, project rule 10(c), checked by simulation). The uniform\nnumbers behind every draw come from the random-number source of the core (ADR-008),\none seed per subject, so that with 'rng = \"core\"' the covariates of the first m\nsubjects do not depend on 'n'. A binary covariate with a 'formula' has\n\n                      P(A = 1 | z) = expit(logit(p) + gamma'z),\n\nthe logistic model of the probability of treatment of Robins, Hernan and Brumback\n(2000). Such covariates are drawn after all the others, in the order of the list,\neach from its own stream, so adding one does not change the values of the other\ncovariates; a formula may use a covariate without a formula and one with a formula\nthat stands earlier in the list. They take no part in 'cor': their dependence is the\none given by the formula.",
+    "Interpreting the result": "A binary covariate takes the values 0 and 1, a categorical one is a factor with the\ngiven levels; a normal, uniform or fixed one is numeric.",
+    "Assumptions": "Independence between covariates unless 'cor' is given to 'sim_surv' or a 'formula'\nto 'sim_binary()'.",
+    "Messages": "A parameter outside its range stops with a message that names the covariate.\n'sim_binary()' also stops for 'coef' without 'formula', a formula that is not\none-sided, 'p' of 0 or 1 with a formula, or coefficients that are not finite.",
+    "Works with": "'sim_surv' (the only consumer); the data it returns go to every model function of\nthe package.",
+    "Validation": "Moments and frequencies against the specification, and the Gaussian-copula\ncorrelation, in 'test-simulate.R'. For the logistic assignment, a logistic\nregression of 100000 simulated subjects returned the coefficients -0.395, 0.821 and\n-0.535 for the generating values -0.405, 0.8 and -0.5\n('validation/simulate/oracle_sim_separable.R')."
+  },
+  "references": "'sx_references(\"sim_covariates\")'",
+  "seealso": "'sim_surv'",
+  "examples": "d <- sim_surv(n = 200, causes = list(baseline = \"weibull\", rate = 0.2, shape = 1.1,\n  formula = ~ age + sex, coef = c(0.02, 0.5)),\n              covariates = list(age = sim_normal(60, 10), sex = sim_binary(0.5)), seed = 1,\n                rng = \"core\")\nsummary(d)",
+  "links": "sim_surv"
+}

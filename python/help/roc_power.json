@@ -1,0 +1,31 @@
+{
+  "name": "roc_power",
+  "title": "Sample size and power of tests of the area under an ROC curve",
+  "aliases": "roc_power",
+  "description": "Number of subjects, power or detectable accuracy of a test of one ROC curve against\na fixed value, or of the difference of two curves from independent or paired samples\n(Hanley and McNeil 1982; Obuchowski and McClish 1997).",
+  "usage": "roc_power(\n  auc = NULL,\n  null = 0.5,\n  cases = NULL,\n  power = NULL,\n  design = c(\"one\", \"independent\", \"paired\"),\n  method = c(\"obuchowski\", \"hanley\"),\n  index = c(\"auc\", \"pauc\", \"sensitivity\"),\n  ratio = 1,\n  alpha = 0.05,\n  sides = 2,\n  b = 1,\n  b_null = 1,\n  fpr = NULL,\n  correlation = NULL\n)",
+  "arguments": {
+    "auc": "the accuracy under the alternative (one curve) or of the second test (two curves):\narea, partial area or sensitivity according to 'index'.",
+    "null": "value under the null hypothesis (one curve), or accuracy of the first test (two\ncurves).",
+    "cases": "number of cases; give it to compute the power or the detectable accuracy.",
+    "power": "target power. Exactly one of 'auc', 'cases' and 'power' is left 'NULL' and solved\nfor.",
+    "design": "'\"one\"' curve, two '\"independent\"' samples or two '\"paired\"' tests of the same\nsubjects.",
+    "method": "'\"obuchowski\"' (binormal; default) or '\"hanley\"' (exponential; area only, not\npaired).",
+    "index": "'\"auc\"', '\"pauc\"' (partial area between the false positive rates 'fpr') or\n'\"sensitivity\"' (at the false positive rate 'fpr'; 'auc' and 'null' are then the\nbinormal sensitivities on the normal quantile scale).",
+    "ratio": "controls per case.",
+    "alpha": "significance level.",
+    "sides": "1 or 2.",
+    "b,b_null": "ratio of the standard deviations (controls over cases) of the binormal model under\nthe alternative and under the null hypothesis.",
+    "fpr": "false positive rates: two limits for '\"pauc\"', one value for '\"sensitivity\"'.",
+    "correlation": "correlations of the two paired tests in controls and cases (two numbers), for\n'\"paired\"'."
+  },
+  "details": "*Use it when* a study of the accuracy of a marker is planned. *Use something else\nwhen* the outcome is a time to an event ('sample_size_surv').\n\nWith the method of Obuchowski and McClish the number of cases is (z_a sqrt(V0) + z_b\nsqrt(V1))^2 / delta^2 (their equation 2) with the variances of their equations 4 and\n5 and Table I. 'pROC::power.roc.test' uses rounded constants of the same formula, so\nthe numbers differ slightly. With the method of Hanley and McNeil the variance is\nthat of the exponential model and the smallest number of cases that reaches the\npower is returned.\n\n*Interpreting the result:* the numbers hold for the assumed accuracy, ratio of\nstandard deviations and, for paired tests, correlations; examine their effect with\nseveral values.",
+  "value": "An object of class 'SurvXPower'; 'result' has power, cases, controls, total and the\nunrounded number of cases.",
+  "sections": {
+    "Editing the figure and drawing it yourself": "The texts of the figure are arguments ('title', 'subtitle', 'xlab', 'ylab',\n'caption'; a string replaces the text of the package, 'NULL' removes it). The\nggplot2 figure ('ggplot2::autoplot()', or 'engine = \"ggplot2\"' where offered) is an\nordinary 'ggplot' object that is changed with '+', and the numbers drawn are in\n'p$data' and 'p$layers[[i]]$data'. Every base figure accepts 'xlim' and 'ylim'. See\n'SurvX-figures', also for what cannot be changed in a base figure."
+  },
+  "references": "Hanley JA, McNeil BJ (1982). _Radiology_ 143:29-36.\n\nObuchowski NA, McClish DK (1997). _Statistics in Medicine_ 16:1529-1542.\n\nAll references: 'sx_references(\"roc_power\")'.",
+  "seealso": "'roc_curve', 'sample_size_surv'.",
+  "examples": "roc_power(auc = 0.8, null = 0.7, power = 0.9)\nr <- roc_power(auc = 0.85, null = 0.75, power = 0.8, design = \"paired\", correlation = c(0.5, 0.5))\nr\nplot(r)",
+  "links": ["sample_size_surv", "SurvX-figures", "roc_curve"]
+}

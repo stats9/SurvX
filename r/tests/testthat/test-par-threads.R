@@ -1,0 +1,15 @@
+# predictions of parametric csc() fits on several threads (on CRAN no more than 2)
+many <- function(k) if (identical(Sys.getenv("NOT_CRAN"), "true")) k else 2L
+test_that("threads do not change the predictions of a parametric csc() fit or its adjusted risks", {
+  set.seed(4); n <- 150; x <- rnorm(n); g <- factor(sample(c("a", "b"), n, TRUE))
+  d <- data.frame(x = x, g = g, time = rexp(n, exp(0.4 * x)) + 0.05, status = sample(0:2, n, TRUE))
+  f <- csc(Event(time, status) ~ x + g, d, baseline = "weibull")
+  one <- predict(f, d, times = c(0.5, 2), cause = 1, se = TRUE, threads = 1)
+  expect_identical(predict(f, d, times = c(0.5, 2), cause = 1, se = TRUE, threads = many(7L)), one)
+  expect_identical(predict(f, d, times = 1, average = TRUE, threads = many(3L)), predict(f, d, times = 1, average = TRUE, threads = 1))
+  a <- adjusted_risk(f, d, "g", times = 1, B = 20, seed = 2, threads = 1)
+  b <- adjusted_risk(f, d, "g", times = 1, B = 20, seed = 2, threads = many(4L))
+  expect_identical(a@risk, b@risk)
+  expect_error(predict(f, d, times = 1, threads = 0), "threads")
+  expect_warning(adjusted_risk(cox(Event(time, as.integer(status == 1)) ~ x + g, d), d, "g", times = 1, B = 0, threads = 2), "no effect")
+})

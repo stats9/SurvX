@@ -1,0 +1,22 @@
+{
+  "name": "proximity",
+  "title": "Proximities of the rows of a forest",
+  "aliases": "proximity",
+  "description": "The share of the trees in which two rows fall in the same terminal node (Breiman\n2001; Shi and Horvath 2006).\n\n*Use it when* you want to see which rows the forest treats as alike, for example to\ncluster them.\n\n*Use something else when* you want predictions ('predict()' of 'rforest'); the\nweights of the training rows behind a prediction are 'predict(type = \"weights\")' of\na regression forest.",
+  "usage": "proximity(object, ..., oob = FALSE)",
+  "arguments": {
+    "object": "a forest of 'rforest'.",
+    "...": "not used.",
+    "oob": "'TRUE': only the trees in which both rows are out of bag."
+  },
+  "value": "A symmetric 'n x n' matrix; for an unsupervised forest of the observed rows.",
+  "sections": {
+    "Interpreting the result": "'P[i, j] = 0.4': rows 'i' and 'j' reach the same terminal node in 40 percent of the\ntrees. '1 - P' can be used as a distance for clustering or scaling. The values\ndepend on 'nodesize': larger nodes give larger proximities.",
+    "Messages and common problems": "\"proximity() gives an n x n matrix; it is limited to 20000 rows\"\n     use a sample of the rows.",
+    "Works with": "'stats::hclust()', 'stats::cmdscale()' and other functions of distances; 'plot(fit,\n\"proximity\")'."
+  },
+  "references": "Breiman L (2001). Random forests. Machine Learning 45:5-32.\n\nShi T, Horvath S (2006). Unsupervised learning with random forest predictors.\nJournal of Computational and Graphical Statistics 15:118-138.\n\nAll references: 'sx_references(\"rforest\")'.",
+  "seealso": "'rforest'",
+  "examples": "set.seed(1)\nd <- data.frame(x1 = rnorm(200), x2 = rnorm(200), x3 = rnorm(200))\nd$y <- d$x1 + d$x2^2 + rnorm(200)\nf <- rforest(y ~ x1 + x2 + x3, d, ntree = 100, seed = 1, rng = \"core\")\nP <- proximity(f)\ndim(P)",
+  "links": "rforest"
+}

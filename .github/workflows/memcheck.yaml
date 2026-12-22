@@ -1,0 +1,49 @@
+# Memory and undefined-behaviour check of the C++ core (validation/memcheck): AddressSanitizer + UBSan
+# with gcc, UBSan with clang (trap mode), valgrind (fewer repetitions). Any report fails the run.
+# The core sources are those vendored in python/core_vendor (identical to r/src/survcore).
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+name: memcheck
+
+permissions: read-all
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  memcheck:
+    runs-on: ubuntu-latest
+    name: ${{ matrix.tool }} / ${{ matrix.program }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [asan-ubsan, clang-ubsan, valgrind]
+        program: [memcheck_capi, memcheck_support]
+    env:
+      CORE: python/core_vendor
+      SRC: validation/memcheck
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang valgrind
+      - name: Build and run
+        run: |
+          case "${{ matrix.tool }}" in
+            asan-ubsan)
+              g++ -std=c++17 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined \
+                  -fno-sanitize-recover=undefined -I$CORE/include $SRC/${{ matrix.program }}.cpp $CORE/src/*.cpp -o mc
+              ./mc ;;
+            clang-ubsan)
+              clang++ -std=c++17 -O1 -g -fsanitize=undefined -fsanitize-trap=undefined \
+                  -I$CORE/include $SRC/${{ matrix.program }}.cpp $CORE/src/*.cpp -o mc
+              ./mc ;;
+            valgrind)
+              g++ -std=c++17 -O2 -g -DREPS=9 -I$CORE/include $SRC/${{ matrix.program }}.cpp $CORE/src/*.cpp -o mc
+              valgrind --error-exitcode=9 --leak-check=full --track-origins=yes ./mc ;;
+          esac

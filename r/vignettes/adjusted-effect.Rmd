@@ -1,0 +1,184 @@
+---
+title: "4. The adjusted effect of a treatment"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{4. The adjusted effect of a treatment}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+has_survival <- requireNamespace("survival", quietly = TRUE)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4.2, dpi = 96,
+                      eval = has_survival)
+```
+
+## The question
+
+In routine care, treatment is given to some patients and not to others for reasons that also affect their prognosis.
+How different would the risk be if **everybody** received the treatment rather than **nobody**? This is a question
+about two hypothetical populations, not about two groups that were observed.
+
+## The data
+
+`rotterdam` (survival package) holds women with breast cancer from the Rotterdam tumour bank (Royston and Altman
+2013). The analysis keeps the 1546 women with positive lymph nodes and asks about hormonal treatment (`hormon`) and
+death.
+
+```{r data}
+library(SurvX)
+d <- subset(survival::rotterdam, nodes > 0)
+d$years <- d$dtime / 365.25
+d$age10 <- (d$age - 60) / 10
+d$hormon <- factor(d$hormon, labels = c("no", "yes"))
+d$size <- factor(d$size)
+table(d$hormon, d$death)
+```
+
+Treated and untreated women differ before treatment:
+
+```{r imbalance}
+aggregate(cbind(age, nodes, meno) ~ hormon, d, mean)
+```
+
+Older women with more involved nodes were treated more often. A direct comparison mixes the effect of treatment with
+the effect of these differences.
+
+```{r crude, fig.cap = "Unadjusted Kaplan-Meier curves. The groups are not comparable."}
+plot(km(Event(years, death) ~ hormon, d), xlab = "Years", title = "Unadjusted survival")
+```
+
+## Adjusted risks
+
+`adjusted_risk()` estimates the risk under each treatment in the same population, in three ways:
+
+* **g-formula**: predict every woman's risk from an outcome model (here Cox) with treatment set to "no", then to
+  "yes", and average;
+* **IPW**: weight each woman by the inverse of the probability of the treatment she received, from a treatment model;
+* **AIPTW**: combine both. It is consistent if either of the two models is right (Ozenne et al. 2020).
+
+```{r adjusted}
+fit <- cox(Event(years, death) ~ hormon + age10 + meno + size + factor(grade) + log(nodes + 1), d)
+ps <- hormon ~ age10 + meno + size + factor(grade) + log(nodes + 1)
+a <- adjusted_risk(fit, d, "hormon", times = c(5, 10), method = "all", ps_formula = ps, trim = 0.01,
+                   B = 100, seed = 1)
+a
+```
+
+Read three things. The **balance** of the covariates after weighting: standardised mean differences near 0 show that
+the treatment model removed the measured differences. The **agreement** of the three estimators: they rest on
+different models. The **difference of risks** with its interval, which answers the question on the scale a patient
+understands.
+
+```{r adjusted-plot, fig.cap = "Risk of death had all women been treated or untreated, up to 10 years."}
+plot(a, xlim = c(0, 10))
+```
+
+The figure stops at 10 years. Later few treated women remain under observation and the weighted estimates become
+erratic (the AIPTW curve can even fall), so they are not to be read.
+
+*A sentence for a report:* "Standardised to the node-positive population, the 10-year risk of death was about 9
+percentage points lower with hormonal treatment than without it (g-formula, IPW and AIPTW agree), assuming no
+unmeasured confounding."
+
+## Does the effect differ between patients?
+
+A causal forest (Wager and Athey 2018; Cui et al. 2023) estimates the gain in years lived within 10 years for each
+covariate profile, without a model of the interaction.
+
+```{r forest}
+cf <- causal_forest(Event(years, death) ~ age + meno + size + grade + nodes + pgr + er, d,
+                    treatment = "hormon", horizon = 10, ntree = 2000, seed = 1, rng = "core")
+cf
+average_effect(cf)
+```
+
+The average gain is about 0.6 years of life within ten years (95% interval 0.1 to 1.0). Differences between individual estimates are noisy;
+they generate hypotheses, they do not establish who benefits.
+
+## Through which event does the treatment act?
+
+Hormonal treatment is meant to prevent recurrence. It could also act on death without recurrence, for instance by
+side effects. **Separable effects** (Stensrud et al. 2022) ask what would happen if the two parts could be given
+separately. Here cause 1 is recurrence and cause 2 is death before recurrence.
+
+```{r separable}
+e <- d
+e$t <- ifelse(e$recur == 1, e$rtime, e$dtime) / 365.25
+e$status <- ifelse(e$recur == 1, 1L, 2L * e$death)
+se <- separable_effects(Event(t, status) ~ age10 + meno + size + factor(grade) + log(nodes + 1), e,
+                        treatment = "hormon", breaks = seq(0, 10, 0.25), times = c(5, 10), B = 50, seed = 1)
+se
+```
+
+The *direct* effect is the part acting on recurrence itself; the *indirect* part works through changing who is alive to
+have a recurrence. The indirect part is near zero: the lower incidence of recurrence is not produced by more deaths
+without recurrence. This reading needs assumptions that the data cannot test, above all that the treatment can be
+split into the two parts and that no unmeasured factor affects both events.
+
+## Which estimator? A simulation with known truth
+
+500 patients; treatment depends on two covariates; the difference in the risk of death by time 3 is known. The
+analyst's models are linear. The script `precompute/adjusted_effect_sim.R` (500 replicates, `sim_study()`) produced
+the table.
+
+```{r sim-read, eval = TRUE, echo = FALSE}
+s <- utils::read.csv("precomputed/adjusted_effect_sim.csv")
+show <- function(measure) {
+  tab <- stats::reshape(s[, c("scenario", "term", measure)], idvar = "scenario", timevar = "term",
+                        direction = "wide")
+  names(tab) <- sub(paste0(measure, "."), "", names(tab), fixed = TRUE)
+  knitr::kable(tab, row.names = FALSE, digits = 3, caption = paste(measure, "of the difference in risk"))
+}
+```
+
+```{r sim-table, eval = TRUE, echo = FALSE}
+show("bias")
+show("rmse")
+```
+
+* **Both models right:** the crude comparison is wrong by 19 percentage points; all three adjusted estimators are
+  unbiased, and the g-formula is the most precise.
+* **Outcome model wrong:** the g-formula is slightly biased; IPW and AIPTW are not.
+* **Treatment model wrong:** IPW is biased; the g-formula and AIPTW are not.
+* **Unmeasured confounder:** every adjusted method fails by the same 19 points. No estimator repairs a variable that was not
+  recorded.
+
+AIPTW is a sensible default: it survives one wrong model, at a small cost in precision.
+
+## When not to use these methods
+
+* Important confounders are not recorded, as in the last scenario.
+* Treatment is (nearly) always or never given for some profiles: the printed range of propensity scores and the
+  trimming show this; then the question cannot be answered for those patients.
+* Treatment starts during follow-up or changes over time: the methods above are for a treatment fixed at time zero.
+* Covariates measured after the start of treatment must not be adjusted for.
+
+## Using your own data
+
+1. Write down the question as two hypothetical populations and a time horizon.
+2. Choose confounders from subject knowledge, before looking at outcomes.
+3. Fit the outcome model and give a treatment model in `ps_formula`; use `method = "all"`.
+4. Check balance and the range of propensity scores.
+5. Use more bootstrap replicates (`B = 1000`) for a publication.
+
+## References
+
+Cui Y, Kosorok MR, Sverdrup E, Wager S, Zhu R (2023). Estimating heterogeneous treatment effects with right-censored
+data via causal survival forests. *Journal of the Royal Statistical Society B* 85:179-211.
+
+Ozenne BMH, Scheike TH, Staerk L, Gerds TA (2020). On the estimation of average treatment effects with
+right-censored time to event outcome and competing risks. *Biometrical Journal* 62:751-763.
+
+Royston P, Altman DG (2013). External validation of a Cox prognostic model: principles and methods. *BMC Medical
+Research Methodology* 13:33.
+
+Stensrud MJ, Young JG, Didelez V, Robins JM, Hernan MA (2022). Separable effects for causal inference in the
+presence of competing events. *Journal of the American Statistical Association* 117:175-183.
+
+Wager S, Athey S (2018). Estimation and inference of heterogeneous treatment effects using random forests. *Journal
+of the American Statistical Association* 113:1228-1242.
+
+```{r session, eval = TRUE}
+sessionInfo()
+```

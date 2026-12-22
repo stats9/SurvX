@@ -1,0 +1,11 @@
+bibentry(
+  bibtype = "Manual",
+  title   = "{SurvX}: Survival Analysis, Competing Risks, Prediction and Trial Design",
+  author  = person("Habib", "Ezzatabadipour"),
+  year    = "2026",
+  note    = paste("R package version", meta$Version),
+  url     = "https://github.com/stats9/SurvX",
+  textVersion = paste0("Ezzatabadipour, H. (2026). SurvX: Survival Analysis, Competing Risks, ",
+                       "Prediction and Trial Design. R package version ",
+                       meta$Version, ". https://github.com/stats9/SurvX")
+)

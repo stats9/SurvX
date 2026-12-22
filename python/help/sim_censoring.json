@@ -1,0 +1,31 @@
+{
+  "name": "sim_censoring",
+  "title": "Censoring mechanisms for sim_surv",
+  "aliases": ["sim_censoring", "cens_administrative", "cens_exponential", "cens_weibull", "cens_uniform", "cens_informative", "cens_dependent"],
+  "description": "Constructors of the mechanisms accepted by the argument 'censoring' of 'sim_surv': a\nsingle mechanism or a list of them, in which the earliest censoring time of a\nsubject wins. All are independent of the event given the covariates.\n\nThe constructors other than 'cens_administrative()' also describe the entry time of\n'entry' in 'sim_surv' (delayed entry).\n\n*Use it when* the observation of simulated data should have a known censoring\npattern: a fixed study end, uniform follow-up, an exponential or Weibull dropout, or\ndropout that depends on covariates. *Use something else when* one parametric\ncensoring model of the family of the causes is enough (give the specification list\n'list(baseline = , rate = , ...)' as 'censoring'), or when the censoring depends on\nthe unobserved event time itself (not offered); 'cens_informative()' makes it depend\non the frailty of 'frailty' and is for the study of bias only.",
+  "usage": "cens_administrative(time)\n\ncens_exponential(rate)\n\ncens_weibull(shape, scale)\n\ncens_uniform(min = 0, max)\n\ncens_informative(rate, shape = 1, strength = 1)\n\ncens_dependent(formula, coef, baseline = \"exponential\", ...)",
+  "arguments": {
+    "time": "the end of the study: every subject is censored at this time (one positive number).\nEquivalent to, and combined with, the argument 'tau' of 'sim_surv' (the smaller\napplies), so that the truth refers to the same horizon.",
+    "rate": "rate of the exponential censoring time (one positive number); for\n'cens_informative()' the baseline hazard multiplier (h_c(t) = rate * shape *\nt^(shape - 1) * z^strength).",
+    "shape,scale": "shape and scale of the Weibull censoring time ('cens_informative()' has 'shape'\nonly), S(t) = exp(-(t / scale)^shape).",
+    "min,max": "limits of the uniform censoring time ('0 <= min < max').",
+    "strength": "for 'cens_informative()': the power of the frailty in the censoring hazard (default\n1; 0 gives independent censoring).",
+    "formula": "a one-sided formula of the covariates the censoring depends on, evaluated in the\ndata of 'sim_surv'.",
+    "coef": "the coefficients of the formula (one per column of its design matrix, without\nintercept).",
+    "baseline": "the baseline distribution of the censoring time (as the 'baseline' of a cause:\n'\"exponential\"', '\"weibull\"', ...).",
+    "...": "the parameters of that baseline ('rate', 'shape', 'location', ...), as for a cause\nof 'sim_surv'."
+  },
+  "value": "A mechanism object (class 'sx_simcens') for the list 'censoring' of 'sim_surv'. A\nfunction of 'n' (or of 'n' and 'data') that returns 'n' positive censoring times\n('Inf' for none) is accepted in its place and is evaluated in R.",
+  "sections": {
+    "Details": "Every mechanism draws one censoring time per subject from the random-number source\nof the core, with its own stream derived from the seed; the observed time is the\nsmallest of the event time and of the censoring times, and the subject is censored\nwhen a censoring time comes first (a tie goes to the event). Independent censoring\ndoes not change the true cumulative incidence, survival or restricted mean stored in\nthe result, except that 'cens_administrative()' lowers the horizon 'tau' of the\nrestricted mean. The earliest of independent censoring times is the censoring time\nof the observation (Beyersmann et al. 2012, sec. 2.1.3 and 5.1); a list of\nmechanisms is an extension of the single model of the book (project rule 10(c)),\nchecked by simulation.",
+    "Interpreting the result": "The data have 'status = 0' for a censored subject. 'summary()' of the simulated data\ngives the proportion censored; the latent censoring time (earliest mechanism, before\nthe administrative cut) is in 'x@truth$latent$censoring'.",
+    "Assumptions": "Censoring is independent of the event time given the covariates in every mechanism\nexcept 'cens_informative()', which is dependent given the frailty by design:\nKaplan-Meier and the model functions of the package assume independent censoring, so\nthey are biased on such data (the bias is the point of the mechanism). It needs\n'frailty' with one frailty shared by the causes.",
+    "Messages": "A parameter outside its range stops with a message that names the argument; a\nmechanism that refuses the covariates (a formula that cannot be evaluated, a missing\ncoefficient) names the mechanism by its position in the list; a function that does\nnot return 'n' positive times stops with the number expected.",
+    "Works with": "'sim_surv' (the only consumer); the data it returns go to every model function of\nthe package.",
+    "Validation": "Distribution of the draws (Kolmogorov-Smirnov), the minimum of several mechanisms,\nthe observed censoring proportion against its closed form, and the unchanged\nKaplan-Meier estimate under independent censoring, in 'test-simulate.R' and\n'validation/simulate/'."
+  },
+  "references": "'sx_references(\"sim_censoring\")'",
+  "seealso": "'sim_surv', 'sim_covariates'",
+  "examples": "d <- sim_surv(n = 300, causes = list(baseline = \"weibull\", rate = 0.1, shape = 1.2),\n              censoring = list(cens_uniform(0, 12), cens_exponential(0.05),\n                cens_administrative(10)), seed = 1, rng = \"core\")\nsummary(d)",
+  "links": ["sim_surv", "sim_covariates"]
+}

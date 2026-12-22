@@ -1,0 +1,134 @@
+---
+title: "9. Many covariates and non-linear effects"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{9. Many covariates and non-linear effects}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+has_survival <- requireNamespace("survival", quietly = TRUE)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4.5, dpi = 96,
+                      eval = has_survival)
+old_options <- options(width = 100)
+```
+
+## The question
+
+With many candidate covariates, unknown shapes and possible interactions, which covariates matter, how, and does a
+flexible model predict better than a simple one?
+
+## The data
+
+Node-positive breast cancer from `rotterdam` (survival package; Royston and Altman 2013); the event is death.
+
+```{r data}
+library(SurvX)
+d <- subset(survival::rotterdam, nodes > 0)
+d$years <- d$dtime / 365.25
+d$size <- factor(d$size)
+f <- Event(years, death) ~ age + meno + size + grade + nodes + pgr + er + hormon
+```
+
+## A survival forest
+
+```{r forest}
+rf <- rforest(f, d, ntree = 500, seed = 1, rng = "core")
+rf
+```
+
+The out-of-bag error (1 - C) is computed for each subject from the trees that did not see them.
+
+```{r importance}
+vi <- importance(rf, seed = 1)
+vi
+min_depth(rf)
+```
+
+```{r importance-plot, fig.cap = "Permutation importance of the covariates."}
+plot(vi)
+```
+
+The number of involved nodes dominates; progesterone receptor, age and size follow. Importance measures what the
+forest uses, not a causal effect, and correlated covariates share it.
+
+```{r partial, fig.cap = "Average predicted survival at 5 years as the number of nodes changes."}
+pd <- partial_dependence(rf, variable = "nodes", times = 5)
+plot(pd)
+```
+
+The effect of nodes is strong at small numbers and levels off: a straight term in a Cox model would miss this. A
+single tree that is closest to the forest helps to see the main splits, but it is not the forest:
+
+```{r tree, fig.height = 6}
+representative_tree(rf)
+```
+
+## A sparse regression for one of several events
+
+When an interpretable model of the incidence of one event is wanted, a penalised Fine-Gray model selects
+coefficients (Fu et al. 2017).
+
+```{r penalised}
+e <- d
+e$t <- ifelse(e$recur == 1, e$rtime, e$dtime) / 365.25
+e$status <- ifelse(e$recur == 1, 1L, 2L * e$death)
+p <- fg_path(Event(t, status) ~ age + meno + size + grade + log(nodes + 1) + pgr + er + hormon + chemo, e,
+             cause = 1, seed = 1)
+p
+```
+
+```{r path-plot, fig.cap = "Coefficients along the penalty."}
+plot(p)
+```
+
+The value of the penalty with the best cross-validated fit keeps every term here; the one-standard-error rule gives a
+smaller model. Coefficients of a penalised fit are shrunk and have no ordinary confidence intervals.
+
+## Forest or regression? A simulation with known truth
+
+600 subjects, six covariates, Brier score at time 3 on 5000 new subjects. Script: `precompute/forest_sim.R`
+(100 data sets per mechanism).
+
+```{r sim-read, eval = TRUE, echo = FALSE}
+s <- utils::read.csv("precomputed/forest_sim.csv")
+tab <- stats::reshape(s, idvar = "mechanism", timevar = "method", direction = "wide")
+names(tab) <- sub("brier.", "", names(tab), fixed = TRUE)
+knitr::kable(tab, row.names = FALSE, digits = 3, caption = "Brier score on new subjects (smaller is better)")
+```
+
+With linear effects the Cox model is better: the forest spends data on a shape that is already known. With a U-shaped
+effect or an interaction that was not specified, the forest is better. A Cox model given the right terms would win
+again; the forest is for the case where they are not known.
+
+## When not to use these methods
+
+* Few events: a forest needs more data than a regression to find the same effect.
+* The aim is one effect with an interval: use a regression model (documents 1 and 4).
+* Importance values are unstable among correlated covariates and depend on the seed.
+
+## Using your own data
+
+1. Fix `seed` and `rng = "core"` for reproducible results.
+2. Compare with a regression model by `compare_models()` before preferring the forest.
+3. Look at partial dependence for the shape, then consider writing it into a regression model.
+
+## References
+
+Breiman L (2001). Random forests. *Machine Learning* 45:5-32.
+
+Fu Z, Parikh CR, Zhou B (2017). Penalized variable selection in competing risks regression. *Lifetime Data Analysis*
+23:353-376.
+
+Ishwaran H, Kogalur UB, Blackstone EH, Lauer MS (2008). Random survival forests. *Annals of Applied Statistics*
+2:841-860.
+
+```{r session, eval = TRUE}
+sx_references(rf)
+sessionInfo()
+```
+
+```{r reset-options, include = FALSE}
+options(old_options)
+```

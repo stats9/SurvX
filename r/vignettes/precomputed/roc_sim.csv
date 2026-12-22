@@ -1,0 +1,7 @@
+"mechanism","method","bias","rmse"
+"censoring unrelated to the marker","censored subjects dropped",0.00487485985297453,0.0245077622531685
+"censoring unrelated to the marker","weights ignoring the marker",0.000231427987663069,0.0244407422643971
+"censoring unrelated to the marker","weights from a model of censoring",0.000314195682331153,0.0241307609856939
+"censoring depends on the marker","censored subjects dropped",0.0151487374054363,0.0283496750190205
+"censoring depends on the marker","weights ignoring the marker",0.00772637702894274,0.0258239687101017
+"censoring depends on the marker","weights from a model of censoring",-0.00197549116444429,0.0408755883863578

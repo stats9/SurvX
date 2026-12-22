@@ -1,0 +1,120 @@
+---
+title: "8. Beyond the follow-up: parametric and cure models"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{8. Beyond the follow-up: parametric and cure models}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+has_survival <- requireNamespace("survival", quietly = TRUE)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4.5, dpi = 96,
+                      eval = has_survival)
+old_options <- options(width = 100)
+```
+
+## The question
+
+A study followed patients for some years. What will survival be later, and is there a group that will never have the
+event? Nonparametric and Cox curves stop at the last event. Anything beyond rests on an assumed shape, and different
+shapes that fit the observed years equally can disagree completely afterwards.
+
+## The data
+
+Recurrence of node-positive breast cancer in `rotterdam` (survival package; Royston and Altman 2013).
+
+```{r data}
+library(SurvX)
+d <- subset(survival::rotterdam, nodes > 0)
+d$years <- d$rtime / 365.25
+d$size <- factor(d$size)
+```
+
+## Which shape?
+
+```{r families}
+fits <- lapply(c(weibull = "weibull", lognormal = "lognormal", loglogistic = "loglogistic", gompertz = "gompertz"),
+               function(b) parsurv(Event(years, recur) ~ 1, d, baseline = b))
+sapply(fits, function(x) stats::AIC(x))
+sapply(fits, function(x) predict(x, newdata = data.frame(row = 1), times = c(5, 15, 25), type = "survival")[1, ])
+```
+
+The rows are survival at 5, 15 and 25 years. The models agree at 5 years, inside the data, and separate later. AIC
+judges the fit to the observed years only.
+
+```{r hazard-plot, fig.cap = "Hazard of the best fitting family against the data."}
+hazard_plot(fits[[names(which.min(sapply(fits, stats::AIC)))]])
+```
+
+The hazard of the best family departs from the nonparametric estimate after a few years: it is the best of the
+candidates, not a description of every feature of the data.
+
+```{r dist-plot, fig.cap = "Cox-Snell residuals of the log-normal model; a model that fits follows the diagonal."}
+dist_plot(fits$lognormal)
+```
+
+## A cured fraction
+
+If the Kaplan-Meier curve levels off, part of the population may not experience the event. A mixture cure model
+estimates that fraction and, separately, the timing for the others (Boag 1949; Farewell 1982).
+
+```{r cure}
+cu <- cure(Event(years, recur) ~ size, d, cure = ~ size)
+cu
+```
+
+Tumour size changes both the odds of being cured and the hazard of those who are not. A cured fraction is credible
+only when follow-up is long compared with the times of the events and there is a subject-matter reason for cure.
+
+*A sentence for a report:* "In a mixture cure model about a quarter of the women were estimated never to have a
+recurrence; larger tumours were associated with lower odds of cure and earlier recurrence."
+
+## Extrapolation: a simulation with known truth
+
+500 subjects followed for 5 time units; the target is survival at 10. Script:
+`precompute/extrapolation_sim.R` (300 data sets per mechanism).
+
+```{r sim-read, eval = TRUE, echo = FALSE}
+s <- utils::read.csv("precomputed/extrapolation_sim.csv")
+knitr::kable(s[, c("mechanism", "method", "truth", "mean", "rmse")], row.names = FALSE, digits = 3,
+             caption = "Survival at time 10")
+```
+
+* Each parametric model is accurate when its shape is the true one.
+* With the wrong shape the error is large, and nothing in the first 5 units announces it: the Weibull model misses a
+  cured fraction by 19 points, the cure model overstates survival by 12 points when nobody is cured (log-normal).
+* Carrying the last Kaplan-Meier value forward always overstates survival, because it assumes that nothing happens
+  any more.
+
+## When not to use these methods
+
+* Do not report values far beyond follow-up without external evidence about the shape.
+* A plateau caused by censoring is not evidence of cure.
+* Several shapes should be shown when the decision depends on the long run.
+
+## Using your own data
+
+1. Plot the hazard and the Kaplan-Meier curve first.
+2. Compare families by AIC **and** by plausibility of what they say after follow-up.
+3. Check against registry or population data where they exist.
+4. Report the range over plausible models (Latimer 2011).
+
+## References
+
+Boag JW (1949). *Journal of the Royal Statistical Society B* 11:15-53.
+
+Farewell VT (1982). The use of mixture models for the analysis of survival data with long-term survivors.
+*Biometrics* 38:1041-1046.
+
+Latimer NR (2011). *NICE DSU Technical Support Document 14.* University of Sheffield.
+
+Royston P, Altman DG (2013). *BMC Medical Research Methodology* 13:33.
+
+```{r session, eval = TRUE}
+sessionInfo()
+```
+
+```{r reset-options, include = FALSE}
+options(old_options)
+```

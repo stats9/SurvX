@@ -1,0 +1,21 @@
+{
+  "name": "expand_scenarios",
+  "title": "Scenarios of a simulation study from the combinations of factors",
+  "aliases": "expand_scenarios",
+  "description": "'expand_scenarios()' builds one argument list of 'sim_surv' for every combination of\nthe stated alternatives.",
+  "usage": "expand_scenarios(..., fixed = list(), build = NULL)",
+  "arguments": {
+    "...": "named alternatives, each a vector or a list; names inside a list label its elements.",
+    "fixed": "arguments of 'sim_surv()' added to every scenario.",
+    "build": "a function of the varying values that returns arguments of 'sim_surv()'; without it\nthe names of '...' are taken as arguments of 'sim_surv()'."
+  },
+  "details": "*Use it when* a study varies several factors, such as sample size, effect and\ncensoring.\n\n*Use something else when* the scenarios are few: write them as a named list.",
+  "value": "A named list of class 'sx_scenarios' with the table of factors in the attribute\n'\"factors\"'.",
+  "sections": {
+    "Messages and common problems": "''build' must return a named list': return the arguments of 'sim_surv()' by name."
+  },
+  "references": "Morris TP, White IR, Crowther MJ (2019). Using simulation studies to evaluate\nstatistical methods. _Statistics in Medicine_ 38:2074-2102.\n\nAll references: 'sx_references(\"expand_scenarios\")'.",
+  "seealso": "'sim_study'",
+  "examples": "names(expand_scenarios(n = c(100, 500), tau = c(5, 10)))",
+  "links": ["sim_surv", "sim_study"]
+}

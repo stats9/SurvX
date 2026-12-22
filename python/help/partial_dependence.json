@@ -1,0 +1,29 @@
+{
+  "name": "partial_dependence",
+  "title": "Partial dependence and individual conditional expectation of a forest",
+  "aliases": "partial_dependence",
+  "description": "The prediction of the forest averaged over the rows while one covariate (or two) is\nset to the values of a grid (Friedman 2001); with 'ice = TRUE' also the curve of\nevery row (Goldstein et al. 2015). Where the individual curves are not parallel, the\ncovariate interacts with others.\n\n*Use it when* you want to see the shape of the effect the forest has learnt. With\nstrongly correlated covariates some grid points describe rows that do not occur;\nread the rug of the observed values.\n\n*Use something else when* you want to rank the covariates ('importance',\n'min_depth') or the effect of a treatment with a causal reading ('causal_forest',\n'adjusted_risk').",
+  "usage": "partial_dependence(\n  object,\n  ...,\n  variable,\n  times = NULL,\n  cause = NULL,\n  type = c(\"survival\", \"risk\", \"chf\"),\n  ngrid = 25L,\n  ice = FALSE,\n  max_ice = 200L\n)",
+  "arguments": {
+    "object": "a forest of 'rforest'.",
+    "...": "not used.",
+    "variable": "one or two covariate names.",
+    "times": "horizons of a survival forest; default the median event time.",
+    "cause": "one cause (a whole number, 1 or larger) of a competing-risks forest.",
+    "type": "'\"survival\"', '\"risk\"' or '\"chf\"' (survival forests).",
+    "ngrid": "number of grid points of a numeric covariate.",
+    "ice": "'TRUE': keep the curves of the rows (at most 'max_ice'; one covariate).",
+    "max_ice": "largest number of rows used for the individual curves."
+  },
+  "value": "An object of class 'SurvXPartial' with a 'plot()' method and 'as.data.frame()'.",
+  "sections": {
+    "Interpreting the result": "A value of 0.30 of a risk curve at 'x = 2' is the average predicted risk if every\nsubject of the data had the value 2 and kept the other covariates. It describes the\nfitted forest, not what would happen if the covariate were changed. Flat parts at\nboth ends are the behaviour of trees outside the dense part of the data.",
+    "Messages and common problems": "\"variable must be one or two of: ...\"\n     the name is not a covariate of the forest.\n\n\"partial dependence needs complete covariates\"\n     grow the forest with 'na_action = \"impute\"'.\n\n\"an unsupervised forest has no response to show; use proximity()\"\n     use 'proximity'.",
+    "Works with": "'print()', 'plot()', 'ggplot2::autoplot()' and 'as.data.frame()' of the result;\n'plot(fit, \"partial\")' and 'plot(fit, \"surface\")' of the forest.",
+    "Editing the figure and drawing it yourself": "The texts of the figure are arguments ('title', 'subtitle', 'xlab', 'ylab',\n'caption'; a string replaces the text of the package, 'NULL' removes it). The\nggplot2 figure ('ggplot2::autoplot()', or 'engine = \"ggplot2\"' where offered) is an\nordinary 'ggplot' object that is changed with '+', and the numbers drawn are in\n'p$data' and 'p$layers[[i]]$data'. Every base figure accepts 'xlim' and 'ylim'. See\n'SurvX-figures', also for what cannot be changed in a base figure."
+  },
+  "references": "Friedman JH (2001). Greedy function approximation: a gradient boosting machine.\nAnnals of Statistics 29:1189-1232.\n\nGoldstein A, Kapelner A, Bleich J, Pitkin E (2015). Peeking inside the black box:\nvisualizing statistical learning with plots of individual conditional expectation.\nJournal of Computational and Graphical Statistics 24:44-65.\n\nAll references: 'sx_references(\"rforest\")'.",
+  "seealso": "'rforest', 'importance'",
+  "examples": "set.seed(1)\nd <- data.frame(x1 = rnorm(200), x2 = rnorm(200), x3 = rnorm(200))\nd$y <- d$x1 + d$x2^2 + rnorm(200)\nf <- rforest(y ~ x1 + x2 + x3, d, ntree = 100, seed = 1, rng = \"core\")\np <- partial_dependence(f, variable = \"x2\", ice = TRUE)\nplot(p)",
+  "links": ["rforest", "importance", "min_depth", "causal_forest", "adjusted_risk", "proximity", "SurvX-figures"]
+}

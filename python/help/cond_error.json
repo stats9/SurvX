@@ -1,0 +1,22 @@
+{
+  "name": "cond_error",
+  "title": "Conditional error function of an adaptive design",
+  "aliases": "cond_error",
+  "description": "Evaluates the conditional error function A(p1) of a design from 'adaptive_design':\nthe probability, under the null hypothesis, that the trial rejects at the end given\nthe first-stage p-value p1.\n\n*Use it when* the second stage is redesigned after the interim analysis and the\nlevel for the second-stage p-value is needed: reject if p2 <= A(p1).\n\n*Use something else when* the planned test is a group-sequential design or a\nfixed-sample test: use 'adaptive_crp' (conditional rejection probability), which\ngives the same quantity for the planned test.",
+  "usage": "cond_error(design, p1)",
+  "arguments": {
+    "design": "an object from 'adaptive_design'.",
+    "p1": "first-stage p-values, in [0, 1]."
+  },
+  "details": "A(p1) = 1 for p1 <= alpha1, A(p1) = 0 for p1 > alpha0, and in between min(1,\n(c/p1)^(1/w)) for the Fisher test, 1 - pnorm((u - w1 * z1)/w2) with z1 = qnorm(1 -\np1) for the inverse normal test (Wassmer and Brannath 2016, eq. 6.11 and sec. 6.3.2)\nand 1 - pnorm(sqrt(u^2 - z1^2)) for the circular function (eq. 6.10). The values are\ncomputed by the core.",
+  "value": "A numeric vector of the same length as 'p1'.",
+  "sections": {
+    "Interpreting the result": "Each value is the significance level that the second-stage p-value must meet for the\nnull hypothesis to be rejected; it is 1 when the first stage already rejected and 0\nwhen the trial stops for futility.",
+    "Messages and common problems": "''p1' must be numbers in [0, 1]'.",
+    "Works with": "'adaptive_design', 'adaptive_analysis' (uses it for the conditional power)."
+  },
+  "references": "* Wassmer and Brannath (2016), sec. 6.3. 'sx_references(\"cond_error\")'.\n\n* Proschan and Hunsberger (1995). Designed extension of studies based on\n  conditional power. Biometrics 51:1315-1324.",
+  "seealso": "'adaptive_design', 'adaptive_analysis', 'adaptive_crp'",
+  "examples": "d <- adaptive_design(\"inverse_normal\", alpha = 0.05, futility = 0.5)\ncond_error(d, c(0.001, 0.01, 0.1, 0.4, 0.6))",
+  "links": ["adaptive_design", "adaptive_crp", "adaptive_analysis"]
+}

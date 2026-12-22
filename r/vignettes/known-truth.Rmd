@@ -1,0 +1,123 @@
+---
+title: "11. Data with known truth"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{11. Data with known truth}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4.5, dpi = 96)
+old_options <- options(width = 100)
+```
+
+## The question
+
+Real data never say whether an analysis was right, because the truth is not known. To check a method, plan a study or
+teach, one needs data **drawn from a stated mechanism**, together with the true values that an analysis should
+recover.
+
+## A first data set
+
+Two causes, two covariates and random censoring; `sim_surv()` returns the data and remembers how they were made.
+
+```{r first}
+library(SurvX)
+causes <- list(relapse = list(baseline = "weibull", rate = 0.15, shape = 1.2, formula = ~ trt + age,
+                              coef = c(-0.5, 0.3)),
+               death = list(baseline = "gompertz", rate = 0.05, shape = 0.08, formula = ~ age, coef = 0.5))
+d <- sim_surv(n = 500, covariates = list(age = sim_normal(), trt = sim_binary(0.5)), causes = causes,
+              censoring = cens_uniform(2, 12), times = c(2, 5, 10), seed = 1, rng = "core")
+head(as.data.frame(d), 4)
+```
+
+## The truth that belongs to it
+
+```{r truth}
+str(d@truth, max.level = 1)
+new <- data.frame(age = 0, trt = c(0, 1))
+s <- sim_surv(causes = causes, data = new, times = c(2, 5, 10), seed = 1, rng = "core")
+s@truth$cif[, , 1]                       # true incidence of relapse, control and treated
+```
+
+An analysis can now be compared with the number it is supposed to estimate:
+
+```{r recover}
+fit <- csc(Event(time, status) ~ trt + age, as.data.frame(d))
+predict(fit, new, times = c(2, 5, 10), cause = 1)
+```
+
+The differences are sampling error: one data set of 500 is one realisation. Whether a method is unbiased is judged
+over many (document 12).
+
+## What can be built in
+
+| Feature | Argument |
+|---|---|
+| competing events; subdistribution or cumulative incidence models | `causes`, `scale =` |
+| time-varying effects | `tt =`, `tvc =` |
+| cured fraction | `cure =` |
+| clusters and frailty | `cluster =`, `frailty =` |
+| censoring that depends on covariates or on the frailty | `cens_dependent()`, `cens_informative()` |
+| delayed entry, interval censoring, rounded (tied) times | `entry =`, `interval =`, `round =` |
+| a stated proportion of censoring or share of each cause | `target =` |
+| assignment of treatment that depends on covariates | `sim_binary(formula =)` |
+| a recruiting trial with interim looks | `trial = sim_trial()` |
+
+```{r mixed}
+m <- sim_surv(n = 4000, covariates = list(x = sim_normal()),
+              causes = list(baseline = "weibull", rate = 0.2, shape = 1.3, formula = ~ x, coef = 0.6),
+              target = list(censored = 0.3), censoring = cens_exponential(0.1), seed = 2, rng = "core")
+mean(as.data.frame(m)$status == 0)       # the censored share asked for
+```
+
+```{r curves, fig.cap = "Kaplan-Meier estimate from the data and the truth of the mechanism."}
+u <- sim_surv(n = 500, causes = list(baseline = "weibull", rate = 0.2, shape = 1.5),
+              censoring = cens_uniform(2, 8), seed = 3, rng = "core")
+plot(km(Event(time, status) ~ 1, as.data.frame(u)), title = "500 subjects and the true survival")
+curve(exp(-0.2 * x^1.5), from = 0, to = 8, add = TRUE, col = "#D55E00", lwd = 2, lty = 2)
+legend("bottomleft", c("Kaplan-Meier", "truth"), lty = c(1, 2), col = c("black", "#D55E00"), bty = "n")
+```
+
+## Report how the data were made
+
+```{r describe}
+sim_describe(d)
+```
+
+The text can go into the methods section or supplement of a paper; with the seed and `rng = "core"` the data are
+reproduced exactly, also outside R.
+
+## Fitted models as mechanisms
+
+`simulate()` draws new event times from a fitted model, for a parametric bootstrap or a plasmode study:
+
+```{r plasmode}
+sims <- stats::simulate(fit, nsim = 2, seed = 4, newdata = new, rng = "core")
+str(sims, max.level = 1)
+```
+
+## When not to rely on simulated data
+
+* A result holds for the mechanisms simulated, not for all data. Choose them near the real application and include
+  ones that break the assumptions.
+* A method that wins on data from its own model is only shown to be consistent with itself.
+* Numbers drawn with a version before 1.0.0 may differ; record the version and the seed.
+
+## References
+
+Beyersmann J, Latouche A, Buchholz A, Schumacher M (2009). Simulating competing risks data in survival analysis.
+*Statistics in Medicine* 28:956-971.
+
+Morris TP, White IR, Crowther MJ (2019). Using simulation studies to evaluate statistical methods. *Statistics in
+Medicine* 38:2074-2102.
+
+```{r session}
+sx_references("sim_surv")
+sessionInfo()
+```
+
+```{r reset-options, include = FALSE}
+options(old_options)
+```

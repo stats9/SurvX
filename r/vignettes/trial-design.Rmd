@@ -1,0 +1,132 @@
+---
+title: "10. Designing a trial"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{10. Designing a trial}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4.5, dpi = 96)
+old_options <- options(width = 100)
+```
+
+## The question
+
+A new treatment is expected to lower the death rate by 30%. Median survival with the standard treatment is 24
+months; patients can be recruited over 12 months and followed for 24 more. How many patients and events are needed,
+may the trial stop early, and how does the design behave if the assumptions are wrong?
+
+## Events and patients
+
+The power of the log-rank test depends on the number of **events** (Schoenfeld 1983); the number of patients follows
+from how many events the recruitment and follow-up produce.
+
+```{r size}
+library(SurvX)
+s <- sample_size_surv(power = 0.9, hr = 0.7, alpha = 0.05, sides = 2, accrual = 12, followup = 24,
+                      survival = list(rate = log(2) / 24))
+s
+```
+
+The required events change quickly with the assumed effect:
+
+```{r power-curve, fig.cap = "Power as a function of the number of patients."}
+plot(s)
+```
+
+## Looking early
+
+With interim analyses each look spends part of the type I error (Lan and DeMets 1983); O'Brien-Fleming type spending
+is strict early and nearly unchanged at the end.
+
+```{r design}
+g <- gs_design(hr = 0.7, power = 0.9, alpha = 0.05, sides = 2, k = 3, survival = list(rate = log(2) / 24),
+               accrual = 12, followup = 24)
+g
+```
+
+```{r boundaries, fig.cap = "Stopping boundaries against the information fraction."}
+plot(g)
+```
+
+The maximum number of events is only slightly above the fixed design, and the expected number is smaller (268 against 334 events) when
+the effect is real. An early stop needs a very large observed effect (hazard ratio about 0.50 at the first look).
+
+## At an interim analysis
+
+```{r monitor}
+gs_monitor(g, z = c(1.2, 2.9))
+cond_power(z = 1.5, events = 150, events_final = 335, hr = 0.7)
+```
+
+The first call applies the boundary and gives an estimate and interval that account for the stopping rule. The second
+asks how likely success still is: under the planned effect (`power_alternative`) and under the effect seen so far
+(`power_estimate`). The two can disagree widely, and the choice must be made in advance.
+
+## Changing the design during the trial
+
+A design that may re-estimate the sample size from interim results needs a combination test (Wassmer and Brannath
+2016).
+
+```{r adaptive}
+a <- adaptive_design("inverse_normal", alpha = 0.025, futility = 0.5)
+a
+cond_error(a, c(0.01, 0.1, 0.3))
+```
+
+`cond_error()` is the error that may be spent in the second stage after each first-stage p-value;
+`adaptive_analysis()` and `adaptive_inference()` carry out the analysis.
+
+*A sentence for a protocol:* "A group-sequential design with three analyses and O'Brien-Fleming type alpha spending
+(two-sided 0.05) has 90% power for a hazard ratio of 0.70 with at most 335 deaths."
+
+## Does the design behave as stated? A simulation
+
+2000 trials per situation, analysed at the planned event counts with the planned boundaries. Script:
+`precompute/trial_sim.R` (`sim_surv(trial = sim_trial())`).
+
+```{r sim-read, echo = FALSE}
+s <- utils::read.csv("precomputed/trial_sim.csv")
+knitr::kable(s, row.names = FALSE, digits = 3,
+             caption = "Proportion rejecting, stopping at the first and second look, and mean duration in months")
+```
+
+* No effect: the rejection rate is the planned 5%.
+* The planned effect: power 90%, with more than half of the trials stopping at the second look.
+* An effect that starts only after 6 months: the power stays near 88% **because follow-up was extended until the
+  events accumulated and the later effect is stronger** (hazard ratio 0.6); early stopping becomes much rarer and the
+  trial takes longer. A delayed effect of the same later size as planned would lose more.
+
+Simulate the departures that are plausible for the treatment at hand before fixing the protocol.
+
+## When not to use these formulas
+
+* Non-proportional hazards expected: design for restricted mean time (`type = "rmst"`) or simulate.
+* Competing events: the events of interest accrue more slowly (`type = "cause_specific"` or `"subdistribution"`).
+* Very small trials: the normal approximation is rough; check by simulation.
+
+## Using your own data
+
+1. State the hazard ratio that would change practice, not the one hoped for.
+2. Take the control survival from recent data and vary it.
+3. Allow for loss to follow-up (`loss =`) and non-compliance.
+4. Fix the number of looks and the spending function in the protocol.
+
+## References
+
+Lan KKG, DeMets DL (1983). Discrete sequential boundaries for clinical trials. *Biometrika* 70:659-663.
+
+Schoenfeld DA (1983). Sample-size formula for the proportional-hazards regression model. *Biometrics* 39:499-503.
+
+Wassmer G, Brannath W (2016). *Group Sequential and Confirmatory Adaptive Designs in Clinical Trials*. Springer.
+
+```{r session}
+sx_references("gs_design")
+sessionInfo()
+```
+
+```{r reset-options, include = FALSE}
+options(old_options)
+```

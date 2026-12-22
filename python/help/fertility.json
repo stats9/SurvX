@@ -1,0 +1,13 @@
+{
+  "name": "fertility",
+  "title": "Fertility history of rural women in Shiraz: competing risks data",
+  "aliases": "fertility",
+  "doc_type": "data",
+  "description": "Time from marriage to the outcome of the first pregnancy, a live birth (the event of\ninterest) or a stillbirth or abortion (the competing event), or to the interview\nwithout either (censored), in a cross-sectional survey, carried out in 2008, of\nwomen aged 15 to 49 years in rural areas of Shiraz, Iran. The 652 women are those\nwithout an undesired first pregnancy. The data were analysed by Shayan, Ayatollahi\nand Zare (2011) to model the cumulative incidence of live birth with competing\nrisks.",
+  "usage": "fertility",
+  "format": "A data frame with 652 rows and 5 variables:\n\n'id'\n     subject identifier.\n\n'time'\n     time from marriage to the event or to censoring, in years.\n\n'status'\n     '0' = censored (45 women), '1' = live birth (574), '2' = stillbirth or abortion\n     (33).\n\n'education'\n     factor: '\"illiterate\"' (93), '\"primary/secondary\"' (468), '\"higher\"' (91).\n\n'age'\n     age of the woman (years) at the time of the event or of censoring, as recorded\n     in the source.",
+  "details": "Times are recorded to about a day and many are tied (390 of 652 values are repeats),\nwhich makes the data a good test of the handling of tied times. Because 'age' is\nmeasured at the end of follow-up, it is not a baseline covariate: use it for\ndescription, not as a predictor of the time to the event.",
+  "source": "Collected by Zahra Shayan (Department of Biostatistics, School of Medicine, Shiraz\nUniversity of Medical Sciences, Shiraz, Iran) for a doctoral thesis; distributed\nwith permission and without names or other direct identifiers.\n\nShayan Z, Ayatollahi SMT, Zare N (2011). A parametric method for cumulative\nincidence modeling with a new four-parameter log-logistic distribution. Theoretical\nBiology and Medical Modelling 8:43.\n\\Sexpr[results=rd]{tools:::Rd_expr_doi(\"10.1186/1742-4682-8-43\")}",
+  "examples": "str(fertility)\ntable(fertility$status)\n\n## cumulative incidence of live birth and of stillbirth/abortion by education\nfit <- aj(Event(time, status) ~ education, fertility)\nfit\nplot(fit)\n\n## effect of education on the cumulative incidence of live birth\nfg(Event(time, status) ~ education, fertility, cause = 1)",
+  "links": []
+}

@@ -1,0 +1,143 @@
+---
+title: "7. Incomplete data: delayed entry, intervals, clusters"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{7. Incomplete data: delayed entry, intervals, clusters}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+has_survival <- requireNamespace("survival", quietly = TRUE) && requireNamespace("boot", quietly = TRUE)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4.2, dpi = 96,
+                      eval = has_survival)
+old_options <- options(width = 100)
+```
+
+## The question
+
+Three things are often true of follow-up data: people enter observation late, the event is only known to have
+happened between two visits, or subjects come in groups. What goes wrong if this is ignored, and how is it used?
+
+## Delayed entry
+
+`channing` (boot package) records residents of a retirement community. The time scale is age; a resident is observed
+only from the age at which they moved in, so those who died younger never appear (Klein and Moeschberger 2003,
+example 1.16).
+
+```{r entry}
+library(SurvX)
+x <- subset(boot::channing, exit > entry)
+x$entry <- x$entry / 12                          # age in years
+x$exit <- x$exit / 12
+ignored <- cox(Event(exit, cens) ~ sex, x)
+used <- cox(Event(exit, cens, entry = entry) ~ sex, x)
+rbind("entry ignored" = estimates(ignored)[, c("exp_estimate", "exp_lower", "exp_upper")],
+      "entry used" = estimates(used)[, c("exp_estimate", "exp_lower", "exp_upper")])
+```
+
+`Event(time, status, entry = )` puts each subject in the risk set only from entry. The hazard ratio of men against
+women changes from 1.23 to 1.38; neither interval excludes 1.
+
+## Interval censoring
+
+Here the event is seen only at yearly visits, some of them missed. The data are simulated, so that the truth is
+known: a Weibull time with a hazard ratio of exp(-0.5) for `g = 1`.
+
+```{r interval}
+s <- as.data.frame(sim_surv(n = 300, covariates = list(g = sim_binary(0.5)),
+                            causes = list(baseline = "weibull", rate = 0.1, shape = 1.5, formula = ~ g, coef = -0.5),
+                            censoring = cens_uniform(2, 10),
+                            interval = list(visits = 1:10, miss = 0.2, jitter = 0.1), seed = 1, rng = "core",
+                            truth = FALSE))
+head(s, 4)
+```
+
+`Interval(left, right)` says that the event lies in `(left, right]`; `right = Inf` means it was not seen. A subject
+with `(0, Inf]` carries no information and is left out (two of the 300 here). The nonparametric estimate (Turnbull 1976;
+test of Fay and Shaw 2010) and a parametric model:
+
+```{r turnbull}
+np <- turnbull(Interval(left, right) ~ g, s, times = c(2, 5), B = 100, seed = 1)
+np
+```
+
+```{r turnbull-plot, fig.cap = "Nonparametric survival curves from interval-censored data."}
+plot(np)
+```
+
+```{r parametric}
+parsurv(Interval(left, right) ~ g, s)
+```
+
+The column "identified range" matters: where the visits do not say how the probability is spread inside an interval,
+the data give a range and not a number.
+
+## Clusters
+
+`kidney` (survival package) has two infections per patient (McGilchrist and Aisbett 1991). The two times of one
+patient are not independent.
+
+```{r cluster}
+k <- survival::kidney
+robust <- cox(Event(time, status) ~ age + sex + cluster(id), k)
+frail <- cox(Event(time, status) ~ age + sex + frailty(id), k)
+robust
+frail
+```
+
+The two answer different questions. `cluster()` keeps the population-average effect and corrects its standard error.
+`frailty()` estimates the effect **for a given patient** and how much patients differ (theta); its hazard ratio is
+further from 1.
+
+*A sentence for a report:* "Allowing for a shared gamma frailty of the patient, the hazard of infection was lower in
+women than in men (conditional hazard ratio 0.21, 95% CI 0.08 to 0.56; frailty variance 0.40)."
+
+## What ignoring it costs: a simulation with known truth
+
+Script: `precompute/incomplete_sim.R` (500 data sets per question; Weibull event times).
+
+```{r sim-read, eval = TRUE, echo = FALSE}
+s <- utils::read.csv("precomputed/incomplete_sim.csv")
+knitr::kable(s, row.names = FALSE, digits = 3)
+```
+
+* Ignoring delayed entry overstates survival: the early deaths that could not be observed are missing.
+* Placing an event at the midpoint between visits and using Kaplan-Meier understates survival here, with visits two
+  years apart and an estimate at time 3, inside an interval. The likelihood of the intervals is unbiased.
+* Ignoring clusters when a covariate is constant within them gives intervals that are far too narrow (they cover 64%
+  instead of 95%); `cluster()` repairs this.
+
+## When not to rely on these methods
+
+* Entry, visits and censoring must not depend on the prognosis given the covariates.
+* With delayed entry the first event times often have very few subjects at risk; the warnings say so, and estimates
+  there are unstable.
+* A parametric model for interval data is only as good as its shape; compare it with `turnbull()`.
+* A frailty distribution is an assumption; with very few subjects per cluster it is weakly identified.
+
+## Using your own data
+
+1. Delayed entry: `Event(time, status, entry = entry)`, one time scale for all.
+2. Visits: `Interval(left, right)`, not an imputed time.
+3. Clusters: `cluster(id)` for average effects, `frailty(id)` for effects within a cluster.
+
+## References
+
+Fay MP, Shaw PA (2010). Exact and asymptotic weighted logrank tests for interval censored data. *Journal of
+Statistical Software* 36(2):1-34.
+
+Klein JP, Moeschberger ML (2003). *Survival Analysis*, 2nd ed. Springer.
+
+McGilchrist CA, Aisbett CW (1991). Regression with frailty in survival analysis. *Biometrics* 47:461-466.
+
+Turnbull BW (1976). The empirical distribution function with arbitrarily grouped, censored and truncated data.
+*Journal of the Royal Statistical Society B* 38:290-295.
+
+```{r session, eval = TRUE}
+sessionInfo()
+```
+
+```{r reset-options, include = FALSE}
+options(old_options)
+```

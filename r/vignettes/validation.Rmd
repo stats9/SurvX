@@ -1,0 +1,150 @@
+---
+title: "14. Validation"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{14. Validation}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+has_survival <- requireNamespace("survival", quietly = TRUE)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = has_survival)
+```
+
+A package for statistical analysis must give the right numbers. Every estimator and model of
+SurvX was checked in three ways:
+
+1. **accuracy**: the results are compared with those of the established reference packages, on
+   simulated and real data sets with and without ties, strata, delayed entry, clusters and
+   weights;
+2. **statistical properties**: a Monte Carlo study checks bias, standard errors and the coverage
+   of confidence intervals, and the size and power of the tests;
+3. **stability**: difficult data (few events, heavy censoring, ties, separation, extreme scales,
+   collinearity) must give either a correct result, a fit flagged as not converged, or a clear
+   error, never a silent wrong answer; and results must not depend on the order of the rows or the
+   units of time.
+
+The suite consists of R scripts that are run on an installed copy of the package and write one text
+file and one PDF of figures; a run takes about 20 minutes in quick mode and several hours in full
+mode. A shorter script comes with the package: it compares the main functions with **survival**,
+**cmprsk** and **riskRegression** and writes its report in the temporary folder of the
+session, whose path is printed at the end (`Rscript check_SurvX.R out_dir=check` keeps it in the folder `check`):
+
+```{r, eval = FALSE}
+source(system.file("validation", "check_SurvX.R", package = "SurvX"))
+```
+
+## Agreement with the reference packages
+
+Largest difference over all data sets of the full run (82 data sets, up to $n = 20000$):
+
+| SurvX | Reference | Quantity | Largest difference |
+|---|---|---|---|
+| `km()` | `survival::survfit` | survival, Greenwood SE, median and CI | $10^{-15}$ |
+| `logrank_test()` | `survival::survdiff` | log-rank, Peto-Peto, stratified | relative $3 \times 10^{-6}$ |
+| `rmst()` | `survival::survfit`, `survRM2::rmst2` | RMST and its SE | $10^{-11}$ |
+| `hazard_np()` | `survival::survfit(ctype = 1)` | Nelson-Aalen | $10^{-15}$ |
+| `aj()` | `cmprsk::cuminc`, `survival::survfit` | cumulative incidence | $10^{-14}$ |
+| `gray_test()` | `cmprsk::cuminc` | Gray's statistics | $10^{-11}$ |
+| `cox()` | `survival::coxph` | coefficients, variances, log-likelihood | $10^{-6}$ |
+| `cox()` with `tt()` | `survival::coxph(tt = )` | coefficients, variances | $10^{-8}$ |
+| `ph_test()` | `survival::cox.zph` | score tests (4 transforms) | $10^{-7}$ |
+| `predict(cox)` | `survival::survfit.coxph` | predicted survival | $10^{-9}$ |
+| `residuals(cox)` | `survival::residuals.coxph` | martingale, deviance, scaled Schoenfeld | $10^{-8}$ |
+| `fg()` | `cmprsk::crr` | coefficients, robust variance, predictions | $10^{-7}$ |
+| `fg()` with delayed entry | `survival::finegray` + `coxph` | coefficients, robust variance | $10^{-7}$ |
+| `csc()` | `survival::coxph`, `riskRegression::CSC` | coefficients, variances, predicted CIF | $10^{-6}$ |
+| `parsurv()` | `survival::survreg` | AFT coefficients, SEs, log-likelihood | $10^{-9}$ |
+| `parsurv()` | `flexsurv::flexsurvreg`, `flexsurvspline` | log-likelihood, coefficients, SEs | optimiser tolerance |
+| `cure()` | `flexsurvcure::flexsurvcure` | log-likelihood, predictions | optimiser tolerance |
+| `brier_score()`, `auc_t()` | `riskRegression::Score` | Brier score, AUC | $10^{-14}$ |
+
+Time-varying effects, interval-censored data and shared frailty:
+
+| SurvX | Reference | Quantity | Largest difference |
+|---|---|---|---|
+| `time_effects()` (log form) | `survival::coxph(tt = )` | coefficients | $4 \times 10^{-14}$ |
+| `turnbull()` | `icenReg::ic_np`, `interval::icfit` | NPMLE log-likelihood, survival | $10^{-10}$, $10^{-7}$ |
+| `turnbull()` test | `interval::ictest` (Finkelstein scores, pclt) | statistic, p-value | identical to the printed digits |
+| `parsurv(Interval())` | `survival::survreg(interval2)` | coefficients, scale, log-likelihood | $2 \times 10^{-10}$ |
+| `parsurv(Interval())` | `flexsurv` (Gompertz, generalized gamma, spline) | log-likelihood | optimiser tolerance |
+| `cox(... + frailty())` | `frailtyEM::emfrail` | frailty variance, likelihood ratio test | identical to the printed digits |
+| `parsurv(... + frailty())` | `parfm::parfm` (Weibull, Gompertz, exponential) | log-likelihood, frailty variance | $10^{-10}$ |
+
+Further measures of prediction performance:
+
+| SurvX | Reference | Quantity | Largest difference (quick run) |
+|---|---|---|---|
+| `cindex()` (Harrell) | `survival::concordance(reverse = TRUE)` | C and its standard error | $10^{-17}$ |
+| `cindex(method = "uno")` | `survival::concordance(timewt = "n/G2", ymax)` | C | $10^{-16}$ |
+| `cindex(method = "uno")`, competing risks | `pec::cindex(cause = )` | C (Wolbers et al. 2014) | equal when no censoring time equals an event time |
+| standard errors and paired differences of Brier score and AUC | `riskRegression::Score(conservative = TRUE)` | SE, difference, its SE and p-value | $10^{-13}$ |
+| `calibration()`: O/E | `survival::survfit` (Aalen-Johansen) | O/E | $10^{-15}$ |
+| `calibration()`: ICI, E50, E90 | `survival::coxph` (or `finegray`) with `splines::ns` | ICI, E50, E90 | $10^{-9}$ |
+| `decision_curve()` | `dcurves::dca`; `survival::survfit` | net benefit | $10^{-15}$ |
+| `anova()` | `survival::anova.coxph`; `survreg` and cause-specific `coxph` log-likelihoods | statistic, p-value | $10^{-11}$ |
+
+The penalized-likelihood frailty fit of `survival::coxph` maximises a different criterion and
+agrees closely but not exactly. For log-normal and log-logistic baselines `parfm` stopped below the
+maximum (its log-likelihood was lower than that of the model without frailty), so these rows are
+reported, not judged.
+
+"Optimiser tolerance" means that the reference package maximises the likelihood numerically
+with its own stopping rule; where the results differ beyond it, SurvX reaches the higher
+log-likelihood. `directcif()` has no other implementation in R; its likelihoods, scores and
+information matrices were checked against independent code and numerical differentiation.
+
+## A check you can run
+
+The comparison with **survival** takes a few lines:
+
+```{r}
+library(SurvX)
+lung <- survival::lung
+lung$status <- lung$status - 1
+ours <- cox(Event(time, status) ~ age + sex + ph.ecog, lung)
+ref <- survival::coxph(survival::Surv(time, status) ~ age + sex + ph.ecog, data = lung)
+cbind(SurvX = coef(ours), survival = coef(ref), difference = coef(ours) - coef(ref))
+max(abs(vcov(ours) - vcov(ref)))
+```
+
+## Statistical properties
+
+In the Monte Carlo study (1000 replications for each of $n$ = 200, 500 and 1000), data were
+generated from each model with known parameters. Across the models, the mean standard error
+matched the empirical standard deviation of the estimates (ratios mostly between 0.95 and 1.05),
+the 95% confidence intervals covered close to 95%, and the tests held their level (log-rank 4-6%,
+Gray 4-5%, `ph_test()` 5-6% at the 5% level). Two findings shaped the package:
+
+* with delayed entry, the robust variance of the Fine-Gray model, which treats the weights as
+  known (as `survival::finegray` does), was 5-11% too small; the default with delayed entry is therefore
+  `variance = "analytic"`, which includes the estimation of the weights, and
+  `variance = "bootstrap"` is the most accurate choice for small samples (`?fg`);
+* with the Kaplan-Meier transform and $n = 300$, the size of the proportional hazards test was
+  above 5% in one design, identically for `survival::cox.zph` on the same data: a property of the
+  test, not of the code.
+
+## Speed
+
+The time of the reference divided by the time of SurvX for the same task on the same data (above 1:
+SurvX is faster): the median over real data sets that ship with the reference packages, and the
+value at the largest sample size, made by resampling. Only the fitting call is timed (minimum of
+five timings; R 4.6.2 on a 16-core AMD64 machine under Windows).
+
+| Task | Reference | Median, real data | At the largest $n$ |
+|---|---|---|---|
+| Cox regression | `survival::coxph` | 1.2 | 1.9 ($n = 100000$) |
+| Fine-Gray regression | `cmprsk::crr` | 13 | $7 \times 10^5$ ($n = 100000$) |
+| cause-specific Cox, predicted incidence | `riskRegression::CSC` | 6.4 | 4.3 ($n = 100000$) |
+| Gompertz proportional hazards | `flexsurv::flexsurvreg` | 8 | 14 ($n = 100000$) |
+| Royston-Parmar spline | `flexsurv::flexsurvspline` | 30 | 48 ($n = 100000$) |
+| mixture cure model | `flexsurvcure::flexsurvcure` | 51 | 86 ($n = 100000$) |
+| Cox with gamma frailty | `frailtyEM::emfrail` | 87 | 1030 ($n = 10000$) |
+| Kaplan-Meier | `survival::survfit` | 0.8 | 1.5 ($n = 100000$) |
+| Turnbull estimate | `icenReg::ic_np` | 0.4 | 1.3 ($n = 100000$) |
+| log-normal regression | `survival::survreg` | 0.7 | 1.0 ($n = 100000$) |
+
+`crr` grows with the square of the sample size and SurvX does not, hence the very large ratio. On
+data of a few hundred subjects the last three tasks take one to two milliseconds in SurvX, a
+fraction of a millisecond longer than in the reference package.

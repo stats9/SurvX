@@ -1,0 +1,167 @@
+---
+title: "5. How good is the prediction for a new patient?"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{5. How good is the prediction for a new patient?}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+has_survival <- requireNamespace("survival", quietly = TRUE)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4.5, dpi = 96,
+                      eval = has_survival)
+old_options <- options(width = 100)
+```
+
+## The question
+
+A model gives a patient a risk of dying within five years. Before the number is used in a decision, four things have
+to be known: how close predicted risks are to what happens (**Brier score**; Gerds and Schumacher 2006), whether patients who die get higher
+risks (**AUC**), whether a predicted 20% happens to 20% of such patients (**calibration**), and whether deciding by
+the model does more good than harm (**net benefit**). All must be measured on patients the model has not seen.
+
+## The data and two models
+
+The randomised patients of the primary biliary cholangitis trial (`pbc`, survival package; Therneau and Grambsch
+2000). The event is death; transplantation is a competing event and is handled in the last sections.
+
+```{r data}
+library(SurvX)
+d <- survival::pbc[!is.na(survival::pbc$trt), ]
+d$years <- d$time / 365.25
+d$death <- as.integer(d$status == 2)
+small <- cox(Event(years, death) ~ age + edema, d)
+large <- cox(Event(years, death) ~ age + edema + log(bili) + albumin + log(protime), d)
+```
+
+## Honest accuracy: cross-validation
+
+`compare_models()` refits every model in each fold and scores it on the patients left out.
+
+```{r compare}
+cm <- compare_models(Event(years, death) ~ age + edema + log(bili) + albumin + log(protime), d,
+                     models = list(small = function(f, data) cox(Event(years, death) ~ age + edema, data),
+                                   large = function(f, data) cox(f, data)),
+                     times = c(2, 5), seed = 1)
+cm
+```
+
+At five years the larger model has the clearly smaller Brier score (0.11 against 0.17) and the higher AUC; at two years
+the two are not distinguishable. For nested models the likelihood ratio test is the reliable test of the added terms.
+
+```{r compare-plot, fig.cap = "Cross-validated measures of the two models."}
+plot(cm)
+```
+
+*A sentence for a report:* "In five-fold cross-validation, the model with bilirubin, albumin and prothrombin time had
+a 5-year Brier score of 0.11 (index of prediction accuracy 48%) and an AUC of 0.91."
+
+## Calibration and clinical usefulness of one model
+
+```{r assess}
+a <- assess(large, data = d, times = 5, validation = "cv", seed = 1)
+a
+```
+
+```{r calibration-plot, fig.width = 5.5, fig.height = 5, fig.cap = "Predicted against observed 5-year risk."}
+plot(a, what = "calibration")
+```
+
+```{r decision}
+risk <- list(small = 1 - predict(small, d, times = 5, type = "survival")[, 1],
+             large = 1 - predict(large, d, times = 5, type = "survival")[, 1])
+dc <- decision_curve(risk, d$years, d$death, t = 5)
+plot(dc)
+```
+
+The net benefit (Vickers and Elkin 2006) is read at the **threshold** at which a clinician would act: a model is
+useful at a threshold only where its curve lies above both "treat all" and "treat none". The curve above is computed
+on the data used for fitting and is therefore optimistic.
+
+## A score from elsewhere
+
+Risks computed by another program, a published score or a model of another package are assessed in the same way:
+
+```{r external}
+external <- risk$large                 # stands for a column of risks obtained elsewhere
+assess(risk_input(external, times = 5, label = "published score"), time = d$years, status = d$death)
+```
+
+`sx_model()` and `assess_register()` do the same for a model object with its own way of predicting.
+
+## With a competing event
+
+Status 2 is death and 1 transplantation. A model of the cumulative incidence is assessed for one cause; subjects
+with the other event count as not having had it (Blanche et al. 2013).
+
+```{r competing}
+cr <- csc(Event(years, status) ~ age + edema + log(bili) + albumin, d)
+assess(cr, data = d, times = 5, cause = 2)
+```
+
+## One-sided bound for an individual
+
+Instead of one risk, a **lower predictive bound** states a time that a new patient passes without the event with a
+chosen probability (calibrated to the data, Candes, Lei and Ren 2023):
+
+```{r bound}
+pb <- predictive_bound(cr, d, horizon = 8, alpha = 0.1, cause = 2, seed = 1)
+pb
+```
+
+## How optimistic is the apparent accuracy? A simulation with known truth
+
+Data with two real covariates and a number of pure noise variables; the Brier score at time 3 of a Cox model with all
+of them. "New subjects" is the value on 20000 patients not used in the fit, the quantity one wants to know. Script:
+`precompute/prediction_sim.R` (300 replicates).
+
+```{r sim-read, eval = TRUE, echo = FALSE}
+s <- utils::read.csv("precomputed/prediction_sim.csv")
+tab <- stats::reshape(s, idvar = "setting", timevar = "measure", direction = "wide")
+names(tab) <- sub("mean.", "", names(tab), fixed = TRUE)
+knitr::kable(tab, row.names = FALSE, digits = 4, caption = "Mean Brier score (smaller is better)")
+```
+
+With many subjects and few variables the three agree. With 200 subjects and noise variables the apparent score looks
+**better** as noise is added, while the score on new patients gets **worse**. Cross-validation follows the second.
+
+## When not to rely on these measures
+
+* Cross-validation measures accuracy in the population the data came from. Transport to another hospital or period
+  needs external data.
+* Choosing many variables on the same data must be repeated inside every fold, otherwise the result is optimistic.
+* With few events the standard errors are wide; a difference that is not significant is not evidence of equality.
+* The weights assume censoring unrelated to the covariates unless `censoring =` is given.
+
+## Using your own data
+
+1. State the horizon and the event before looking at results.
+2. Compare candidates with `compare_models()` and a fixed `seed`.
+3. Report Brier score or IPA, AUC and a calibration plot together.
+4. Draw the decision curve only for thresholds that are clinically meaningful.
+
+## References
+
+Blanche P, Dartigues JF, Jacqmin-Gadda H (2013). Estimating and comparing time-dependent areas under receiver
+operating characteristic curves for censored event times with competing risks. *Statistics in Medicine*
+32:5381-5397.
+
+Candes E, Lei L, Ren Z (2023). Conformalized survival analysis. *Journal of the Royal Statistical Society B*
+85:24-45.
+
+Gerds TA, Schumacher M (2006). Consistent estimation of the expected Brier score in general survival models with
+right-censored event times. *Biometrical Journal* 48:1029-1040.
+
+Therneau TM, Grambsch PM (2000). *Modeling Survival Data: Extending the Cox Model*. Springer.
+
+Vickers AJ, Elkin EB (2006). Decision curve analysis: a novel method for evaluating prediction models. *Medical
+Decision Making* 26:565-574.
+
+```{r session, eval = TRUE}
+sessionInfo()
+```
+
+```{r reset-options, include = FALSE}
+options(old_options)
+```

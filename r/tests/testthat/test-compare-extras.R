@@ -1,0 +1,63 @@
+# compare_models(), compare_models() and model_scan() with strata(), cluster() and offset() in the formula (plan R4 consumers,
+# option A, 2026-12-01): models that can use them are compared, models that cannot are reported with the reason and left
+# out, never fitted without them. The joint and weighted directcif() models take strata, clusters and offsets (ADR-027,
+# ADR-028).
+
+cmx_data <- function(n = 200, seed = 61) {
+  set.seed(seed)
+  d <- data.frame(x = rnorm(n), z = rbinom(n, 1, 0.5), g = sample(c("a", "b"), n, TRUE), o = rnorm(n, 0, 0.3), cl = sample(1:50, n, TRUE))
+  t1 <- rexp(n, 0.15 * exp(0.5 * d$x + d$o)); t2 <- rexp(n, 0.1 * exp(-0.4 * d$z)); cs <- runif(n, 0.5, 9)
+  d$time <- pmin(t1, t2, cs)
+  d$status <- ifelse(d$time == cs, 0L, ifelse(t1 < t2, 1L, 2L))
+  d
+}
+
+test_that("compare_models() with strata, cluster and offset equals compare_models() of the same models", {
+  d <- cmx_data()
+  fm <- Event(time, status) ~ x + z + strata(g) + offset(o)
+  # every model that does not take offset() gives one warning: all are collected, and each must say why
+  ws <- character(0)
+  cm <- withCallingHandlers(compare_models(fm, d, times = c(2, 4), folds = 3, seed = 7, rng = "core"),
+                            warning = function(w) { ws <<- c(ws, conditionMessage(w)); invokeRestart("muffleWarning") })
+  # (a cause-specific Cox fold may also say that incidences were limited to 1: very few subjects at risk)
+  expect_true(all(grepl("could not be fitted|were limited to 1", ws)))
+  expect_true(all(c("Fine-Gray", "cause-specific Cox") %in% cm@table$model))
+  cv <- compare_models(fm, d, models = list("Fine-Gray" = function(f, d) fg(f, d), "cause-specific Cox" = function(f, d) csc(f, d)),
+                   times = c(2, 4), folds = 3, seed = 7, rng = "core")
+  a <- cm@table[cm@table$model %in% c("Fine-Gray", "cause-specific Cox"), ]; b <- cv@table
+  a <- a[order(a$model), ]; b <- b[order(b$model), ]
+  # the measures of each model (not the differences to the reference model, which depend on the set of models)
+  nums <- intersect(names(a)[vapply(a, is.numeric, logical(1))], names(b))
+  nums <- nums[!grepl("_diff", nums)]
+  expect_true(length(nums) > 0)
+  for (nm in nums) expect_equal(a[[nm]], b[[nm]], tolerance = 1e-12)
+  # the joint and weighted direct models are fitted with the strata and the offset (ADR-027, ADR-028), as directcif() in
+  # compare_models()
+  meas <- c("brier", "brier_cv", "ipa", "ipa_cv", "auc", "auc_cv")
+  for (e in c("joint", "weighted")) {
+    nmd <- paste0("direct gompertz PH", if (e == "weighted") ", weighted")
+    dm <- cm@table[cm@table$model == nmd, ]
+    expect_equal(nrow(dm), 2L)
+    expect_true(all(is.finite(unlist(dm[meas]))))
+    cvd <- compare_models(fm, d, models = stats::setNames(list(function(f, d) directcif(f, d, baseline = "gompertz", link = "PH", estimation = e)), nmd),
+                      times = c(2, 4), folds = 3, seed = 7, rng = "core")
+    for (nm in meas) expect_equal(dm[[nm]], cvd@table[[nm]], tolerance = 1e-12)
+  }
+  # the constrained model does not take strata or offsets: in the table with missing measures, never fitted without them
+  expect_true(all(is.na(unlist(cm@table[grepl("constrained", cm@table$model), meas]))))
+})
+
+test_that("compare_models() and model_scan() accept strata, cluster and offset", {
+  d <- cmx_data(seed = 62)
+  fm <- Event(time, status) ~ x + z + strata(g) + cluster(cl) + offset(o)
+  cv <- compare_models(fm, d, models = list(fg = function(f, d) fg(f, d)), times = 3, folds = 3, seed = 3, rng = "core")
+  expect_true(is.finite(cv@table$brier[1L]))
+  ms <- suppressWarnings(model_scan(Event(time, status) ~ x + z + strata(g) + offset(o), d, times = 3, folds = 3, seed = 3, rng = "core", depth = "quick"))
+  tb <- ms@table
+  expect_true(any(tb$fitted & grepl("Fine-Gray|cause-specific Cox", tb$model)))
+  bad <- tb[!tb$fitted, ]
+  expect_true(all(grepl("could not be fitted: ", bad$checks)))        # the reason is given
+  # the offset matters: the same scan without it gives another Fine-Gray score
+  m0 <- suppressWarnings(model_scan(Event(time, status) ~ x + z + strata(g), d, times = 3, folds = 3, seed = 3, rng = "core", depth = "quick"))
+  expect_false(isTRUE(all.equal(tb$ibs_cv[tb$model == "Fine-Gray"], m0@table$ibs_cv[m0@table$model == "Fine-Gray"])))
+})

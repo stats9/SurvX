@@ -1,0 +1,148 @@
+---
+title: "6. How accurate is a marker?"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{6. How accurate is a marker?}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+has_survival <- requireNamespace("survival", quietly = TRUE)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 6, fig.height = 5, dpi = 96,
+                      eval = has_survival)
+old_options <- options(width = 100)
+```
+
+## The question
+
+A blood measurement is proposed to identify patients who will die within a few years. How well does it separate
+them from the others, at which cut-off, is it better than another measurement, and how many patients would a study
+need to show that?
+
+## The data
+
+The randomised patients of the `pbc` trial (survival package). The markers are serum bilirubin and albumin (low
+albumin is bad, so its sign is reversed).
+
+```{r data}
+library(SurvX)
+d <- survival::pbc[!is.na(survival::pbc$trt), ]
+d$years <- d$time / 365.25
+d$death <- as.integer(d$status == 2)
+```
+
+## The curve changes with the horizon
+
+A patient who dies in year 7 is a "control" at year 2 and a "case" at year 8. The ROC curve therefore belongs to a
+time (Heagerty, Lumley and Pepe 2000; Blanche et al. 2013).
+
+```{r roc}
+bili <- roc_curve(d$bili, time = d$years, status = d$death, times = c(2, 5))
+bili
+```
+
+```{r roc-plot, fig.cap = "Time-dependent ROC curves of serum bilirubin."}
+plot(bili)
+```
+
+Sensitivity and specificity describe the marker; the predictive values also depend on how common the event is. The
+printed cut-off was chosen and evaluated on the same patients, so it is optimistic and needs a new sample before use.
+
+## Is one marker better than another?
+
+```{r compare}
+albumin <- roc_curve(-d$albumin, time = d$years, status = d$death, times = c(2, 5))
+roc_compare(bili, albumin)
+```
+
+At two years the areas are equal; at five years bilirubin is higher by about 0.10 (p = 0.01).
+
+*A sentence for a report:* "Serum bilirubin separated patients who died within five years from the others with an
+area under the time-dependent ROC curve of 0.88 (95% CI 0.83 to 0.92), higher than that of albumin (0.78)."
+
+## The same accuracy for everybody?
+
+`roc_reg()` lets the curve depend on covariates, here on age (Song and Zhou 2008).
+
+```{r reg}
+roc_reg(log(bili) ~ age, data = d, time = "years", status = "death", approach = "survival", times = 5,
+        at = data.frame(age = c(40, 60)), B = 100, seed = 1)
+```
+
+The area is nearly the same at 40 and at 60 years.
+
+## More than two classes
+
+For a marker of ordered classes, here the histological stage, `roc_multiclass()` averages the areas of all pairs
+(Hand and Till 2001).
+
+```{r multiclass}
+roc_multiclass(d$bili, outcome = factor(d$stage), seed = 1)
+```
+
+Neighbouring stages are hard to separate (areas near 0.6); stage 1 and stage 4 are not.
+
+## Planning a study
+
+To show that a marker has an area above 0.7 when the truth is 0.8, with two controls per case:
+
+```{r power}
+roc_power(auc = 0.8, null = 0.7, power = 0.8, ratio = 2)
+```
+
+The numbers refer to cases and controls with known outcome; subjects censored before the horizon are not counted, so
+a follow-up study needs more.
+
+## Censoring: a simulation with known truth
+
+A normal marker, an event whose hazard rises with it, and censoring that either does or does not depend on the marker;
+the target is the area at time 3 without censoring. Script: `precompute/roc_sim.R` (500 data sets of 500 subjects).
+
+```{r sim-read, eval = TRUE, echo = FALSE}
+s <- utils::read.csv("precomputed/roc_sim.csv")
+knitr::kable(s, row.names = FALSE, digits = 4, caption = "Error of the estimated AUC at time 3")
+```
+
+* Dropping the subjects censored before time 3 biases the area, even when censoring is unrelated to the marker.
+* Inverse probability of censoring weights remove the bias when censoring is unrelated to the marker.
+* When censoring depends on the marker, the default weights are biased too; `censoring = ~ x` reduces the bias to
+  about a quarter. The price is a larger variance, and here a larger root mean squared error (0.041 against 0.026).
+
+## When not to rely on the ROC curve
+
+* The area ignores calibration: it says nothing about whether predicted risks are right (document 5).
+* A marker chosen from many candidates on the same data has an optimistic area.
+* Cases and controls sampled separately (a case-control design) do not give the predictive values.
+* With competing events state which subjects are controls (`controls =`).
+
+## Using your own data
+
+1. Fix the horizon from the clinical question.
+2. Look at censoring: if it depends on the marker or other variables, give `censoring = ~ ...`.
+3. Report the area with its interval, and sensitivity and specificity at a cut-off fixed in advance.
+4. Compare markers on the same subjects with `roc_compare()`.
+
+## References
+
+Blanche P, Dartigues JF, Jacqmin-Gadda H (2013). *Statistics in Medicine* 32:5381-5397.
+
+Hand DJ, Till RJ (2001). A simple generalisation of the area under the ROC curve for multiple class classification
+problems. *Machine Learning* 45:171-186.
+
+Heagerty PJ, Lumley T, Pepe MS (2000). Time-dependent ROC curves for censored survival data and a diagnostic marker.
+*Biometrics* 56:337-344.
+
+Obuchowski NA, McClish DK (1997). Sample size determination for diagnostic accuracy studies involving binormal ROC
+curve indices. *Statistics in Medicine* 16:1529-1542.
+
+Song X, Zhou XH (2008). A semiparametric approach for the covariate specific ROC curve with survival outcome.
+*Statistica Sinica* 18:947-965.
+
+```{r session, eval = TRUE}
+sessionInfo()
+```
+
+```{r reset-options, include = FALSE}
+options(old_options)
+```
