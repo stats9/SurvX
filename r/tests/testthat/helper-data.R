@@ -1,3 +1,6 @@
+# Every test file may use Surv(), strata() and coxph() of survival, whatever files ran before it (each file must work alone).
+if (requireNamespace("survival", quietly = TRUE)) suppressPackageStartupMessages(library(survival))
+
 # Shared data and helpers for the tests.
 
 # Largest absolute difference scaled by max(1, |reference|): the measure used by
