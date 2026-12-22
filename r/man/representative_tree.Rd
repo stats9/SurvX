@@ -117,9 +117,12 @@ reason, for ordinal, multivariate, unsupervised, quantile, pseudo-value and caus
 
 The five distances equal their definitions written out in R from the tables of the trees (maximum absolute difference
 \eqn{10^{-12}}{1e-12} tested, seven trees, 60 rows); the usage score and \code{"wsv"} reproduce the worked example of
-Laabs et al. (2024), \eqn{1/8}{1/8}, and \code{"d0"}, \code{"d1"} the hand examples of Banerjee et al. (2012). No package
-offers these distances here (\code{timbR}, the implementation of Laabs et al., is not installed), so there is no
-comparison of speed with one. The competing-risks version is an extension and was checked by simulation.
+Laabs et al. (2024), \eqn{1/8}{1/8}, and \code{"d0"}, \code{"d1"} the hand examples of Banerjee et al. (2012).
+Against \code{timbR} 3.3.4, the implementation of Laabs et al., on the same trees (12 regression and survival forests of 25
+trees, 80 rows): \code{"d0"}, \code{"wsv"}, \code{"d1"} and, for regression, \code{"d2"} agree to
+\eqn{4.4 \times 10^{-16}}{4.4e-16} and the same tree is chosen in all 42 comparisons; \code{representative_tree()} took between
+1/2 and 1/72 of the time (200 and 500 rows, 50 to 200 trees). \code{"d1w"}, and \code{"d2"} for survival and competing-risks
+forests, are not offered by \code{timbR}. The competing-risks version is an extension and was checked by simulation.
 }
 
 \examples{

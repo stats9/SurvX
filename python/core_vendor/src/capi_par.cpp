@@ -92,13 +92,13 @@ int sc_par_fit(int n, int p, int dist, int aft, int nk, const double* knots, con
   if (!events) return -3;
   const ColumnScale cs = scale_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);   // scaling.hpp
   ParData dat; dat.n = n; dat.entry = entry; dat.time = time; dat.status = status; dat.X = cs.data(X);
-  ParModel m{sp, dat};
+  ParModel m{sp, dat}; m.prepare();
   std::vector<double> start = init ? std::vector<double>(init, init + sp.npar()) : par_start(sp, dat);
   if (init) coef_to_scaled(cs, 1, start.data());
   if (!init && sp.dist == PD_GENGAMMA) {
     // start from the Weibull AFT fit, which is the generalized gamma with Q = 1
     ParSpec w = sp; w.dist = PD_WEIBULL; w.knots.clear();
-    ParModel mw{w, dat};
+    ParModel mw{w, dat}; mw.prepare();
     FitResult rw = par_newton(mw, par_start(w, dat), max_iter, tol);
     if (std::isfinite(rw.ll)) { start.assign(rw.beta.begin(), rw.beta.end()); start.push_back(1.0); }
   }
@@ -133,7 +133,7 @@ int sc_par_fit_ic(int n, int p, int dist, int aft, int nk, const double* knots, 
   if (!events) return -3;
   const ColumnScale cs = scale_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);   // scaling.hpp
   ParData dat; dat.n = n; dat.time = time; dat.status = type; dat.X = cs.data(X); dat.time2 = time2;
-  ParModel m{sp, dat};
+  ParModel m{sp, dat}; m.prepare();
   std::vector<double> start;
   if (init) {
     start.assign(init, init + sp.npar());
@@ -211,7 +211,7 @@ int sc_par_fit2(int n, int p, int dist, int aft, int rp_scale, int nk, const dou
   const ColumnScale cs = scale_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);   // scaling.hpp
   ParData dat; dat.n = n; dat.entry = entry; dat.time = time; dat.status = type; dat.X = cs.data(X);
   dat.time2 = time2; dat.weights = weights; dat.offset = offset; dat.nv = nv; dat.V = V; dat.vuse = ns > 0 ? vuse : nullptr;
-  ParModel m{sp, dat};
+  ParModel m{sp, dat}; m.prepare();
   const int P = m.npar();
   std::vector<double> start;
   if (init) {
@@ -234,7 +234,7 @@ int sc_par_fit2(int n, int p, int dist, int aft, int rp_scale, int nk, const dou
       // start from the Weibull AFT fit, which is the generalized gamma with Q = 1 (shape covariates at 0)
       ParSpec w = sp; w.dist = PD_WEIBULL; w.knots.clear();
       ParData dw = dat; dw.nv = 0; dw.V = nullptr; dw.vuse = nullptr;
-      ParModel mw{w, dw};
+      ParModel mw{w, dw}; mw.prepare();
       FitResult rw = par_newton(mw, par_start(w, dw), max_iter, tol);
       if (std::isfinite(rw.ll)) {
         for (std::size_t j = 0; j < rw.beta.size(); ++j) start[j] = rw.beta[j];

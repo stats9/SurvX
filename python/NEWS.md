@@ -8,6 +8,10 @@ changed in the shared core and in the Python formula layer, and what the port mu
 
 * numerical change: `predictive_bound(split = )` meets a share that is not one over a whole number by 20 folds (nearest 5%); `term_value()` computes its Wald p-values from the lower tail.
 
+## Core (2026-12-23)
+
+* Parametric AFT fits with exact times keep the logarithms of the times during a fit and are faster; results unchanged, bit for bit.
+
 ## Core (2026-12-21)
 
 * numerical change: `sc_cure_fit2` without starting values and with cure covariates keeps the best converged fit of three starts (cure coefficients 0, -1, +1; intercept at most -6 for the last two).

@@ -167,8 +167,12 @@ inline void ph_loghaz(int dist, double t, double s, double& L, double& Ls, doubl
 
 }  // namespace par_detail
 
-// contribution of one subject; entry <= 0 means no truncation
-inline Loc par_local(const ParSpec& sp, double entry, double t, int d, double u, double s) {
+// Values of an AFT model that do not change between subjects or between iterations, kept so that they are computed once: the logarithms
+// of the times (by subject) and, for a shape parameter common to all subjects, sigma = exp(s) and log(sigma).
+struct AftKeep { const double* log_time = nullptr; const double* log_entry = nullptr; bool common = false; double sigma = 1.0, log_sigma = 0.0; };
+
+// contribution of one subject; entry <= 0 means no truncation; keep (null: compute here), i: the kept values and the row of the subject
+inline Loc par_local(const ParSpec& sp, double entry, double t, int d, double u, double s, const AftKeep* keep = nullptr, int i = 0) {
   using namespace par_detail;
   Loc o;
   if (sp.aft == 0) {
@@ -185,14 +189,14 @@ inline Loc par_local(const ParSpec& sp, double entry, double t, int d, double u,
     if (!sp.has_shape()) { o.ls = o.lus = o.lss = 0.0; }
     return o;
   }
-  const double sigma = sp.has_shape() && sp.dist != PD_EXPONENTIAL ? std::exp(s) : 1.0;
-  const double y = std::log(t), w = (y - u) / sigma;
+  const double sigma = keep && keep->common ? keep->sigma : (sp.has_shape() && sp.dist != PD_EXPONENTIAL ? std::exp(s) : 1.0);
+  const double y = keep ? keep->log_time[i] : std::log(t), w = (y - u) / sigma;
   double g, g1, g2, G, G1, G2;
   aft_error(sp.dist, w, g, g1, g2, G, G1, G2, !d);
-  if (d) { aft_term(g, g1, g2, w, sigma, o, 1.0); o.l -= std::log(sigma) + y; o.ls -= 1.0; }
+  if (d) { aft_term(g, g1, g2, w, sigma, o, 1.0); o.l -= (keep && keep->common ? keep->log_sigma : std::log(sigma)) + y; o.ls -= 1.0; }
   else aft_term(G, G1, G2, w, sigma, o, 1.0);
   if (entry > 0.0) {
-    const double we = (std::log(entry) - u) / sigma;
+    const double we = ((keep ? keep->log_entry[i] : std::log(entry)) - u) / sigma;
     double ge, ge1, ge2, Ge, Ge1, Ge2;
     aft_error(sp.dist, we, ge, ge1, ge2, Ge, Ge1, Ge2);
     aft_term(Ge, Ge1, Ge2, we, sigma, o, -1.0);
@@ -408,7 +412,7 @@ template <std::size_t N> class SmallBuf {
 };
 
 inline void par_local_all(const ParSpec& sp, double entry, double t, int d, double u, const double* sh,
-                          double& l, double* g, double* H) {
+                          double& l, double* g, double* H, const AftKeep* keep = nullptr, int i = 0) {
   const int ns = sp.nshape(), q = 1 + ns;
   for (int a = 0; a < q; ++a) { g[a] = 0.0; for (int b = 0; b < q; ++b) H[a * q + b] = 0.0; }
   if (sp.dist == PD_RP) {
@@ -480,7 +484,7 @@ inline void par_local_all(const ParSpec& sp, double entry, double t, int d, doub
     }
     return;
   }
-  const Loc o = par_local(sp, entry, t, d, u, ns ? sh[0] : 0.0);
+  const Loc o = par_local(sp, entry, t, d, u, ns ? sh[0] : 0.0, keep, i);
   l = o.l; g[0] = o.lu; H[0] = o.luu;
   if (ns) { g[1] = o.ls; H[1] = H[q] = o.lus; H[q + 1] = o.lss; }
 }
@@ -554,7 +558,7 @@ struct ParModel {
   int npar() const { return sp.npar() + dat.nzeta(sp.nshape()); }
   // log-likelihood contribution of subject i and its derivatives in the local variables (u, shape_1..ns),
   // weight included; shi receives the shape parameters of the subject. Returns the weight (0: no contribution).
-  double local(int i, const std::vector<double>& th, double* shi, double& l, double* g, double* H) const {
+  double local(int i, const std::vector<double>& th, double* shi, double& l, double* g, double* H, const AftKeep* keep = nullptr) const {
     const int p = sp.p, ns = sp.nshape(), q = 1 + ns;
     const double* sh = th.data() + 1 + p;
     const double* xr = dat.X + static_cast<std::size_t>(i) * p;
@@ -584,7 +588,7 @@ struct ParModel {
         for (int a = 0; a < q; ++a) { g[a] -= ge[a]; for (int b = 0; b < q; ++b) H[a * q + b] -= He[a * q + b]; }
       }
     } else {
-      par_local_all(sp, e, dat.time[i], dat.status[i] ? 1 : 0, u, shp, l, g, H);
+      par_local_all(sp, e, dat.time[i], dat.status[i] ? 1 : 0, u, shp, l, g, H, keep, i);
     }
     if (!dat.weights) return 1.0;
     const double w = dat.weights[i];
@@ -593,8 +597,27 @@ struct ParModel {
     for (int a = 0; a < q; ++a) { g[a] *= w; for (int b = 0; b < q; ++b) H[a * q + b] *= w; }
     return w;
   }
+  std::vector<double> log_time, log_entry;          // filled by prepare(); empty: the logarithms are computed at every evaluation
+  // logarithms of the times of a two-parameter AFT model with exact times, once per fit
+  void prepare() {
+    const bool two = sp.aft == 1 && (sp.dist == PD_WEIBULL || sp.dist == PD_LOGNORMAL || sp.dist == PD_LOGLOGISTIC || sp.dist == PD_EXPONENTIAL);
+    if (!two || dat.time2) return;
+    log_time.resize(dat.n);
+    for (int i = 0; i < dat.n; ++i) log_time[i] = std::log(dat.time[i]);
+    if (!dat.entry) return;
+    log_entry.assign(dat.n, 0.0);
+    for (int i = 0; i < dat.n; ++i) if (dat.entry[i] > 0.0) log_entry[i] = std::log(dat.entry[i]);
+  }
   void eval(const std::vector<double>& th, Eval& ev, bool hess) const {
     const int P0 = sp.npar(), P = npar(), p = sp.p, ns = sp.nshape(), q = 1 + ns;
+    AftKeep keep;
+    const AftKeep* kp = nullptr;
+    if (!log_time.empty()) {
+      keep.log_time = log_time.data(); keep.log_entry = log_entry.data();
+      keep.common = P == P0;                        // no covariates on the shape: one sigma for every subject
+      if (keep.common && sp.dist != PD_EXPONENTIAL) { keep.sigma = std::exp(th[1 + p]); keep.log_sigma = std::log(keep.sigma); }
+      kp = &keep;
+    }
     const bool zeta = P > P0;
     ev.ll = 0.0; ev.g.assign(P, 0.0);
     if (hess) { ev.H = Mat(P); }
@@ -606,7 +629,7 @@ struct ParModel {
     for (int i = 0; i < dat.n; ++i) {
       const double* xr = dat.X + static_cast<std::size_t>(i) * p;
       x[0] = 1.0; for (int j = 0; j < p; ++j) x[j + 1] = xr[j];
-      if (local(i, th, shi.data(), l, g.data(), H.data()) == 0.0) continue;
+      if (local(i, th, shi.data(), l, g.data(), H.data(), kp) == 0.0) continue;
       ev.ll += l;
       if (!std::isfinite(l)) continue;
       for (int a = 0; a <= p; ++a) ev.g[a] += g[0] * x[a];
