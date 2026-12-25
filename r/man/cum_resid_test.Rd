@@ -29,7 +29,7 @@ R's generator alone (as \code{\link{aj}}).}
 \item{max_grid}{largest number of time points at which the process is evaluated (the distinct event times, all but the
 last, thinned to equally spaced order statistics when there are more); default 200.}
 
-\item{nkeep}{number of simulated processes kept for the plot (default 20).}
+\item{nkeep}{number of simulated processes kept for the plot (default 20); it does not change the test.}
 
 \item{max_grid_t}{\code{type = "omnibus"} only: largest number of time points (the event times of the cause, thinned to
 equally spaced order statistics, plus the last follow-up time); default 20. For \code{"covariate"}, \code{"link"} and
@@ -65,11 +65,14 @@ function stops and says so).
 
 
 The score process of the joint likelihood accumulated to time \eqn{t} is the score of the likelihood of the data censored
-administratively at \eqn{t}. At the estimate it is \eqn{U_j(t)} and it is standardised by \eqn{\{I^{-1}_{jj}\}^{1/2}}
+administratively at \eqn{t}. The process of the regression coefficients \eqn{\beta} is the efficient score, the score with the part that the
+other parameters \eqn{\psi} of the model (baseline, link) explain removed: \eqn{U_\beta(t) - H_{\beta\psi} H_{\psi\psi}^{-1} U_\psi(t)}
+(the terms of Lin and Wei 1989, sec. 1), as the score of the Fine-Gray model, in which the baseline is eliminated. The test therefore does not depend on
+the origin or the unit of a covariate or of time. Coefficient \eqn{j} has the process \eqn{U_j(t)}, standardised by \eqn{\{I^{-1}_{jj}\}^{1/2}}
 (Li et al. 2015, sec. 2.1). Its distribution under the model is approximated by
 \eqn{\sum_i W_i(t) V_i} with \eqn{V_i} standard normal (one per cluster when \code{cluster()} is used) and
 \eqn{W_i(t) = a_i(t) - J(t) H^{-1} a_i(\infty)}, \eqn{a_i} the subject scores, \eqn{J(t)} the information accumulated to
-\eqn{t} and \eqn{H} the information of the fit. The statistic of a coefficient is \eqn{\sup_t |U_j(t)|}; for a cause it is
+\eqn{t} and \eqn{H} the information of the fit, with the same part removed. The statistic of a coefficient is \eqn{\sup_t |U_j(t)|}; for a cause it is
 \eqn{\sup_t \sum_j |U_j(t)|} over its regression coefficients. The p-value is \eqn{(1 + \#\{b^* \ge b\})/(B + 1)}.
 The processes over a covariate or the linear predictor are \eqn{B(z) = \sum_i w_i 1\{x_i \le z\} (N_{ik} - \Lambda_{ik})},
 with \eqn{N_{ik}} the indicator that subject \eqn{i} failed from cause \eqn{k}, \eqn{\Lambda_{ik}} the integral, from the
@@ -80,7 +83,7 @@ entry time to the end of follow-up, of the cause-specific hazard \eqn{f_k/(1 - \
 (no standardisation) and the p-value the same \eqn{(1 + \#\{b^* \ge b\})/(B + 1)}. For the linear predictor the derivative
 of the indicator through the estimated coefficients is left out; its expectation is zero under the model (Lin, Wei and Ying
 1993). The integral of the hazard has no closed form for two or more causes; it is computed by adaptive Gauss-Legendre
-quadrature on the log-time scale (relative agreement of 1e-12 between a panel and its two halves).
+quadrature (a panel and its two halves agree to 1e-8, relative; the sum of the halves is used, whose error is about 1e-12).
 For \code{estimation = "weighted"} the process is that of the weighted counting-process likelihood of the fit: the rows of a
 subject with a competing event stay in the risk set after the event with the weight \eqn{G(s)/G(T_i)} (or the weights of the
 entry models), the residual of a subject is \eqn{v_i\{N_i(t) - \Lambda_i(t)\}} with \eqn{\Lambda = -\log(1 - F)} of the cause
@@ -91,8 +94,8 @@ of the subject with every estimated weight recomputed (infinitesimal jackknife o
 same device as the analytic variance of the fit). A fit made with \code{censoring_grid} is checked with its exact weights, as
 its analytic variance. For \code{type = "time"} the terms of the estimated weights are computed in blocks of time points, so a very
 large \code{max_grid} costs time rather than memory. The paper treats the semiparametric Fine-Gray model, whose weighted
-estimating equation is the one of the weighted fit; its use for the parametric model, joint or weighted, is an extension
-(ADR-030) validated numerically and by simulation (section Validation).
+estimating equation is the one of the weighted fit; its use for the parametric model, joint or weighted, and the efficient score are extensions
+(ADR-030, ADR-040) validated numerically and by simulation (section Validation).
 
 \code{plot(x, term, cause, col, lwd, paths, reference, ...)}: \code{paths = FALSE} omits the simulated paths and \code{reference = FALSE}
 the zero line; every text (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}) is the package text when not given, a string to replace it or \code{NULL} to remove it; \code{main} is the earlier name of \code{title}.
@@ -133,6 +136,10 @@ independent subjects or clusters, a correct model otherwise.
     counting-process residual to cumulate.}
   \item{"the estimated censoring and entry weights could not be differentiated"}{weighted fit: a weight that is zero or
     undefined (for example a competing event after which the censoring distribution has no mass); check the weights of the fit.}
+  \item{"the fit did not converge"}{an estimate that is not a solution cannot be checked; see the warning of the fit.}
+  \item{"the model has no covariates"}{there is no effect to check.}
+  \item{"no coefficient or process of the test has the term", "cause ... was not tested"}{\code{plot()}: \code{term} and \code{cause} are values of the
+    table of the test.}
   \item{"interval-censored"}{the process needs exact event times.}
   \item{"no continuous covariate"}{\code{type = "covariate"} or \code{"omnibus"} needs a covariate with more than two
     distinct values; use \code{type = "time"} or \code{"link"}.}
@@ -154,13 +161,13 @@ a Cox model for the entry time (\code{censoring_strata}, \code{censoring}, \code
 
 The independent terms \eqn{W_i(t)} were compared with the numerical infinitesimal jackknife (central differences of the
 process of the refitted model with the case weight of one subject changed by \eqn{\pm 10^{-4}}; plain, with entry times and
-with clusters): the variances of the processes agree to \eqn{7 \times 10^{-10}} relative at worst. Under a correct model
-(Gompertz proportional subdistribution hazards for two causes, 1000 data sets of 500 draws) the 5\% test rejected 2.8 and 4.0\%
-of the fits for the two causes at \eqn{n} = 100, 4.1 and 3.5\% at \eqn{n} = 300, and 5.4 and 5.4\% at \eqn{n} = 1000 (500 data
-sets). Against an effect of the covariate on cause 1 that changes sign with time, it rejected 18, 56 and 98\% for cause 1; the
-coefficient of the other cause, whose incidence is correctly specified, was rejected in 5, 7 and 22\% (the misfit of cause 1
+with clusters): the variances of the processes agree to \eqn{8.4 \times 10^{-10}} relative at worst. Under a correct model
+(Gompertz proportional subdistribution hazards for two causes, 1000 data sets of 500 draws) the 5\% test rejected 3.3 and 3.2\%
+of the fits for the two causes at \eqn{n} = 100, 4.9 and 3.8\% at \eqn{n} = 300, and 5.8 and 5.8\% at \eqn{n} = 1000 (500 data
+sets). Against an effect of the covariate on cause 1 that changes sign with time, it rejected 19, 56 and 99\% for cause 1; the
+coefficient of the other cause, whose incidence is correctly specified, was rejected in 4, 6 and 21\% (the misfit of cause 1
 reaches the shared likelihood). On the same data the time-covariate test of \code{\link{ph_test}} of a \code{\link{fg}}
-fit rejected 67\% against 57\% at \eqn{n} = 300, with 4.5 and 5.5\% under the null. For the processes over a covariate, over the linear predictor and the omnibus statistic, the independent terms agree with the numerical jackknife to \eqn{1.2 \times 10^{-9}} and the cause-specific hazard integral with \code{integrate()} to \eqn{2 \times 10^{-10}}. With 400 data sets of 100 draws and 300 multiplier draws the 5\% tests rejected 3.0, 2.8 and 3.2\% of the fits for cause 1 (covariate, link, omnibus) and 3.2, 3.2 and 3.0\% for cause 2 under the correct model, so they are slightly conservative at this size; against a quadratic term in the covariate of cause 1 they rejected 18.8, 19.1 and 7.5\% for cause 1 and 3.5, 3.0 and 3.5\% for cause 2. No other package implements the process of
+fit rejected 68\% against 62\% (200 data sets) at \eqn{n} = 300, with 4.5 and 5.5\% under the null. For the processes over a covariate, over the linear predictor and the omnibus statistic, the independent terms agree with the numerical jackknife to \eqn{1.2 \times 10^{-9}} and the cause-specific hazard integral with \code{integrate()} to \eqn{2 \times 10^{-10}}. With 400 data sets of 100 draws and 300 multiplier draws the 5\% tests rejected 3.0, 2.8 and 3.2\% of the fits for cause 1 (covariate, link, omnibus) and 3.2, 3.2 and 3.0\% for cause 2 under the correct model, so they are slightly conservative at this size; against a quadratic term in the covariate of cause 1 they rejected 18.8, 19.1 and 7.5\% for cause 1 and 3.5, 3.0 and 3.5\% for cause 2.
 For the weighted estimator (plain, case weights, entry times with both kinds of entry weights, censoring groups, a Cox model
 for the censoring time, Cox models for censoring and entry, clusters, offset; \code{n} = 80, central differences of the refitted
 model) the variances of the processes of all four types agree with the jackknife to \eqn{4 \times 10^{-9}} relative at worst;
@@ -178,8 +185,11 @@ the null), so that rejection reflects a different estimand and not a fault of th
 weighted estimator. The weighted fits (the
 cause of interest only) rejected 3.5 to 5.6\% under the null at \eqn{n} = 100, 300 and 1000, and 92\% (covariate, link) and 71\%
 (omnibus) against the quadratic term at \eqn{n} = 1000. Elapsed time with 1000 multiplier draws at \eqn{n} = 3000: joint
-fit, 9.1 s (covariate), 33.7 s (omnibus); weighted fit, 2.0 s and 13.0 s. No other package implements the process of
-Li et al. (2015) (\code{timereg::cum.residuals} accepts only Aalen and Cox-Aalen fits).
+fit, 0.6 s (covariate), 2.8 s (omnibus); weighted fit, 0.9 s and 3.6 s.
+No other package has these tests for a parametric model of the cumulative incidence. \code{mets::gofFG} has the score process over time of the
+semiparametric Fine-Gray model: with a weighted fit and a spline baseline, 12 data sets of 500 (6 with an effect that changes with time) gave p-values within
+0.05 of each other, 0.17 to 0.96 under the model and below 0.001 otherwise. Without competing events the observed processes agree with an independent
+implementation in Python to \eqn{2 \times 10^{-12}} and the p-values within the simulation error.
 }
 
 \examples{
@@ -203,6 +213,9 @@ cum_resid_test(fw, type = "time", B = 200, seed = 1, rng = "core")
 \references{
 Li J, Scheike TH, Zhang MJ (2015). Checking Fine and Gray subdistribution hazards model with cumulative sums of residuals.
 Lifetime Data Analysis 21:197-218.
+
+Lin DY, Wei LJ (1989). The robust inference for the Cox proportional hazards model. Journal of the American
+Statistical Association 84:1074-1078.
 
 Lin DY, Wei LJ, Ying Z (1993). Checking the Cox model with cumulative sums of martingale-based residuals. Biometrika
 80:557-572.

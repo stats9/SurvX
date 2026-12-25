@@ -12,6 +12,7 @@
 .par_scale <- function(dist, scale) {
   allowed <- switch(dist, exponential = c("PH", "AFT"), weibull = c("PH", "AFT"), gompertz = "PH",
                     lognormal = "AFT", loglogistic = "AFT", gengamma = "AFT", rp = "PH", pwexp = "PH")
+  if (length(scale) > 1L) stop("scale must be one word, \"PH\" or \"AFT\"", call. = FALSE)
   if (is.null(scale) || is.na(scale)) return(allowed[1L])
   sc <- toupper(scale)
   if (!sc %in% c("PH", "AFT")) stop("scale must be \"PH\" or \"AFT\"", call. = FALSE)
@@ -92,7 +93,7 @@
   if (length(bad))
     stop("anc: ", paste0("'", bad, "'", collapse = ", "), " is not a shape parameter of the ", .par_model_label(dist, scale),
          " model; its shape parameters are ", paste0("'", ok, "'", collapse = ", "), call. = FALSE)
-  blocks <- list(); trm <- list(); xl <- list(); ct <- list()
+  blocks <- list(); trm <- list(); xl <- list(); ct <- list(); cls <- list()
   for (nm in names(anc)) {
     tt <- stats::terms(anc[[nm]], specials = c("strata", "cluster", "tt", "frailty"), data = data)
     .sx_no_offset(tt)
@@ -109,7 +110,7 @@
            call. = FALSE)
     .sx_check_collinear(M, what = paste0("covariates of the shape parameter '", nm, "'"))
     attr(M, "assign") <- NULL
-    blocks[[nm]] <- M; trm[[nm]] <- tt; xl[[nm]] <- stats::.getXlevels(tt, mf); ct[[nm]] <- ctr
+    blocks[[nm]] <- M; trm[[nm]] <- attr(mf, "terms"); xl[[nm]] <- stats::.getXlevels(tt, mf); ct[[nm]] <- ctr; cls[[nm]] <- attr(attr(mf, "terms"), "dataClasses")
   }
   V <- do.call(cbind, unname(blocks))
   vuse <- matrix(0L, length(ok), ncol(V))
@@ -117,7 +118,8 @@
   for (nm in names(blocks)) {
     k <- ncol(blocks[[nm]]); vuse[match(nm, ok), j0 + seq_len(k)] <- 1L; j0 <- j0 + k
   }
-  list(formulas = anc, terms = trm, xlevels = xl, contrasts = ct, V = V, vuse = vuse,
+  # the terms are those of the model frame: they keep the bases that depend on the data (poly(), ns(), scale()) for new data
+  list(formulas = anc, terms = trm, xlevels = xl, contrasts = ct, classes = cls, columns = names(data), V = V, vuse = vuse,
        block = rep(names(blocks), vapply(blocks, ncol, integer(1))))
 }
 
@@ -125,11 +127,13 @@
 .par_anc_new <- function(a, newdata) {
   do.call(cbind, lapply(names(a$terms), function(nm) {
     tt <- stats::delete.response(a$terms[[nm]])
-    miss <- setdiff(all.vars(tt), c(names(newdata), ls(environment(tt), all.names = TRUE)))
+    miss <- .sx_newdata_lacks(all.vars(tt), newdata, environment(tt), a$columns)
     if (length(miss))
       stop("newdata does not have the variable(s) of anc (covariates of the shape parameter '", nm, "'): ",
            paste0("'", miss, "'", collapse = ", "), call. = FALSE)
     mf <- stats::model.frame(tt, newdata, na.action = stats::na.pass, xlev = a$xlevels[[nm]])
+    .sx_newdata_rows(nrow(mf), newdata, paste0("anc of '", nm, "'"))
+    .sx_newdata_types(a$classes[[nm]], mf)
     M <- stats::model.matrix(tt, mf, contrasts.arg = a$contrasts[[nm]])
     M[, colnames(M) != "(Intercept)", drop = FALSE]
   }))
@@ -146,7 +150,7 @@
 # the whole design of a fitted parametric model for new data (NULL: the data of the fit): covariates and stratum
 # indicators, offset, shape covariates
 .par_design <- function(object, newdata) {
-  X <- .sx_newX(object, newdata)
+  X <- .sx_some_rows(.sx_newX(object, newdata))
   S <- if (.par_nstrata_cols(object) > 0L)
          .par_strata_cols(.sx_newstrata(object, newdata), object@strata_levels, object@strata_vars) else NULL
   a <- object@anc
@@ -175,10 +179,10 @@
 }
 
 # case weights of the rows of the model frame (rows: their row numbers in data), or NULL
-.par_weights <- function(weights, rows) {
+.par_weights <- function(weights, rows, n = NULL) {               # n: the number of rows of data (NULL: not known)
   if (is.null(weights)) return(NULL)
   if (!is.numeric(weights)) stop("weights must be numeric", call. = FALSE)
-  if (anyNA(rows) || max(rows) > length(weights)) stop("weights must have one value per row of data", call. = FALSE)
+  if (anyNA(rows) || max(rows) > length(weights) || (!is.null(n) && length(weights) != n)) stop("weights must have one value per row of data", call. = FALSE)
   w <- as.double(weights[rows])
   if (any(!is.finite(w)) || any(w < 0)) stop("weights must be finite and non-negative", call. = FALSE)
   w
@@ -188,10 +192,9 @@
 .par_mods <- function(f, data, anc, weights, robust, dist, scale, knots) {
   n <- length(f$time)
   rows <- .sx_frame_rows(f, data)
-  w <- .par_weights(weights, rows)
+  w <- .par_weights(weights, rows, if (is.data.frame(data)) nrow(data))
   a <- .par_anc(anc, data, rows, dist, scale, knots)
   S <- if (length(f$strata_levels) > 1L) .par_strata_cols(f$strata, f$strata_levels, f$strata_vars) else NULL
-  if (!is.null(S)) .sx_check_collinear(cbind(f$X, S), what = "covariates and strata")
   lay <- .par_vlayout(dist, knots, a$V, a$vuse, S)
   cl <- if (is.null(f$cluster)) NULL else as.integer(factor(f$cluster)) - 1L
   list(w = w, off = f$offset, S = S, V = lay$V, vuse = lay$vuse, cl = cl, ncl = if (is.null(cl)) 0L else max(cl) + 1L,
@@ -279,6 +282,7 @@
       if (any(!is.finite(cs) | cs <= 0)) stop("cuts must be positive and finite", call. = FALSE)
       return(cs)
     }
+    if (!any(status01 == 1L)) return(numeric(0))                    # the fit stops with the message on missing events
     return(unique(.sx_quantile(time[status01 == 1L], c(0.25, 0.5, 0.75))))
   }
   numeric(0)
@@ -354,7 +358,7 @@
 #'   Weibull, Gompertz, spline, piecewise exponential), else \code{"AFT"}. For the Weibull and
 #'   exponential the two are the same model with different coefficients (\eqn{\beta_{PH} =
 #'   -\beta_{AFT}/\sigma}).
-#' @param df spline baseline: degrees of freedom, the number of internal knots plus one (default 3;
+#' @param df spline baseline: degrees of freedom, the number of internal knots plus one (default 3, at most 10000;
 #'   \code{df = 1} is the Weibull model). Internal knots are placed at equally spaced quantiles of the
 #'   log event times. Values from 2 to 5 are usually enough; compare them with \code{AIC()}.
 #' @param knots spline baseline: internal knots on the time scale, instead of \code{df}. They must
@@ -399,7 +403,8 @@
 #'     free of cancellation near \eqn{Q = 0}; the survivor function uses the incomplete gamma function
 #'     for \eqn{|Q| \ge 0.01} and numerical integration of the density for smaller \eqn{|Q|}, so the
 #'     likelihood is smooth across the log-normal limit. Derivatives in \eqn{(\mu, \log\sigma, Q)}
-#'     are central differences of the exact contribution of each subject.}
+#'     are analytic; those of the survival function in \eqn{Q} are integrals over the tail
+#'     of the density.}
 #'   \item{spline (\code{"rp"})}{\eqn{\log H(t \mid z) = s(\log t) + z'\beta} with a restricted
 #'     cubic spline \eqn{s(x) = \gamma_0 + \gamma_1 x + \sum_j \gamma_{j+1} v_j(x)}, linear beyond
 #'     the boundary knots at the smallest and largest log event time (Royston and Parmar 2002); the
@@ -475,8 +480,13 @@
 #' @section Messages and common problems:
 #' \describe{
 #'   \item{\code{WARNING: the fit did NOT converge}}{often a distribution that cannot describe the
-#'     data (the generalized gamma on small samples), separation, or a covariate on a very large or
-#'     small scale (rescale it). Try another baseline, rescale covariates, or give \code{init}.}
+#'     data (the generalized gamma on small samples), separation, or interval-censored data that are
+#'     almost all left-censored. Try another baseline or give \code{init}. The scale of a covariate
+#'     and the unit of time are not a cause.}
+#'   \item{\code{reason: a parameter is diverging or drifts on a flat likelihood}}{a coefficient or
+#'     a shape parameter has no finite estimate, or the data say almost nothing about it (for example
+#'     interval-censored times whose intervals are all very wide); its standard error is not meaningful. The print then has the line \code{NOTE: the search ended, but an estimate is
+#'     not reliable}.}
 #'   \item{\code{the spline model needs at least two distinct event times}}{too few events for
 #'     \code{"rp"}.}
 #'   \item{\code{internal knots must lie strictly between the smallest and the largest event time}}{
@@ -757,18 +767,18 @@ parsurv <- function(formula, data, baseline = "weibull", scale = NULL, df = 3L, 
 .pcsc <- function(cl, f, baseline, scale, max_iter, tol, df = 3L, knots = NULL, cuts = NULL, kn_list = NULL, co = NULL,
                   robust = FALSE) {
   K <- max(f$status)
-  if (K < 1L) stop("no events", call. = FALSE)
   if (any(f$time <= 0)) stop("times must be positive for parametric models", call. = FALSE)
+  for (a in c("baseline", "scale")) if (!length(get(a)) %in% c(if (a == "scale") 0L, 1L, K))
+    stop(a, " must have one value, or one for each of the ", K, " causes of the data (it has ", length(get(a)), ")", call. = FALSE)
+  if (is.list(knots) || is.list(cuts)) stop(if (is.list(knots)) "knots" else "cuts", " must be a vector of times, the same for every cause", call. = FALSE)
   dist <- rep_len(vapply(baseline, .par_dist, character(1)), K)
   sc <- rep_len(if (is.null(scale)) NA_character_ else scale, K)
   sc <- vapply(seq_len(K), function(k) .par_scale(dist[k], sc[k]), character(1))
   S <- if (length(f$strata_levels) > 1L) .par_strata_cols(f$strata, f$strata_levels, f$strata_vars) else NULL
-  if (!is.null(S)) .sx_check_collinear(cbind(f$X, S), what = "covariates and strata")
   clc <- if (is.null(f$cluster)) NULL else as.integer(factor(f$cluster)) - 1L
   rob <- isTRUE(robust) || !is.null(clc)
-  models <- lapply(seq_len(K), function(k) {
-    st <- as.integer(f$status == k)
-    tryCatch({
+  models <- lapply(seq_len(K), function(k) .sx_of_cause(k, {
+      st <- .sx_cause_events(f$status, k)
       kn <- if (is.null(kn_list)) .par_knots(dist[k], f$time, st, df, knots, cuts) else kn_list[[k]]
       lay <- .par_vlayout(dist[k], kn, NULL, NULL, S)
       mods <- list(w = NULL, off = .off_total(f$offset, co$values[[k]]), S = S, V = lay$V, vuse = lay$vuse, cl = clc,
@@ -783,8 +793,7 @@ parsurv <- function(formula, data, baseline = "weibull", scale = NULL, df = 3L, 
       # the offset of this model is shared + cause k; only the shared part has terms of the formula
       if (!is.null(co$values[[k]])) m@offset_terms <- c(f$offset_terms, paste0("cause_offset[[\"", k, "\"]]"))
       m
-    }, error = function(e) stop("cause ", k, ": ", conditionMessage(e), call. = FALSE))
-  })
+  }))
   names(models) <- paste0("cause", seq_len(K))
   ParCSCFit(model_call = cl, settings = .sx_settings(), terms = f$terms, xlevels = f$xlevels, contrasts = f$contrasts, models = models,
             K = as.integer(K), dist = unname(dist), scale = unname(sc), n = length(f$time), time = f$time,
@@ -806,7 +815,7 @@ parsurv <- function(formula, data, baseline = "weibull", scale = NULL, df = 3L, 
   if (.par_nstrata_cols(object) > 0L) .par_strata_cols(codes, object@strata_levels, object@strata_vars) else NULL
 }
 .parcsc_design <- function(object, newdata = NULL) {
-  list(X = .sx_newX(object, newdata), S = .parcsc_S(object, .sx_newstrata(object, newdata)), offs = .parcsc_offs(object, newdata))
+  list(X = .sx_some_rows(.sx_newX(object, newdata)), S = .parcsc_S(object, .sx_newstrata(object, newdata)), offs = .parcsc_offs(object, newdata))
 }
 .parcsc_profile <- function(m) {
   pf <- .profile(m); L <- .par_nstrata_cols(m) + 1L
@@ -1124,7 +1133,7 @@ S7::method(model.matrix, ParCSCFit) <- function(object, ...) object@X
   if (nrow(eb)) {
     lab <- if (x@scale == "AFT") c("TR", "Effect of covariates: time ratio (TR)") else c("HR", "Effect of covariates: hazard ratio (HR)")
     out <- c(out, "", lab[2L], .effect_lines(eb, lab[1L], level, x@xlevels), "",
-             .reading_lines(e, x@xlevels, x@scale, "the event", level))
+             .reading_lines(e, x@xlevels, x@scale, x@event_label, level))
   }
   out <- c(out, .par_extra_lines(e, level))
   if (detail) {
@@ -1143,18 +1152,21 @@ S7::method(model.matrix, ParCSCFit) <- function(object, ...) object@X
   c(out, .status_lines(x@converged, x@flags))
 }
 
+# the offsets of a csc() fit, for the printed reports
+.csc_offset_lines <- function(x) {
+  if (!.csc_has_offset(x)) return(character(0))
+  co <- if (is.null(x@cause_offset_formulas)) character(0) else
+    unlist(lapply(seq_len(x@K), function(k) { fm <- x@cause_offset_formulas[[k]]
+      if (is.null(fm)) NULL else paste0("cause ", k, ": ", paste(deparse(fm[[2L]], width.cutoff = 500L), collapse = "")) }))
+  paste0("  Offset: ", paste(c(if (!is.null(x@offset)) paste0(paste(x@offset_terms, collapse = " + "), " (all causes)"), co), collapse = "; "))
+}
+
 .render_parcsc <- function(x, level, detail) {
   e <- estimates(x, level = level)
   out <- c("Parametric cause-specific hazards",
            paste0("  Subjects: ", x@n, "   censored: ", sum(x@status == 0L),
                   if (!is.null(x@entry)) "   delayed entry: yes" else ""))
-  if (.csc_has_offset(x)) {
-    co <- if (is.null(x@cause_offset_formulas)) character(0) else
-      unlist(lapply(seq_len(x@K), function(k) { fm <- x@cause_offset_formulas[[k]]
-        if (is.null(fm)) NULL else paste0("cause ", k, ": ", paste(deparse(fm[[2L]], width.cutoff = 500L), collapse = "")) }))
-    out <- c(out, paste0("  Offset: ", paste(c(if (!is.null(x@offset)) paste0(paste(x@offset_terms, collapse = " + "), " (all causes)"), co),
-                                             collapse = "; ")))
-  }
+  out <- c(out, .csc_offset_lines(x))
   nS <- .par_nstrata_cols(x)
   if (nS > 0L) out <- c(out, paste0("  Strata: ", paste(x@strata_vars, collapse = ", "), " (", nS + 1L,
                                     " levels; a separate baseline per stratum for every cause)"))
@@ -1269,11 +1281,13 @@ S7::method(summary, ParCSCFit) <- function(object, level = 0.95, ...) {
 #' @param smooth \code{TRUE} (default): also compute the kernel-smoothed hazard rate.
 #' @param bw bandwidth of the smoother, in time units. \code{NULL} (default) chooses it by
 #'   cross-validation, separately for every curve. A larger bandwidth gives a smoother but more biased
-#'   curve; try a few values if the automatic choice looks too wiggly or too flat.
+#'   curve; try a few values if the automatic choice looks too wiggly or too flat. With \code{boundary = TRUE} it can be at
+#'   most half of the last event time of every curve.
 #' @param boundary \code{TRUE} (default): boundary kernels near the ends of follow-up, so that the
-#'   estimate is not biased downwards at time zero.
+#'   estimate is not biased downwards at time zero. \code{FALSE}: the plain kernel everywhere, whose estimate within one
+#'   bandwidth of time zero and of the last event time is too small.
 #' @param level confidence level of the pointwise intervals.
-#' @param grid number of time points at which the smoothed hazard is computed.
+#' @param grid number of time points at which the smoothed hazard is computed (at most 1000000).
 #' @param conf.type the pointwise intervals of the smoothed hazard: \code{"linear"} (default),
 #'   \eqn{\hat h \pm z\, \mathrm{se}} cut at 0, or \code{"log"}, \eqn{\hat h \exp(\pm z\, \mathrm{se}/\hat h)} (both
 #'   Klein and Moeschberger 2003, sec. 6.2). See Details. The limits of the cumulative hazard are always on the log scale.
@@ -1315,13 +1329,16 @@ S7::method(summary, ParCSCFit) <- function(object, level = 0.95, ...) {
 #'   \item Warning "with conf.type = \"log\" the upper limit is more than 100 times the estimate": the estimate is small next to its
 #'     standard error at some times, so the log limits there say nothing (the formula gives them; it is not an error of the program);
 #'     use \code{conf.type = "linear"}, whose upper limit is at most \eqn{\hat h + z\,\mathrm{se}}, or a larger \code{bw}.
-#'   \item A group or cause with fewer than two event times has a cumulative hazard but no smoothed
-#'     hazard; \code{plot(fit)} then stops with "nothing to plot" if no curve could be smoothed.
-#'   \item \code{predict()} and \code{as.data.frame()} stop with a message: the curves are in
-#'     \code{fit@cumhaz} and \code{fit@hazard}.
+#'   \item "bw must be at most half of the last event time with boundary = TRUE": the boundary kernels of the two ends of
+#'     follow-up would overlap, and the estimate would be far too small. Give a smaller \code{bw}, or \code{boundary = FALSE}.
+#'   \item "there are no events in the data": neither quantity can be estimated.
+#'   \item A group or cause with fewer than two event times, or whose first event time is 0 and whose risk set is small
+#'     afterwards, has a cumulative hazard but no smoothed hazard; \code{plot(fit)} then stops with "nothing to plot" if no
+#'     curve could be smoothed, and \code{plot(fit, type = "cumhaz")} draws the cumulative hazard.
+#'   \item \code{predict()}, \code{coef()} and the other generics of a regression model stop with a message.
 #' }
 #' @section Works with:
-#' \code{print}, \code{plot}, \code{\link{hazard_plot}} (which overlays the same estimate on fitted
+#' \code{print}, \code{summary}, \code{as.data.frame}, \code{plot}, \code{\link{hazard_plot}} (which overlays the same estimate on fitted
 #' parametric models), \code{\link{dist_plot}}, and \code{sx_references(fit)}. It is a description of
 #' the data, not a model: \code{predict}, \code{\link{assess}} and the other evaluators refuse it with
 #' a message.
@@ -1329,6 +1346,11 @@ S7::method(summary, ParCSCFit) <- function(object, level = 0.95, ...) {
 #' In the validation suite of the package (\url{https://github.com/stats9/SurvX}, directory
 #' \code{validation}), the Nelson-Aalen cumulative hazard agrees with
 #' \code{survival::survfit(..., ctype = 1)} to rounding error (\eqn{10^{-15}}) on 81 data sets.
+#' At a given bandwidth the smoothed hazard agrees with \code{muhaz::muhaz} (boundary kernels at both ends or none) to
+#' \eqn{10^{-15}} without tied times; \code{muhaz} takes tied events one after the other and replaces negative estimates by 0,
+#' and agrees when both are repeated. Its own global bandwidth is much smaller (median 0.08 against 0.67 with 200
+#' subjects and a Weibull hazard, where the integrated squared error of the estimate was 7 times larger), because its pilot estimate is
+#' little smoothed. The standard errors and limits have no counterpart there.
 #' @section Editing the figure and drawing it yourself:
 #' The texts of the figure are arguments (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}; a string
 #' replaces the text of the package, \code{NULL} removes it). The ggplot2 figure (\code{ggplot2::autoplot()}, or
@@ -1338,7 +1360,10 @@ S7::method(summary, ParCSCFit) <- function(object, level = 0.95, ...) {
 #' @return
 #' An S7 object of class \code{HazardFit}: \code{fit@cumhaz} and \code{fit@hazard} are lists of data
 #' frames (one per group and cause) with the estimates and limits; \code{fit@bandwidth} holds the
-#' bandwidths. Methods: \code{print}, and \code{plot(fit, type = c("hazard", "cumhaz"))}.
+#' bandwidths. Methods: \code{print}; \code{summary(fit, times)}, the numbers at risk and the cumulative hazard with its
+#' limits at the given times (default: about five round times over the follow-up); \code{as.data.frame(fit, type)}, all
+#' curves in one data frame, with \code{type = "hazard"} (default) or \code{"cumhaz"}; and
+#' \code{plot(fit, type = c("hazard", "cumhaz"))}.
 #' @references
 #' Nelson W (1972) Theory and applications of hazard plotting for censored failure data.
 #'   Technometrics 14:945-966.
@@ -1369,6 +1394,8 @@ S7::method(summary, ParCSCFit) <- function(object, level = 0.95, ...) {
 #' hz                                # bandwidths chosen
 #' plot(hz)                          # a rising hazard: Weibull with shape > 1
 #' plot(hz, type = "cumhaz")
+#' summary(hz, times = 1:3)          # cumulative hazard at 1, 2 and 3
+#' head(as.data.frame(hz))           # the smoothed curves as a table
 #'
 #' ## a fixed, wider bandwidth for a smoother curve
 #' plot(hazard_np(Event(time, status) ~ 1, d, bw = 1.5))
@@ -1388,31 +1415,41 @@ hazard_np <- function(formula, data, smooth = TRUE, bw = NULL, boundary = TRUE, 
     if (is.null(inc)) next
     key <- if (K > 1L) paste0(g, " | cause ", k) else g
     cum[[key]] <- cbind(group = g, cause = k, .na_frame(inc, level))
-    if (smooth && length(inc$time) >= 2L) {
+    if (smooth && length(inc$time) >= 2L && .kernel_end(inc) > 0) {
+      # the boundary kernels are defined for b <= R / 2, R the last event time (Mueller & Wang 1994, sec. 2)
+      last <- max(inc$time)
+      if (boundary && !is.null(bw) && .sx_cmp("gt", .sx_ew("mul", bw, 2), last))
+        stop("hazard_np(): bw must be at most half of the last event time with boundary = TRUE (the boundary kernels of the two ends would overlap): ",
+             "at most ", format(.sx_ew("mul", last, 0.5), digits = 3), " for the curve '", key, "'; give a smaller bw, or boundary = FALSE", call. = FALSE)
       kf <- .kernel_frame(inc, bw, boundary, grid, level, conf.type)
       haz[[key]] <- cbind(group = g, cause = k, kf$frame)
       bws <- rbind(bws, data.frame(group = g, cause = k, bandwidth = kf$bw, events = sum(inc$d)))
     }
   }
+  if (!length(cum)) stop("hazard_np(): there are no events in the data", call. = FALSE)
   # no limits where the estimate is not positive
   none <- names(haz)[vapply(haz, function(h) anyNA(h$lower), logical(1))]
   if (length(none))
     warning("hazard_np(): the smoothed hazard is zero or negative at some times (no event within one bandwidth, or a boundary kernel ",
             "with few events); the confidence limits are NA there. Curves: ", paste(none, collapse = ", "), call. = FALSE)
   if (conf.type == "log") {
-    wide <- names(haz)[vapply(haz, function(h) { ok <- is.finite(h$upper) & is.finite(h$hazard) & h$hazard > 0; any(h$upper[ok] > 100 * h$hazard[ok]) }, logical(1))]
+    wide <- names(haz)[vapply(haz, function(h) { ok <- is.finite(h$upper) & is.finite(h$hazard) & h$hazard > 0; any(h$upper[ok] > .sx_ew("mul", h$hazard[ok], 100)) }, logical(1))]
     if (length(wide))
       warning("hazard_np(): with conf.type = \"log\" the upper limit is more than 100 times the estimate at some times (the estimate is small ",
               "next to its standard error), so these limits say nothing; use conf.type = \"linear\", or a larger bw. Curves: ",
               paste(wide, collapse = ", "), call. = FALSE)
   }
   HazardFit(model_call = cl, settings = .sx_settings(), cumhaz = cum, hazard = haz, bandwidth = bws, K = as.integer(K), level = level,
-            time = f$time, status = f$status, group = f$group)
+            time = f$time, status = f$status, group = f$group, entry = f$entry)
 }
 
+.hazard_head <- function(x)
+  c(paste0("Non-parametric hazard", if (x@K > 1L) " (cause-specific)"),
+    paste0("  Nelson-Aalen cumulative hazard", if (!is.null(x@bandwidth))
+      paste0("; kernel-smoothed hazard (Epanechnikov, ", if (isFALSE(x@settings$args$boundary)) "no boundary correction)" else "boundary-corrected)")))
+
 S7::method(print, HazardFit) <- function(x, ...) {
-  cat(paste0("Non-parametric hazard", if (x@K > 1L) " (cause-specific)" else ""), "\n", sep = "")
-  cat("  Nelson-Aalen cumulative hazard; kernel-smoothed hazard (Epanechnikov, boundary-corrected)\n\n")
+  cat(.hazard_head(x), "", sep = "\n")
   if (!is.null(x@bandwidth)) {
     b <- x@bandwidth
     df <- data.frame(curve = if (x@K > 1L) paste0(b$group, ", cause ", b$cause) else b$group,
@@ -1420,28 +1457,63 @@ S7::method(print, HazardFit) <- function(x, ...) {
     names(df) <- c("", "events", "bandwidth")
     cat(.table_lines(df), sep = "\n")
     cat("\n  The bandwidth is the half-width of the time window over which events are averaged;\n")
-    cat("  it was chosen by cross-validation unless given. plot(x) draws the hazard over time.\n")
-  }
-  cat("\n", .method_lines(.method_keys(x)), sep = "\n")
+    cat("  it was ", if (is.null(x@settings$args$bw)) "chosen by cross-validation" else "given (bw)", ". plot(x) draws the hazard over time.\n", sep = "")
+  } else cat("  No smoothed hazard. plot(x, type = \"cumhaz\") draws the cumulative hazard.\n")
+  cat("", .method_lines(.method_keys(x)), sep = "\n")
   invisible(x)
+}
+
+# the cumulative hazard of every curve at given times: the step function of the estimate
+S7::method(summary, HazardFit) <- function(object, times = NULL, ...) {
+  .sx_check_args()
+  if (is.null(times)) times <- .default_times(max(object@time))
+  tabs <- lapply(object@cumhaz, function(cv) {
+    at <- function(v) .step_at(cv$time, cv[[v]], times, 0)
+    data.frame(time = times, n.risk = .at_risk(object, cv$group[1L], times), cumhaz = at("cumhaz"), se = at("se"), lower = at("lower"), upper = at("upper"))
+  })
+  text <- .hazard_head(object)
+  for (k in names(tabs)) {
+    tb <- tabs[[k]]
+    df <- data.frame(time = format(tb$time, trim = TRUE), at.risk = tb$n.risk, cumhaz = .num(tb$cumhaz, 3L), ci = .ci_text(tb$lower, tb$upper, 3L),
+                     stringsAsFactors = FALSE)
+    names(df) <- c("time", "at risk", "cumulative hazard", paste(.pct(object@level), "CI"))
+    text <- c(text, "", if (length(tabs) > 1L) paste0("Curve: ", k), .table_lines(df))
+  }
+  FitSummary(model_call = object@model_call, coefficients = object@bandwidth, tables = tabs, text = text)
+}
+
+S7::method(as.data.frame, HazardFit) <- function(x, ..., type = c("hazard", "cumhaz")) {
+  .sx_check_args()
+  type <- match.arg(type)
+  curves <- if (type == "hazard") x@hazard else x@cumhaz
+  if (!length(curves)) stop("as.data.frame(): no smoothed hazard was computed; use type = \"cumhaz\"", call. = FALSE)
+  out <- do.call(rbind, unname(curves))
+  rownames(out) <- NULL
+  out
 }
 
 # ----------------------------------------------------------------------------------------------
 # plots of hazards
 # ----------------------------------------------------------------------------------------------
+# the curves of a figure: the cumulative hazard starts at 0 at time 0
+.hazard_curves <- function(x, type) {
+  if (type == "hazard") return(x@hazard)
+  lapply(x@cumhaz, function(d) { o <- d[1L, ]; o[c("time", "n.event", "cumhaz", "se", "lower", "upper")] <- 0; rbind(o, d) })
+}
+
 .band <- function(x, lo, hi, col) {
   ok <- is.finite(lo) & is.finite(hi)
   if (sum(ok) < 2L) return(invisible())
   graphics::polygon(c(x[ok], rev(x[ok])), c(lo[ok], rev(hi[ok])), col = grDevices::adjustcolor(col, 0.15), border = NA)
 }
 
-S7::method(plot, HazardFit) <- function(x, type = c("hazard", "cumhaz"), conf.int = TRUE, cause = NULL, col = NULL, lwd = 2,
+S7::method(plot, HazardFit) <- function(x, type = c("hazard", "cumhaz"), conf.int = TRUE, cause = NULL, col = NULL, lty = NULL, lwd = 2,
                                        title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, main = NULL, legend = TRUE, cex = 0.85, ...) {
   .sx_check_args()
   type <- match.arg(type)
   if (is.null(title) || inherits(title, "sx_auto")) { if (!is.null(main)) title <- main }       # `main` is the earlier name of `title`
-  curves <- if (type == "hazard") x@hazard else x@cumhaz
-  if (!length(curves)) stop("nothing to plot", if (type == "hazard") ": no smoothed hazard was computed" else "", call. = FALSE)
+  curves <- .hazard_curves(x, type)
+  if (!length(curves)) stop("nothing to plot: no smoothed hazard was computed; use type = \"cumhaz\"", call. = FALSE)
   if (!is.null(cause) && !all(cause %in% seq_len(x@K))) stop("cause must be one of 1 to ", x@K, call. = FALSE)
   causes <- if (is.null(cause)) seq_len(x@K) else as.integer(cause)
   groups <- levels(x@group)
@@ -1449,6 +1521,7 @@ S7::method(plot, HazardFit) <- function(x, type = c("hazard", "cumhaz"), conf.in
   lb <- .sx_text_set(list(title = NULL, sub = paste0(if (type == "hazard") "Smoothed hazard" else "Cumulative hazard", " by group",
                                                       if (conf.int) ", pointwise intervals" else ""),
                           xlab = "Time", ylab = if (type == "hazard") "Hazard (events per unit time)" else "Cumulative hazard"), title, subtitle, xlab, ylab, caption)
+  lty <- .sx_lty(length(groups), lty)
   leg <- if (legend && length(groups) > 1L) groups else NULL
   op <- graphics::par(mfrow = c(1L, length(causes)), cex = cex, mar = c(4.5, 4.5, 2.6, 1)); on.exit(graphics::par(op))
   .sx_outer_open(lb, leg)
@@ -1462,11 +1535,12 @@ S7::method(plot, HazardFit) <- function(x, type = c("hazard", "cumhaz"), conf.in
                    ylab = if (is.null(lb$ylab)) "" else lb$ylab, main = if (x@K > 1L) paste("Cause", k) else "", font.main = 1, ...)
     for (d in cs) {
       i <- match(d$group[1L], groups)
-      if (conf.int) .band(d$time, d$lower, d$upper, col[i])
-      graphics::lines(d$time, d[[type]], col = col[i], lwd = lwd, type = if (type == "cumhaz") "s" else "l")
+      if (conf.int && type == "cumhaz") .band(.sx_stair_x(d$time), .sx_stair_y(d$lower), .sx_stair_y(d$upper), col[i])
+      else if (conf.int) .band(d$time, d$lower, d$upper, col[i])
+      graphics::lines(d$time, d[[type]], col = col[i], lwd = lwd, lty = lty[i], type = if (type == "cumhaz") "s" else "l")
     }
   }
-  .sx_outer_close(lb, leg, 0.8, col = col, lwd = lwd)
+  .sx_outer_close(lb, leg, 0.8, col = col, lwd = lwd, lty = lty)
   invisible(x)
 }
 
@@ -1483,29 +1557,32 @@ S7::method(plot, HazardFit) <- function(x, type = c("hazard", "cumhaz"), conf.in
 #' parametric baseline) has been fitted and its distribution is to be checked against the data, or
 #' several distributions are to be compared visually.
 #' @param x a model fitted by \code{\link{parsurv}} or by \code{\link{csc}} with a parametric
-#'   baseline, or a named list of such models fitted to the same data.
+#'   baseline, or a list of such models with the same event types, fitted to the same data. The names of the list are the names of the
+#'   curves; a model without a name is called by its distribution.
 #' @param newdata data frame of covariate values, one curve per row; default typical values (mean of
 #'   numeric covariates, most frequent level of categorical covariates). A model with an offset
 #'   (\code{offset()}, or \code{cause_offset} of \code{\link{csc}}) needs the offset variables in
-#'   \code{newdata}; the typical values have each offset at its sample mean.
-#' @param type \code{"hazard"}, \code{"cumhaz"} or \code{"survival"}.
-#' @param cause causes to show (cause-specific models); default all.
-#' @param reference overlay the non-parametric estimate of all subjects. It is a fair check of the
-#'   fitted curve at typical covariate values or without covariates.
+#'   \code{newdata}; the typical values have each offset at its sample mean. Rows with missing values are refused.
+#' @param type \code{"hazard"}, \code{"cumhaz"} or \code{"survival"} (with several causes the probability of no event of any cause).
+#' @param cause causes to show (cause-specific models); default all. Not used with \code{type = "survival"}.
+#' @param reference overlay the non-parametric estimate of all subjects of the first model, computed without case weights. It is a
+#'   fair check of the fitted curve without covariates, and an approximate one at typical covariate values. Interval-censored data have
+#'   the Turnbull estimate, and none for \code{type = "hazard"}.
 #' @param conf.int draw pointwise confidence bands.
 #' @param level confidence level.
-#' @param times time grid; default 201 points up to the largest observed time.
-#' @param col,lwd colours and line width of the models.
+#' @param times time grid, at least two different times; default 201 points up to the largest observed time.
+#' @param col,lty,lwd colours, line types and line width of the models; colours and types are recycled. When not given, every curve has a
+#'   colour and a line type of its own; the non-parametric estimate is grey and dashed.
 #' @param title,subtitle,xlab,ylab,caption the texts of the figure: the package text when not given (no title; the subtitle names
 #'   the quantity and the intervals), a string to replace it, \code{NULL} to remove it. \code{caption} is a note under the
-#'   figure (none by default). With several causes the texts belong to the first panel.
+#'   figure (none by default). With several causes the texts and the legend belong to the whole figure.
 #' @param main earlier name of \code{title}.
 #' @param legend draw a legend.
 #' @param cex character expansion.
 #' @param ... passed to \code{plot.default}.
 #' @section Interpreting the plot:
-#' The fitted curve should run inside the confidence band of the non-parametric estimate over the
-#' range where many subjects are at risk. Systematic departures (a fitted monotone hazard where the
+#' The non-parametric curve (dashed, grey) should run close to the fitted curve, inside its confidence band for most of the
+#' range where many subjects are at risk; the bands belong to the fitted models. Systematic departures (a fitted monotone hazard where the
 #' non-parametric one rises and falls, for example) suggest another distribution: try a log-normal
 #' or log-logistic, or the flexible \code{"rp"} spline, and compare them with \code{AIC()}. Departures
 #' in the far tail, where few subjects remain, matter less.
@@ -1547,7 +1624,7 @@ S7::method(plot, HazardFit) <- function(x, type = c("hazard", "cumhaz"), conf.in
 #' hazard_plot(fits, type = "cumhaz")
 #' @export
 hazard_plot <- function(x, newdata = NULL, type = c("hazard", "cumhaz", "survival"), cause = NULL, reference = TRUE,
-                        conf.int = TRUE, level = 0.95, times = NULL, col = NULL, lwd = 2, title = NULL, subtitle = .sx_auto,
+                        conf.int = TRUE, level = 0.95, times = NULL, col = NULL, lty = NULL, lwd = 2, title = NULL, subtitle = .sx_auto,
                         xlab = .sx_auto, ylab = .sx_auto, caption = NULL, main = NULL, legend = TRUE, cex = 0.85, engine = c("base", "ggplot2"), ...) {
   .sx_check_args()
   if (!missing(newdata)) newdata <- .sx_data(newdata)
@@ -1557,7 +1634,7 @@ hazard_plot <- function(x, newdata = NULL, type = c("hazard", "cumhaz", "surviva
   if (!length(models) || is.data.frame(x)) stop("hazard_plot() takes models fitted by parsurv() or csc() with a parametric baseline", call. = FALSE)
   ok <- vapply(models, function(m) S7::S7_inherits(m, ParSurvFit) || S7::S7_inherits(m, ParCSCFit), logical(1))
   if (!all(ok)) stop("hazard_plot() takes models fitted by parsurv() or csc() with a parametric baseline", call. = FALSE)
-  if (is.null(names(models))) names(models) <- vapply(models, .par_name, character(1))
+  names(models) <- .hazard_plot_names(models)
   ref <- models[[1L]]
   ic <- .is_ic(ref)
   K <- if (S7::S7_inherits(ref, ParCSCFit)) ref@K else 1L
@@ -1566,9 +1643,11 @@ hazard_plot <- function(x, newdata = NULL, type = c("hazard", "cumhaz", "surviva
     else if (type == "survival") stop("type = \"survival\" is the survival from all causes; cause = does not apply", call. = FALSE)
     else if (!all(cause %in% seq_len(K))) stop("cause must be one of 1 to ", K, call. = FALSE)
   }
-  causes <- if (type == "survival") 0L else if (is.null(cause)) seq_len(K) else as.integer(cause)
-  tg <- if (is.null(times)) .sx_seq(0, max(ref@time), 201L) else sort(times)
+  .hazard_plot_same(models, type, reference)
+  causes <- if (type == "survival") 0L else if (is.null(cause)) seq_len(K) else unique(as.integer(cause))
+  tg <- if (is.null(times)) .sx_seq(0, max(ref@time), 201L) else sort(unique(times))
   tg_pos <- if (type == "hazard") tg[tg > 0] else tg
+  if (length(tg_pos) < 2L) stop("hazard_plot(): times must have at least two different values", if (type == "hazard") " larger than 0", call. = FALSE)
   # the rows of every model: a parametric survival model may have strata, shape covariates or an offset, so its design is
   # built from newdata (or its typical profile) by itself
   rows_of <- function(m) {
@@ -1587,6 +1666,7 @@ hazard_plot <- function(x, newdata = NULL, type = c("hazard", "cumhaz", "surviva
   for (nm in names(models)) {
     m <- models[[nm]]
     rows <- rows_of(m)
+    if (!is.null(newdata)) .complete_rows(rows$D, "hazard_plot()")
     for (k in causes) for (i in seq_len(nrow(rows$D$X))) {
       pr <- if (S7::S7_inherits(m, ParCSCFit)) {
         Di <- .parcsc_rows(rows$D, i)
@@ -1595,7 +1675,7 @@ hazard_plot <- function(x, newdata = NULL, type = c("hazard", "cumhaz", "surviva
       } else .par_predict_D(m, row_of(rows$D, i), tg_pos, type, conf.int, level)
       est <- if (conf.int) pr$est else pr
       curves[[length(curves) + 1L]] <- data.frame(model = nm, cause = k, profile = unname(rows$labels[i]), time = tg_pos,
-        value = drop(est), lower = if (conf.int) drop(pr$lower) else NA_real_, upper = if (conf.int) drop(pr$upper) else NA_real_,
+        value = as.numeric(est), lower = if (conf.int) as.numeric(pr$lower) else NA_real_, upper = if (conf.int) as.numeric(pr$upper) else NA_real_,
         stringsAsFactors = FALSE)
     }
   }
@@ -1622,11 +1702,16 @@ hazard_plot <- function(x, newdata = NULL, type = c("hazard", "cumhaz", "surviva
       inc <- .na_increments(ref@time, st, kk, ref@entry)
       if (is.null(inc)) return(NULL)
       if (type == "cumhaz") { nf <- .na_frame(inc, level); return(data.frame(cause = k, time = c(0, nf$time), value = c(0, nf$cumhaz), step = TRUE)) }
-      if (length(inc$time) < 2L) return(NULL)
+      if (length(inc$time) < 2L || !(.kernel_end(inc) > 0)) return(NULL)
       kf <- .kernel_frame(inc, NULL, TRUE, 201L, level)$frame
       data.frame(cause = k, time = kf$time, value = kf$hazard, step = FALSE)
     }))
   }
+  if (!is.null(refd) && nrow(refd)) refd <- .sx_rbind(lapply(split(refd, refd$cause), function(q) {        # not beyond the times of the figure
+    in_range <- q$time <= max(tg); o <- q[in_range, , drop = FALSE]
+    if (nrow(o) && q$step[1L] && !all(in_range)) { last <- o[nrow(o), ]; last$time <- max(tg); o <- rbind(o, last) }
+    o
+  }))
   keys <- unique(paste(d$model, d$profile, sep = " | "))
   lab <- if (length(unique(d$profile)) == 1L) unique(d$model) else if (length(unique(d$model)) == 1L) unique(d$profile) else keys
   col <- if (is.null(col)) rep_len(.okabe_ito, length(keys)) else rep_len(col, length(keys))
@@ -1634,32 +1719,78 @@ hazard_plot <- function(x, newdata = NULL, type = c("hazard", "cumhaz", "surviva
                                                       " of the fitted parametric model", if (conf.int) paste0(", ", format(100 * level), "% pointwise intervals") else ""),
                           xlab = "Time", ylab = switch(type, hazard = "Hazard (events per unit time)", cumhaz = "Cumulative hazard", survival = "Event-free probability")),
                      title, subtitle, xlab, ylab, caption)
+  lty <- .sx_lty(length(keys), lty, skip = if (!is.null(refd) && nrow(refd)) 2L)      # dashed: the non-parametric estimate
   if (engine == "ggplot2")
-    return(.hazard_plot_gg(d, refd, causes, K, keys, lab, lb, col, lwd, type, ic, conf.int, legend))
+    return(.hazard_plot_gg(d, refd, causes, K, keys, lab, lb, col, lty, lwd, type, ic, conf.int, legend))
   op <- graphics::par(mfrow = c(1L, length(causes)), cex = cex); on.exit(graphics::par(op))
   lg_all <- c(lab, if (!is.null(refd) && nrow(refd)) if (ic) "Turnbull NPMLE (all subjects)" else "non-parametric (all subjects)")
   lg_all <- if (legend) lg_all else NULL
-  .sx_base_margins(lb, lg_all, 0.85, left = 4.5)
+  several <- length(causes) > 1L                           # with several panels the texts and the legend belong to the whole figure
+  if (several) { graphics::par(mar = c(4.5, 4.5, 2.6, 1)); .sx_outer_open(lb, lg_all, 0.85) } else .sx_base_margins(lb, lg_all, 0.85, left = 4.5, top = 1.2 + if (K > 1L && causes[1L] > 0L) .sx_panel_lines else 0)
+  look <- list(col = c(col, "grey45")[seq_along(lg_all)], lty = .sx_lty_c(lty, 2L)[seq_along(lg_all)])
   for (k in causes) {
     dk <- d[d$cause == k, , drop = FALSE]; rk <- if (is.null(refd)) NULL else refd[refd$cause == k, , drop = FALSE]
     yv <- c(dk$value, if (conf.int) dk$upper, if (!is.null(rk)) rk$value)
     yv <- yv[is.finite(yv)]
     ylim <- if (type == "survival") c(0, 1) else c(0, if (length(yv)) .sx_quantile(yv, 0.995) * 1.05 else 1)
     ttl <- if (k > 0L && K > 1L) paste0("Cause ", k) else ""
-    .sx_canvas(list(...), range(tg), ylim, type = "n", xlab = if (is.null(lb$xlab)) "" else lb$xlab, ylab = if (is.null(lb$ylab)) "" else lb$ylab, main = ttl, font.main = 1)
+    .sx_canvas(list(...), range(tg), ylim, type = "n", xlab = if (is.null(lb$xlab)) "" else lb$xlab, ylab = if (is.null(lb$ylab)) "" else lb$ylab, main = if (several) ttl else "", font.main = 1)
     if (!is.null(rk) && nrow(rk)) graphics::lines(rk$time, rk$value, type = if (rk$step[1L]) "s" else "l", col = "grey45", lwd = lwd, lty = 2)
     for (j in seq_along(keys)) {
       dj <- dk[paste(dk$model, dk$profile, sep = " | ") == keys[j], , drop = FALSE]
       if (!nrow(dj)) next
       if (conf.int) .band(dj$time, dj$lower, dj$upper, col[j])
-      graphics::lines(dj$time, dj$value, col = col[j], lwd = lwd)
+      graphics::lines(dj$time, dj$value, col = col[j], lwd = lwd, lty = lty[j])
     }
-    if (!is.null(lg_all) && k == causes[1L]) .sx_legend_below(lg_all, col = c(col, "grey45")[seq_along(lg_all)], lwd = lwd,
-                                                          lty = c(rep(1L, length(lab)), 2L)[seq_along(lg_all)], cex = 0.85)
-    if (k == causes[1L]) .sx_decorate(lb, lg_all, 0.85)     # with several causes the texts belong to the first panel
+    if (!several && !is.null(lg_all)) .sx_legend_below(lg_all, col = look$col, lwd = lwd, lty = look$lty, cex = 0.85)
+    if (!several) .sx_decorate(lb, lg_all, 0.85, panel = ttl)
   }
+  if (several) .sx_outer_close(lb, lg_all, 0.85, col = look$col, lwd = lwd, lty = look$lty)
   invisible(d)
 }
+
+# The names of the models: those given; a model without one has the name of its distribution, with its number where two are alike.
+.hazard_plot_names <- function(models) {
+  nm <- names(models); if (is.null(nm)) nm <- rep("", length(models))
+  none <- is.na(nm) | !nzchar(nm)
+  if (anyDuplicated(nm[!none])) stop("hazard_plot(): the names of the models must differ from each other", call. = FALSE)
+  nm[none] <- vapply(models[none], .par_name, character(1))
+  again <- none & nm %in% nm[duplicated(nm)]
+  nm[again] <- paste0(nm[again], " (model ", which(again), ")")
+  nm
+}
+
+# Models in one figure: the same event types, and a warning when the reference curve belongs to the data of the first model only.
+.hazard_plot_same <- function(models, type, reference) {
+  if (length(models) < 2L) return(invisible())
+  K <- vapply(models, function(m) if (S7::S7_inherits(m, ParCSCFit)) as.integer(m@K) else 0L, integer(1))
+  if (type != "survival" && length(unique(K)) > 1L)
+    stop("hazard_plot(): the models have different event types (", paste0("'", names(models), "': ", ifelse(K > 0L, paste(K, "causes"), "one event type"), collapse = ", "),
+         "); draw their hazards in separate figures, or use type = \"survival\"", call. = FALSE)
+  if (!reference) return(invisible())
+  outcome <- function(m) if (.is_ic(m)) list(m@interval$left, m@interval$right) else
+    list(as.numeric(m@time), if (type == "survival") m@status > 0L else as.integer(m@status), if (!is.null(m@entry)) as.numeric(m@entry))
+  first <- outcome(models[[1L]])
+  other <- !vapply(models, function(m) identical(outcome(m), first), logical(1))
+  if (any(other)) warning("hazard_plot(): ", paste0("'", names(models)[other], "'", collapse = ", "), " was not fitted to the times and events of '", names(models)[1L],
+                          "' (another data set, or rows removed for missing values); the non-parametric curve is that of '", names(models)[1L], "'", call. = FALSE)
+}
+
+# Rows of a design built from newdata: at least one, and none with a missing value.
+.complete_rows <- function(D, fn) {
+  if (!nrow(D$X)) stop(fn, ": newdata has no rows", call. = FALSE)
+  n <- nrow(D$X); bad <- logical(n)
+  look <- function(v) {
+    if (is.list(v)) lapply(v, look)
+    else if (length(v) && NROW(v) == n && !is.character(v)) bad <<- bad | !stats::complete.cases(v)
+    invisible()
+  }
+  look(unclass(D)[setdiff(names(D), c("labels", "vuse"))])
+  if (any(bad)) stop(fn, ": newdata has missing values in row(s) ", paste(which(bad), collapse = ", "), call. = FALSE)
+}
+
+# Predicted curves, one row per row of newdata: none may be missing.
+.known_curves <- function(P, fn) .complete_rows(list(X = P), fn)
 
 .par_name <- function(m) {
   if (S7::S7_inherits(m, ParCSCFit)) paste0(paste(unique(.par_label[m@dist]), collapse = "/"), " cause-specific")

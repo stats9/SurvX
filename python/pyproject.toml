@@ -21,7 +21,9 @@ classifiers = [
 
 [project.optional-dependencies]
 pandas = ["pandas>=1.5"]
-test = ["pytest", "scipy"]
+plot = ["matplotlib>=3.8"]
+sklearn = ["scikit-learn>=1.6"]
+test = ["pytest", "scipy", "matplotlib>=3.8", "scikit-learn>=1.6"]
 
 [project.urls]
 Homepage = "https://github.com/stats9/SurvX"
@@ -31,7 +33,7 @@ Issues = "https://github.com/stats9/SurvX/issues"
 wheel.packages = ["src/survx"]
 wheel.py-api = "py3"
 sdist.include = ["core_vendor", "LICENSE.md"]
-sdist.exclude = ["tests"]
+sdist.exclude = ["tests", "docs"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

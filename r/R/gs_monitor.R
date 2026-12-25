@@ -67,7 +67,7 @@
 #'   \code{type = "conditional"} \code{power_null}, \code{power_alternative} (only with \code{hr}) and \code{power_estimate}; for
 #'   \code{type = "predictive"} \code{power}. \code{curtail_bounds()}: \code{events}, \code{information}, \code{z_reject}, \code{hr_reject}
 #'   and, where it applies, \code{z_accept}, \code{hr_accept} (hazard-ratio limits \code{exp(-z / sqrt(information))}). Attributes
-#'   \code{information_final}, \code{critical_value}, \code{sides}, \code{type}.
+#'   \code{information_final}, \code{events_final}, \code{critical_value}, \code{sides}, \code{type}.
 #' @section Interpreting the result:
 #' A conditional power at the null hazard ratio near 1 says that the reference test would reject even if the treatment had no effect, which
 #' is the basis for stopping early for efficacy; a conditional power at the planned alternative near 0 says the planned effect can no
@@ -123,7 +123,7 @@ cond_power <- function(z, events, events_final, alpha = 0.05, sides = 2L, ratio 
     if (!is.null(hr)) out$power_alternative <- .gs_condpower(info, z, s$info_final, s$crit, sides, 0L, rep(.sx_ew("neg", .sx_ew("log", hr)), n))
     out$power_estimate <- .gs_condpower(info, z, s$info_final, s$crit, sides, 0L, .sx_ew("div", z, .sx_ew("sqrt", info)))
   }
-  attr(out, "information_final") <- s$info_final; attr(out, "critical_value") <- s$crit
+  attr(out, "information_final") <- s$info_final; attr(out, "events_final") <- as.double(events_final); attr(out, "critical_value") <- s$crit
   attr(out, "sides") <- as.integer(sides); attr(out, "type") <- type
   out
 }
@@ -146,7 +146,7 @@ curtail_bounds <- function(events, events_final, alpha = 0.05, sides = 2L, ratio
     za <- .gs_curtail(info, s$info_final, s$crit, sides, kind, 1L, if (kind == 0L) .sx_ew("neg", .sx_ew("log", hr)) else 0, gamma)
     out$z_accept <- za; out$hr_accept <- .gs_scales(info, za)$hr
   }
-  attr(out, "information_final") <- s$info_final; attr(out, "critical_value") <- s$crit
+  attr(out, "information_final") <- s$info_final; attr(out, "events_final") <- as.double(events_final); attr(out, "critical_value") <- s$crit
   attr(out, "sides") <- as.integer(sides); attr(out, "type") <- type
   out
 }
@@ -398,7 +398,7 @@ gs_rci <- function(design, z, events = NULL, level = NULL) {
   if (!is.numeric(z) || !length(z) || anyNA(z) || any(!is.finite(z))) stop("'z' must be finite numbers, one per analysis", call. = FALSE)
   K <- length(design@info); t <- length(z)
   if (t > K && s$boundary != "spending") stop("'z' has more values than the design has analyses", call. = FALSE)
-  if (is.null(level)) level <- 1 - s$alpha
+  if (is.null(level)) level <- .sx_ew("complement", s$alpha)
   if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0.5 || level >= 1) stop("'level' must be one number between 0.5 and 1", call. = FALSE)
   spend <- s$boundary == "spending"
   planned_ev <- design@table$events
@@ -477,10 +477,10 @@ gs_rci <- function(design, z, events = NULL, level = NULL) {
 #' @param events observed events or \code{NULL}; see \code{\link{gs_rci}}.
 #' @param type \code{"one_sided"}, \code{"two_sided"} or \code{"equivalence"}.
 #' @param hr hazard ratio of the alternative, in (0, 1) (\code{"one_sided"} and \code{"two_sided"}).
-#' @param alpha Type I error: one-sided for \code{"one_sided"} and \code{"equivalence"}, ignored for \code{"two_sided"} (the design's alpha).
-#' @param beta Type II error (\code{"one_sided"}, \code{"two_sided"}) or error of the second procedure (\code{"equivalence"}).
+#' @param alpha Type I error: one-sided for \code{"one_sided"} and \code{"equivalence"}, not for \code{"two_sided"} (the level is that of the design).
+#' @param beta Type II error (\code{"one_sided"}, and \code{"two_sided"} with \code{procedure = 2}) or error of the second procedure (\code{"equivalence"}).
 #' @param margin equivalence margin on the hazard ratio, greater than 1 (\code{"equivalence"}).
-#' @param procedure 1 or 2, for \code{"two_sided"} (default 2) and \code{"equivalence"}.
+#' @param procedure 1 or 2, for \code{"two_sided"} (default 2) and \code{"equivalence"}; no effect for \code{"one_sided"}.
 #' @return A data frame with one row per analysis: the intervals used (\code{hr_lower_1}, \code{hr_upper_1}, \code{hr_lower_2}, \code{hr_upper_2},
 #'   of the two levels; for the first sequence the interval that decides rejection) and \code{decision} (\code{continue} or the decision made). Attributes
 #'   \code{type}, \code{decision} (final decision or \code{"continue"}), \code{stopped_at}, \code{levels} (levels of the two sequences),
@@ -496,7 +496,8 @@ gs_rci <- function(design, z, events = NULL, level = NULL) {
 #' As \code{\link{gs_rci}}. The maximum information must be planned so that the final intervals are narrow enough to decide (sec. 10.3.2-10.3.3);
 #' the rule is correct otherwise but the final decision then defaults to the conservative one.
 #' @section Messages and common problems:
-#' \code{'procedure' must be 1 or 2}, \code{'hr' must be in (0, 1)}, \code{'margin' must be greater than 1}, \code{'alpha'}/\code{'beta'} in (0, 0.5), and the messages of \code{\link{gs_rci}}.
+#' \code{'procedure' must be 1 or 2}, \code{'hr' must be in (0, 1)}, \code{'margin' must be greater than 1}, \code{'alpha'}/\code{'beta'} in (0, 0.5),
+#' \code{has no meaning with type = ...} (an argument that belongs to another \code{type} or \code{procedure} was given), and the messages of \code{\link{gs_rci}}.
 #' @section Works with:
 #' \code{\link{gs_design}}, \code{\link{gs_rci}}, \code{\link{gs_monitor}}, \code{\link{monitor_plot}}.
 #' @section Validation:
@@ -523,14 +524,18 @@ gs_derived <- function(design, z, events = NULL, type = c("one_sided", "two_side
   if (!S7::S7_inherits(design, SurvXGSDesign)) stop("'design' must be a design from gs_design()", call. = FALSE)
   chk <- function(x, nm) if (!is.numeric(x) || length(x) != 1L || !is.finite(x) || x <= 0 || x >= 0.5) stop("'", nm, "' must be one number in (0, 0.5)", call. = FALSE)
   if (type != "two_sided") { if (is.null(alpha)) stop("'alpha' is needed", call. = FALSE); chk(alpha, "alpha") }
-  if (!procedure %in% 1:2) stop("'procedure' must be 1 or 2", call. = FALSE)
+  if (!is.numeric(procedure) || length(procedure) != 1L || !(procedure %in% 1:2)) stop("'procedure' must be 1 or 2", call. = FALSE)
+  unused <- function(x, nm, why) if (!is.null(x)) stop("'", nm, "' has no meaning with ", why, call. = FALSE)
+  if (type == "equivalence") unused(hr, "hr", "type = \"equivalence\": the margin is given in 'margin'") else unused(margin, "margin", paste0("type = \"", type, "\": the hazard ratio is given in 'hr'"))
+  if (type == "two_sided") unused(alpha, "alpha", "type = \"two_sided\": the level is that of 'design'")
+  if (type == "two_sided" && procedure == 1L) unused(beta, "beta", "type = \"two_sided\" and procedure = 1: the rule uses the intervals of the level of 'design' only")
   if (!(type == "two_sided" && procedure == 1L)) { if (is.null(beta)) stop("'beta' is needed", call. = FALSE); chk(beta, "beta") }
   if (type != "equivalence") {
     if (!is.numeric(hr) || length(hr) != 1L || !is.finite(hr) || hr <= 0 || hr >= 1) stop("'hr' must be in (0, 1)", call. = FALSE)
-    lo_h <- hr; hi_h <- 1 / hr
+    lo_h <- hr; hi_h <- .sx_ew("div", 1, hr)
   } else {
     if (!is.numeric(margin) || length(margin) != 1L || !is.finite(margin) || margin <= 1) stop("'margin' must be greater than 1", call. = FALSE)
-    lo_h <- 1 / margin; hi_h <- margin
+    lo_h <- .sx_ew("div", 1, margin); hi_h <- margin
   }
   lev <- function(a) .sx_ew("complement", .sx_ew("mul", a, 2))
   one <- function(level) gs_rci(design, z, events, level = level)
@@ -551,7 +556,7 @@ gs_derived <- function(design, z, events = NULL, type = c("one_sided", "two_side
     acc <- gt(rb$hr_lower, lo_h)
     a1 <- ra; a2 <- rb
   } else if (type == "two_sided") {
-    ra <- one(1 - design@settings$alpha); lv <- c(1 - design@settings$alpha, if (procedure == 2L) lev(beta) else NA)
+    l0 <- .sx_ew("complement", design@settings$alpha); ra <- one(l0); lv <- c(l0, if (procedure == 2L) lev(beta) else NA)
     if (procedure == 2L) nd <- need(lv[1], lv[2], .sx_ew("neglog", hr))
     if (procedure == 1L) {
       rej <- lt(ra$hr_upper, lo_h) | gt(ra$hr_lower, hi_h)
@@ -564,13 +569,13 @@ gs_derived <- function(design, z, events = NULL, type = c("one_sided", "two_side
       a1 <- ra; a2 <- rb
     }
   } else {
-    ra <- one(lev(alpha)); lv <- c(lev(alpha), if (procedure == 2L) 1 - beta else NA)
+    ra <- one(lev(alpha)); lv <- c(lev(alpha), if (procedure == 2L) .sx_ew("complement", beta) else NA)
     if (procedure == 2L) nd <- need(lv[1], lv[2], .sx_ew("log", margin))
     inside <- gt(ra$hr_lower, lo_h) & lt(ra$hr_upper, hi_h)
     if (procedure == 1L) {
       rej <- lt(ra$hr_upper, lo_h) | gt(ra$hr_lower, hi_h); a2 <- ra
     } else {
-      rb <- one(1 - beta); rej <- gt(rb$hr_lower, 1) | lt(rb$hr_upper, 1); a2 <- rb
+      rb <- one(lv[2]); rej <- gt(rb$hr_lower, 1) | lt(rb$hr_upper, 1); a2 <- rb
     }
     a1 <- ra
   }

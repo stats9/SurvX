@@ -46,6 +46,15 @@ int sc_roc_multiclass(int n, int c, const int* y, int ncol, const double* P, con
   return multiclass_auc(N, static_cast<std::size_t>(c), y, static_cast<std::size_t>(ncol), P, cw, a, *M) ? 0 : -3;
 } catch (...) { return -9; }
 
+int sc_roc_pairs(int n, int c, const int* y, int ncol, const double* P, const double* cw, int* m, double* sens, double* spec) try {
+  if (n <= 0 || c < 2 || !y || !P || !m || !sens || !spec || (ncol != 1 && ncol != c)) return -1;
+  const std::size_t N = static_cast<std::size_t>(n);
+  for (std::size_t i = 0; i < N; ++i) if (y[i] < 0 || y[i] >= c) return -1;
+  for (std::size_t k = 0; k < N * static_cast<std::size_t>(ncol); ++k) if (!std::isfinite(P[k])) return -2;
+  if (cw) for (std::size_t i = 0; i < N; ++i) if (!(cw[i] >= 0.0) || !std::isfinite(cw[i])) return -2;
+  return multiclass_curves(N, static_cast<std::size_t>(c), y, static_cast<std::size_t>(ncol), P, cw, m, sens, spec) ? 0 : -3;
+} catch (...) { return -9; }
+
 int sc_roc_power(int design, int method, int index, int solve, const double* par, int npar, double* out) try {
   if (!par || !out || npar != 13 || design < 0 || design > 2 || method < 0 || method > 1 || index < 0 || index > 2 ||
       solve < 0 || solve > 2) return -1;
@@ -64,18 +73,20 @@ int sc_roc_power(int design, int method, int index, int solve, const double* par
   auto value_ok = [&](double t) {
     if (index == 0) return t > 0.0 && t < 1.0;
     if (index == 1) return t > 0.0 && t < in.c2 - in.c1;
-    return std::isfinite(t);
+    return t > 0.0 && t < 1.0;
   };
   if (!value_ok(in.ref) || (solve != 2 && (!value_ok(in.alt) || in.alt == in.ref))) return -2;
   if (solve != 1 && !(power > in.alpha / in.sides && power < 1.0)) return -2;
   if (solve != 0 && !(cases >= 2.0 && std::isfinite(cases))) return -2;
+  if (index == 2) { in.ref = qnorm_p(in.ref); in.alt = solve == 2 ? in.ref : qnorm_p(in.alt); }        // the test is on this scale
   double n_exact = 0.0, n_cases = 0.0, achieved = 0.0, alt = 0.0;
   if (!roc_power_solve(in, solve, power, cases, n_exact, n_cases, achieved, alt)) return -3;
   const double nan = std::numeric_limits<double>::quiet_NaN();
   double V0 = nan, V1 = nan;
   if (method == 1) roc_detail::obu_variances(in, alt, V0, V1);
-  out[0] = n_cases; out[1] = std::ceil(in.ratio * n_cases - 1e-9); out[2] = n_exact; out[3] = achieved; out[4] = alt;
-  out[5] = V0; out[6] = V1; out[7] = in.ref;
+  out[0] = n_cases; out[1] = std::ceil(in.ratio * n_cases - 1e-9); out[2] = n_exact; out[3] = achieved;
+  out[4] = index == 2 ? pnorm_std(alt) : alt;
+  out[5] = V0; out[6] = V1; out[7] = par[0];
   return 0;
 } catch (...) { return -9; }
 
@@ -161,12 +172,20 @@ int sc_rocreg_surv(int n, const double* time, const int* status, const double* x
       !finite_all(times, static_cast<std::size_t>(nt)) || !rates(fpr, ng)) return -2;
   for (std::size_t i = 0; i < N; ++i) if (time[i] < 0.0) return -2;
   if (events == 0) return -3;
-  std::vector<double> D(N * (Q + 1));
-  for (std::size_t i = 0; i < N; ++i) { D[i * (Q + 1)] = x[i]; for (std::size_t k = 0; k < Q; ++k) D[i * (Q + 1) + 1 + k] = X[i * Q + k]; }
+  // marker and covariates are taken from their means: the curves do not depend on the origin, and the baseline hazard at the means exists
+  // where that at 0 is not representable. Only the intercept alpha[0] is moved back.
+  std::vector<double> mean(Q + 1, 0.0), D(N * (Q + 1)), xc(N), Xc(N * Q), Xn(static_cast<std::size_t>(nz) * Q);
+  for (std::size_t i = 0; i < N; ++i) { mean[0] += x[i] / static_cast<double>(N); for (std::size_t k = 0; k < Q; ++k) mean[1 + k] += X[i * Q + k] / static_cast<double>(N); }
+  for (std::size_t i = 0; i < N; ++i) {
+    D[i * (Q + 1)] = xc[i] = x[i] - mean[0];
+    for (std::size_t k = 0; k < Q; ++k) D[i * (Q + 1) + 1 + k] = Xc[i * Q + k] = X[i * Q + k] - mean[1 + k];
+  }
+  for (std::size_t r = 0; r < static_cast<std::size_t>(nz); ++r) for (std::size_t k = 0; k < Q; ++k) Xn[r * Q + k] = Xnew[r * Q + k] - mean[1 + k];
   std::vector<double> var((Q + 1) * (Q + 1)), zref(Q + 1, 0.0), bt(N), bh(N);
   std::vector<int> bs(N);
   sc_fit_info info;
   const int pp = q + 1;
+  std::fill(beta, beta + pp, 0.0);                             // the starting values of the fit
   if (sc_coxph_ext(n, pp, nullptr, time, status, nullptr, D.data(), nullptr, nullptr, 1, 50, 1e-10, beta, var.data(), &info) != 0)
     return -5;
   for (int k = 0; k < pp; ++k) if (!std::isfinite(beta[k])) return -5;
@@ -176,6 +195,10 @@ int sc_rocreg_surv(int n, const double* time, const int* status, const double* x
   std::vector<double> H(static_cast<std::size_t>(nt), 0.0);
   for (int j = 0; j < nt; ++j)
     for (int k = 0; k < m && bt[static_cast<std::size_t>(k)] <= times[j]; ++k) H[static_cast<std::size_t>(j)] = bh[static_cast<std::size_t>(k)];
-  return rocreg_surv(N, x, Q, X, beta, definition, static_cast<std::size_t>(nt), H.data(), static_cast<std::size_t>(nz), Xnew,
-                     static_cast<std::size_t>(ng), fpr, alpha, sens, auc);
+  const int rc = rocreg_surv(N, xc.data(), Q, Xc.data(), beta, definition, static_cast<std::size_t>(nt), H.data(), static_cast<std::size_t>(nz),
+                             Xn.data(), static_cast<std::size_t>(ng), fpr, alpha, sens, auc);
+  if (rc != 0) return rc;
+  alpha[0] += mean[0];
+  for (std::size_t k = 0; k < Q; ++k) alpha[0] -= alpha[1 + k] * mean[1 + k];
+  return 0;
 } catch (...) { return -9; }

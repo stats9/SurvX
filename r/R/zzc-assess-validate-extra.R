@@ -1,4 +1,4 @@
-# Statistics validated by refitting beyond the Brier score, the AUC and calibration (assess(validation = ), R9 step S3): the calibration slope,
+# Statistics validated by refitting beyond the Brier score, the AUC and calibration (assess(validation = )): the calibration slope,
 # Royston-Sauerbrei D and R2_D, the concordance index and sensitivity, specificity, PPV and NPV at risk cutoffs. The estimators are those of the
 # apparent measures (.assess_slope, .sx_dstat, cindex, .sx_threshold_at); the validation is the one of .assess_validate: pooled out-of-fold risks
 # (Hastie et al. 2009, sec. 7.10) or the optimism of the bootstrap (Efron 1983; Harrell et al. 1996). The .632+ correction (Hastie et al.
@@ -11,7 +11,7 @@
   nt <- length(times); nq <- length(ctx$cutoffs)
   na <- function(k) rep(NA_real_, k)
   out <- list()
-  if ("slope" %in% w) out$slope <- vapply(seq_len(nt), function(j) tryCatch(.assess_slope(time, status, risk[, j], cause, ctx$z, wt, clc)[1L], error = function(e) NA_real_), numeric(1))
+  if ("slope" %in% w) out$slope <- vapply(seq_len(nt), function(j) tryCatch(if (isTRUE(ctx$binary)) .sx_binary_calibration(status, risk[, j], 0, wt, clc)$slope[1L] else .assess_slope(time, status, risk[, j], cause, ctx$z, wt, clc)[1L], error = function(e) NA_real_), numeric(1))
   if ("d" %in% w) out$d <- tryCatch(.sx_dstat(time, status, score, ctx$level)[c(1L, 5L)], error = function(e) na(2L))
   if ("cindex" %in% w) out$cindex <- tryCatch(cindex(score, time, status, cause = cause, method = ctx$method, tau = ctx$tau, level = ctx$level, weights = wt, cluster = clc,
                                                      tied_censoring = ctx$tied)$concordance, error = function(e) NA_real_)

@@ -46,7 +46,7 @@ ratio, time ratio).}
 \item{times}{times for the AUC and the calibration error. Default: the quartiles of the event
 times of the cause.}
 
-\item{horizon}{upper limit of the integrated Brier score. Default: the smaller of the 90th
+\item{horizon}{upper limit of the integrated Brier score, one time not before the first event. Default: the smaller of the 90th
 percentiles of the event times of the cause and of all observed times.}
 
 \item{folds}{number of cross-validation folds (at least 2).}
@@ -66,7 +66,7 @@ results.}
 \code{"full"} (every form of model that can be ranked, see Details; many more models and a longer run). Flexible models
 (generalized gamma, splines, GOR link) are tried only with at least 50 events of the cause.}
 
-\item{models}{optional named list of additional models, each \code{\link{sx_model}()} or a function
+\item{models}{optional list of additional models, each \code{\link{sx_model}()} (which names itself) or a named function
 \code{function(formula, data)} returning a fit with a \code{predict(fit, newdata, times, ...)}
 method (the probability of the event or cumulative incidence of the cause, or for one event
 type \code{type = "survival"}). They are added to the candidates of \code{families}.}
@@ -89,13 +89,16 @@ over the whole time range, so that the criterion cannot be chosen after the resu
 standard errors at \code{times} include the estimation of the censoring distribution (\code{"estimated"}, default) or not
 (\code{"conservative"}).}
 
-\item{x}{a result of \code{model_scan()} (\code{report()} also takes results of \code{\link{time_effects}}, \code{\link{adjusted_risk}},
+\item{x}{a result of \code{model_scan()} (\code{report()} also takes results of \code{\link{assess}}, \code{\link{compare_models}},
+\code{\link{model_guide}}, \code{\link{time_effects}}, \code{\link{adjusted_risk}},
 \code{\link{separable_effects}} and \code{\link{sim_surv}}; for the last see \code{\link{sim_describe}}).}
 
-\item{file}{the HTML file to write; required, so that no file is written to the working directory unasked
-(for example \code{file = tempfile(fileext = ".html")} or \code{"report.html"}).}
+\item{file}{(\code{report()}) the HTML file to write, for example \code{"report.html"}; an existing file of this name is replaced.
+\code{NULL} (default): the report is written to a temporary file, which an interactive session shows at once in the viewer or the browser
+and which is deleted when R ends. Nothing is ever written to the working directory unless it is named here.}
 
-\item{...}{\code{report()}: \code{width} and \code{height} of the figures in inches.}
+\item{...}{\code{report()}: \code{width} and \code{height} of the figures in inches, at most 200 (default 7 x 5; 8 x 4.5 for \code{\link{compare_models}} and
+\code{\link{adjusted_risk}}, 9 x 4.5 for \code{\link{separable_effects}}).}
 }
 \value{
 An S7 object of class \code{ModelScan}. \code{x@table} (also \code{as.data.frame(x)}) has one
@@ -115,14 +118,16 @@ with the standard errors, paired differences, O/E and ICI of \code{\link{compare
 
 Methods:
 \tabular{ll}{
-  \code{print(x)} \tab the ten best models and the reading \cr
-  \code{summary(x)} \tab all models; with \code{goal = "effect"} the effects of the covariates \cr
-  \code{plot(x, which)} \tab \code{"ranking"} (IBS with its SE), \code{"fit"} (average prediction
+  \code{print(x)} \tab the ten best models, the reading, the models not fitted with the reason, and the meaning of the columns; with \code{goal = "effect"} the effects of the covariates \cr
+  \code{summary(x)} \tab the same for all models, with the threshold table when it was asked for \cr
+  \code{plot(x, which)} \tab \code{"ranking"} (IBS with the standard error of the difference from the best model; filled circles: the models
+    of rank 1, open circles: the others), \code{"fit"} (average prediction
     against the non-parametric estimate), \code{"brier"} (prediction error over time),
     \code{"calibration"}; \code{top} models in the last three; \code{legend}, \code{reference} (dotted and diagonal reference
     lines) and \code{interval} (the standard-error bars) switch layers off; \code{col}, \code{lwd}; \code{title}, \code{subtitle},
     \code{xlab}, \code{ylab}, \code{caption} are the package text when not given, a string to replace it, \code{NULL} to remove it \cr
-  \code{report(x, file)} \tab a self-contained HTML report: tables, figures, methods, references \cr
+  \code{report(x)}, \code{report(x, file)} \tab a self-contained HTML report, shown only or kept in \code{file}: tables, figures, methods, references (for \code{\link{assess}},
+    \code{\link{compare_models}} and \code{\link{model_guide}} also the settings and the call) \cr
   \code{as.data.frame(x, what)} \tab \code{"table"} (default), \code{"per_time"} or \code{"threshold"} \cr
   \code{\link{sx_references}(x)} \tab the references of the methods \cr
 }
@@ -201,7 +206,8 @@ best model is the standard deviation of the fold-wise differences in IBS divided
 root of the number of folds (a paired comparison: the same folds for every model). Every model
 within one standard error of the best gets rank 1: the one-standard-error rule of Hastie,
 Tibshirani and Friedman (2009, Section 7.10). The other models are numbered after them in the
-order of their IBS. The reading also says when no model predicts clearly better than the model
+order of their IBS (\code{as.data.frame(x)}, columns \code{rank} and \code{equivalent}). The printed table is
+in the order of the IBS and marks the models of rank 1 in the column \code{near best}. The reading also says when no model predicts clearly better than the model
 without covariates (largest IPA below 0.01), and when AIC clearly disfavours (dAIC > 10) a model
 of rank 1.
 }
@@ -209,11 +215,12 @@ of rank 1.
 \section{Interpreting the result}{
 
 \describe{
-  \item{\code{IBS}, \code{diff (SE)}}{prediction error, lower is better, and its difference from the
-    best model with the standard error of that difference. A difference smaller than its SE is
-    not evidence that one model predicts better.}
-  \item{\code{IPA}}{share of the prediction error of the model without covariates that the model
-    removes; 0 = no better than no covariates, negative = worse.}
+  \item{\code{IBS}, \code{from best (SE)}, \code{near best}}{prediction error, lower is better; its difference from the
+    best model with the standard error of that difference; and \code{yes} where the difference is at most one standard
+    error. Such a difference is not evidence that one model predicts better; with a large standard error it is not
+    evidence of equality either.}
+  \item{\code{IPA \%}}{share of the prediction error of the model without covariates that the model
+    removes, in percent; 0 = no better than no covariates, negative = worse.}
   \item{\code{AUC}}{discrimination at \code{times} (averaged): the probability that a subject who
     has the event by \eqn{t} has a higher predicted risk than one who does not.}
   \item{\code{calib}}{calibration error at \code{times} (averaged): mean absolute difference
@@ -257,6 +264,9 @@ Fine-Gray model, whose subdistribution hazard ratios refer to the cumulative inc
   \item{\code{families: "..." does not apply to ...}}{for example \code{"fg"} with one event type.}
   \item{\code{predict() of this model gives values outside [0, 1] ...}}{a model of \code{models} returns something else than
     a probability, for example a linear predictor; it is listed as not fitted.}
+  \item{\code{UNRELIABLE VALUES at time ...}, \code{horizon = ... is beyond ...}}{a time after the last observed time cannot be evaluated;
+    the reading then says NOT RELIABLE in place of naming a best model. Give times within the follow-up.}
+  \item{\code{fewer clusters than folds}, \code{fewer subjects than folds}}{give fewer \code{folds}.}
   \item{Long computing times}{every model is fitted \code{folds + 1} times; the weighted GOR and
     spline models are the slowest. Use \code{depth = "quick"} first.}
 }

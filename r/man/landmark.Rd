@@ -21,7 +21,8 @@ landmark(
 \item{formula}{\code{Event(time, status) ~ 1} or \code{Event(time, status) ~ group}, as in \code{\link{aj}}. Delayed
 entry (\code{Event(time, status, entry = )}) is supported: a subject is at risk at a landmark \eqn{s} when \code{entry <= s < time}.}
 
-\item{data}{a data frame.}
+\item{data}{a data frame. In the supermodels \code{.} in the formula stands for its columns, and the column names \code{.lm_time}, \code{.lm_status},
+\code{.lm_entry}, \code{.lm_id} and \code{.lm_s} are reserved for the stacked data.}
 
 \item{landmarks}{one or more distinct landmark times (finite, non-negative), in the unit of \code{time}.}
 
@@ -39,7 +40,7 @@ landmark data sets; \code{"csc"}: the same stacking with one cause-specific Cox 
 
 \item{landmark_effect}{\code{model = "fg"}: \code{NULL} (default, covariate effects and baseline do not depend on the landmark) or a one-sided formula in
 \code{s}, the landmark time, such as \code{~ s} or \code{~ s + I(s^2)}; the right-hand side becomes \code{(covariates) * (landmark_effect)}, so the effects and the baseline vary
-with the landmark (Liu et al. 2019, eq. 3).}
+with the landmark (Liu et al. 2019, eq. 3); \code{strata()} and \code{offset()} terms have no interaction with \code{s}.}
 
 \item{id, rtime}{\code{model = "fg"}: for covariates measured over time, the names of the columns that identify the subject and give the time of each measurement in long-format \code{data} (one row per measurement, the outcome repeated in every row of a subject). The covariates at a landmark \eqn{s} are the last values measured at or before \eqn{s}; a subject with no measurement up to \eqn{s} is left out of that landmark. Both \code{NULL} (default): the covariates are the values in \code{data}, one row per subject.}
 
@@ -129,7 +130,7 @@ A sentence for a report: \emph{"Among patients relapse-free at 1 year, the 3-yea
 \describe{
   \item{\code{landmark s: no subject is under observation and event-free at this time}}{the landmark is after the end of
     follow-up; choose earlier landmarks.}
-  \item{\code{landmark s: no event happens after this time}}{no information on the risk after \eqn{s}.}
+  \item{\code{landmark s: no event happens after this time}}{no information on the risk after \eqn{s} (within the horizon, when one is given).}
   \item{\code{landmarks: the times must be distinct}, \code{horizon: give a single positive, finite time or NULL}}{check the
     arguments.}
   \item{\code{cause, landmark_effect, id, rtime and further arguments belong to model = ...}}{these arguments are for the

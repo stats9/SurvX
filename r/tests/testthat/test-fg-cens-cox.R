@@ -2,7 +2,8 @@
 # Oracles, none of them SurvX code:
 #   (1) the point estimate: coxph(Surv(start, stop, event) ~ ..., weights, ties = "breslow") on counting-process rows built here
 #       by hand from the Breslow censoring fit of coxph() (basehaz(centered = FALSE)): competing subjects stay in the risk set
-#       after X_i with weight G_i(t_j-) / G_i(X_i-), G_i(t) = exp(-exp(z_i gamma) Lambda(t));
+#       after X_i with weight G_i(t_j-) / G_i(X_i-), G_i(t) = exp(-exp(z_i gamma) Lambda(t)), 0 after the last observation of the
+#       censoring group;
 #   (2) the variance: the numerical infinitesimal jackknife (central differences of the coefficients when the case weight of one
 #       subject is multiplied by 1 +- eps, with the censoring model re-fitted every time).
 library(survival)
@@ -46,11 +47,12 @@ cc_oracle_ <- function(d, use, w = NULL) {
       if (length(tj)) {
         g <- d$h[i]; L0 <- Lm(g, d$time[i])
         r <- vapply(tj, function(t) exp(-exp(theta[i]) * (Lm(g, t) - L0)), 0)
+        if (use$grp) r[tj > max(d$time[d$h == g & w > 0])] <- 0      # Lambda_g is unknown after the last observation of the group
         rows[[length(rows) + 1L]] <- data.frame(id = i, start = c(d$time[i], head(tj, -1)), stop = tj, ev = 0L, ww = w[i] * r)
       }
     }
   }
-  e <- do.call(rbind, rows)
+  e <- do.call(rbind, rows); e <- e[e$ww > 0, ]
   e <- cbind(e, d[e$id, c("x", "z", "o", "g")])
   fm <- stats::as.formula(paste("Surv(start, stop, ev) ~ x + z", if (use$str) "+ strata(g)", if (use$off) "+ offset(o)"))
   f <- coxph(fm, e, weights = e$ww, ties = "breslow", robust = FALSE, control = coxph.control(eps = 1e-14, iter.max = 100))

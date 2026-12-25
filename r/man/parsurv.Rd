@@ -50,7 +50,7 @@ Weibull, Gompertz, spline, piecewise exponential), else \code{"AFT"}. For the We
 exponential the two are the same model with different coefficients (\eqn{\beta_{PH} =
 -\beta_{AFT}/\sigma}).}
 
-\item{df}{spline baseline: degrees of freedom, the number of internal knots plus one (default 3;
+\item{df}{spline baseline: degrees of freedom, the number of internal knots plus one (default 3, at most 10000;
 \code{df = 1} is the Weibull model). Internal knots are placed at equally spaced quantiles of the
 log event times. Values from 2 to 5 are usually enough; compare them with \code{AIC()}.}
 
@@ -147,7 +147,8 @@ Parametrisations, with \eqn{\eta = \beta_0 + z'\beta}:
     free of cancellation near \eqn{Q = 0}; the survivor function uses the incomplete gamma function
     for \eqn{|Q| \ge 0.01} and numerical integration of the density for smaller \eqn{|Q|}, so the
     likelihood is smooth across the log-normal limit. Derivatives in \eqn{(\mu, \log\sigma, Q)}
-    are central differences of the exact contribution of each subject.}
+    are analytic; those of the survival function in \eqn{Q} are integrals over the tail
+    of the density.}
   \item{spline (\code{"rp"})}{\eqn{\log H(t \mid z) = s(\log t) + z'\beta} with a restricted
     cubic spline \eqn{s(x) = \gamma_0 + \gamma_1 x + \sum_j \gamma_{j+1} v_j(x)}, linear beyond
     the boundary knots at the smallest and largest log event time (Royston and Parmar 2002); the
@@ -231,8 +232,13 @@ accelerated failure time model, treatment prolonged the time to progression by 4
 
 \describe{
   \item{\code{WARNING: the fit did NOT converge}}{often a distribution that cannot describe the
-    data (the generalized gamma on small samples), separation, or a covariate on a very large or
-    small scale (rescale it). Try another baseline, rescale covariates, or give \code{init}.}
+    data (the generalized gamma on small samples), separation, or interval-censored data that are
+    almost all left-censored. Try another baseline or give \code{init}. The scale of a covariate
+    and the unit of time are not a cause.}
+  \item{\code{reason: a parameter is diverging or drifts on a flat likelihood}}{a coefficient or
+    a shape parameter has no finite estimate, or the data say almost nothing about it (for example
+    interval-censored times whose intervals are all very wide); its standard error is not meaningful. The print then has the line \code{NOTE: the search ended, but an estimate is
+    not reliable}.}
   \item{\code{the spline model needs at least two distinct event times}}{too few events for
     \code{"rp"}.}
   \item{\code{internal knots must lie strictly between the smallest and the largest event time}}{

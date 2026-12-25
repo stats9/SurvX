@@ -56,15 +56,24 @@ int sc_coxph(int n, int p, const double* time, const int* status, const double* 
 int sc_coxph_ext(int n, int p, const double* entry, const double* time, const int* status, const int* strata,
                  const double* X, const double* weights, const double* offset, int ties, int max_iter, double tol,
                  double* beta, double* var, sc_fit_info* info);
-/* Many Cox models with time-varying coefficients on the same split rows (Therneau & Grambsch 2000, ch. 6: coefficient
- * beta + gamma' B(t) as covariates x * B(t) of counting-process rows; fitted as by sc_coxph_ext from beta = 0). Model f has
- * the p columns of X and the columns X[, src[k]] * B[, bcol[k]] for k in start[f] .. start[f + 1] - 1 (B: n x nb, row-major).
- * Outputs: loglik[f] (NaN where the fit failed), converged[f] (1: converged with finite coefficients). The fits run on up to
- * `threads` threads, fewer where the copies of the design would exceed about 2 GB; the results do not depend on the number. */
+/* Cox models with effects that change with time (Therneau & Grambsch 2000, sec. 6.2, 6.5; survcore/cox_tv.hpp), without splitting the
+ * follow-up: h(t | x) = h0(t) exp(o + beta'x + sum_k gamma_k x[src[k]] B_bcol[k](t)). et (length m, increasing) holds the event times,
+ * B (m x nb, row-major) the functions of time there; every event of positive weight must be at one of them (-2). The parameters are beta,
+ * then gamma. sc_coxph_tv_batch: many models of the same rows, from 0; model f has the terms k in start[f] .. start[f + 1] - 1. Outputs:
+ * loglik[f] (NaN where the fit failed), converged[f], and, unless they are null, the coefficients and variances of all models one after the
+ * other (NaN where the fit failed). The fits run on up to `threads` threads; the results do not depend on the number.
+ * sc_coxph_tv_score: the score residuals of the rows, n x (p + q). sc_coxph_tv_baseline: the cumulative baseline hazard at x = 0 and
+ * offset 0, by stratum, then time (room for n values). */
 int sc_coxph_tv_batch(int n, int p, const double* entry, const double* time, const int* status, const int* strata,
                       const double* X, const double* weights, const double* offset, int ties, int max_iter, double tol,
-                      int nb, const double* B, int nfit, const int* start, const int* src, const int* bcol, int threads,
-                      double* loglik, int* converged);
+                      int m, const double* et, int nb, const double* B, int nfit, const int* start, const int* src, const int* bcol,
+                      int threads, double* loglik, int* converged, double* beta, double* var);
+int sc_coxph_tv_score(int n, int p, const double* entry, const double* time, const int* status, const int* strata, const double* X,
+                      const double* weights, const double* offset, int ties, int m, const double* et, int nb, const double* B, int q,
+                      const int* src, const int* bcol, const double* beta, double* U);
+int sc_coxph_tv_baseline(int n, int p, const double* entry, const double* time, const int* status, const int* strata, const double* X,
+                         const double* weights, const double* offset, int ties, int m, const double* et, int nb, const double* B, int q,
+                         const int* src, const int* bcol, const double* beta, double* out_time, double* out_cumhaz, int* out_strata, int* nout);
 int sc_coxph_ext_baseline(int n, int p, const double* entry, const double* time, const int* status, const int* strata,
                           const double* X, const double* weights, const double* offset, int ties, const double* beta,
                           const double* zref, double* out_time, double* out_cumhaz, int* out_strata, int* m);
@@ -620,6 +629,17 @@ int sc_event_counts(int n, const double* time, const int* status, int k, const d
  * balanced within strata. Both seeded (splitmix64), the same in every front end. */
 int sc_mlogit(int n, int p, const double* X, const int* a, int K, double* P, int* iterations, const double* cw);
 int sc_ipw_weights(int n, int K, const double* P, const int* a, double trim, double* w, const double* cw);
+/* Weights of a target population (survcore/balancing.hpp): target 0 all subjects (as sc_ipw_weights), 1 the subjects of group focal,
+ * 2 overlap, 3 matching (trim must be 0 for 2 and 3); h: the weight of every subject in the target population (1; 1{a = focal}; the tilting function).
+ * sc_balanced_cif: the weighted Aalen-Johansen estimate of cause `cause` in every group with these weights and its standard errors (infinitesimal
+ * jackknife with the estimation of the treatment model; X null: probabilities treated as known). psi, se: K x nt; diff_se, lratio_se: (K-1) x nt
+ * (against group 0). entry, cw, cluster (codes from 0): null allowed. -3: a group without subjects.
+ * sc_group_histogram: weighted counts of x in nb equal bins of [lo, hi] per group (K x nb; the last bin is closed); values outside are not counted. */
+int sc_balancing_weights(int n, int K, const double* P, const int* a, int target, int focal, double trim, double* w, double* h, const double* cw);
+int sc_balanced_cif(int n, int p, int K, const double* X, const double* P, const int* arm, const double* time, const int* status, const double* entry,
+                    int cause, int target, int focal, const double* w, const double* cw, const int* cluster, int nt, const double* tt, double* psi,
+                    double* se, double* diff_se, double* lratio_se);
+int sc_group_histogram(int n, const double* x, const int* group, int K, const double* w, double lo, double hi, int nb, double* count);
 int sc_balance(int n, int q, const double* Xc, const int* a, int K, const double* w, const double* P, double* before,
                double* after, double* size, double* ess, double* max_weight, double* ps_min, double* ps_max, const double* cw);
 int sc_weighted_cif(int n, const double* time, const int* status, const double* entry, const double* w, int k, int nt,
@@ -630,10 +650,13 @@ int sc_boot_summary(int nb, int m, const double* draws, int finite_only, double 
    with the augmentation by the censoring martingale when augment = 1 (aiptw.hpp). status 0 = censored. arm 0-based, e = P(A = A_i | Z_i).
    Fobs, Sobs, Gobs: n x ng row-major, cause-specific CIF, all-cause survival and censoring survival of the subject's own treatment
    at the grid; Fa: n x K x nt row-major, F(tau_j | a, Z_i); dLam (null allowed): n x ng increments of the censoring cumulative hazard; cw (null allowed): case weights. The grid holds the tau,
-   the censoring times and the time just before each of them; the times of events need not be on it (aiptw.hpp). psi, se: K x nt; diff, diff_se, ratio, lratio_se: (K-1) x nt (against value 0). */
+   the censoring times and the time just before each of them; the times of events need not be on it (aiptw.hpp). target 0: all subjects (p, X, P, focal, w not used); 1: the subjects
+   of group focal, 2: overlap, 3: matching, with the weights w of sc_balancing_weights, P (n x K) and the design X (n x p; null: probabilities treated as known) of the
+   treatment model. cluster (null allowed): codes from 0, for the standard errors. psi, se: K x nt; diff, diff_se, ratio, lratio_se: (K-1) x nt (against value 0). */
 int sc_aiptw_cif(int n, int K, int nt, int ng, const double* grid, const double* tau, const double* time, const int* status,
                  int cause, const int* arm, const double* e, const double* Fobs, const double* Sobs, const double* Gobs,
-                 const double* Fa, const double* dLam, int augment, int s_left, const double* cw, double* psi, double* se, double* diff,
+                 const double* Fa, const double* dLam, int augment, int s_left, const double* cw, int p, const double* X,
+                 const double* P, int target, int focal, const double* w, const int* cluster, double* psi, double* se, double* diff,
                  double* diff_se, double* ratio, double* lratio_se);
 int sc_resample(unsigned long long seed, int n, int B, int* out);
 int sc_stratified_folds(int n, const int* strata, int folds, unsigned long long seed, int* out);
@@ -769,6 +792,15 @@ int sc_fg_baseline_influence(int n, int p, const double* entry, const double* ti
                              const double* Z_trunc, int entry_weights, const int* cluster, int n_cluster, int max_iter,
                              double tol, int* m, double* beta, double* zref, double* out_time, int* out_stratum,
                              double* out_cumhaz, double* infl_beta, double* infl_cumhaz, int nthreads);
+/* Cumulative incidence of the model of sc_fg_fit for n_new rows of covariates at nt times (any order), with the standard error of
+ * sc_fg_baseline_influence + sc_cif_coherent (K = 1, B = 0), without the matrix of all event times. Data arguments as sc_fg_fit; Xnew
+ * (n_new x p); offset_new and strata_new (n_new) may be NULL; a stratum without events of the cause gives zeros. Outputs n_new x nt.
+ * The results do not depend on nthreads. Codes as sc_fg_baseline_influence. */
+int sc_fg_cif_se(int n, int p, const double* entry, const double* time, const int* status, int cause, const double* X,
+                 const double* weights, const double* offset, const int* strata, const int* cens_group, int cens_model, int p_cens,
+                 const double* Z_cens, int p_trunc, const double* Z_trunc, int entry_weights, const int* cluster, int n_cluster,
+                 int max_iter, double tol, int n_new, const double* Xnew, const double* offset_new, const int* strata_new, int nt,
+                 const double* times, double* out_F, double* out_se, int nthreads);
 /* Coherent cumulative incidences (ADR-036, cif_coherent.hpp). sc_cif_grid: the sorted distinct values of times_in in
  * [0, tau] and of ng equally spaced times up to tau (out: room for n_in + ng). */
 int sc_cif_grid(int n_in, const double* times_in, double tau, int ng, double* out, int* m);
@@ -780,7 +812,8 @@ int sc_cif_project(int n_new, int K, int T, const double* grid, double tau, cons
 /* The same for K fits of sc_fg_baseline_influence on the same subjects (n_cl clusters), with standard errors of the separate
  * curves and, for B >= 2, symmetric intervals of the projected ones (multiplier draws from the seed or the installed index
  * source). Per fit concatenated: m, p, time, stratum, cumhaz, infl_cumhaz (n_cl x m_k), infl_beta (n_cl x p_k), beta,
- * zref, Xnew (n_new x p_k); offset_new and strata_new (n_new x K) may be NULL. tau: horizon of the projection; times in
+ * zref, Xnew (n_new x p_k); offset_new and strata_new (n_new x K) may be NULL; a stratum without a
+ * baseline (no event of the cause) gives incidences and standard errors of zero. tau: horizon of the projection; times in
  * [0, tau]; gamma: level of the rule for the tolerance (negative: tolerance zero); level: confidence level. Outputs
  * (n_new x K x nt): out_F, out_se, out_G, out_G_lower, out_G_upper (the last two and out_kappa may be NULL with B = 0);
  * out_level (n_new x K), out_removed and out_kappa (n_new). nthreads threads (here and in sc_fg_baseline_influence, delayed
@@ -804,7 +837,7 @@ int sc_binreg_fit(int n, int p, const double* time, const int* status, int cause
                   const double* weights, const double* offset, const int* cens_group, int p_cens, const double* Z_cens,
                   const int* cluster, int n_cluster, int max_iter, double tol, double* beta, double* var_robust,
                   double* var_analytic, double* infl, double* cens_beta, double* cens_var, double* ipcw, sc_fit_info* info);
-/* merge time values closer than tol, absolutely or relative to the mean absolute time (in place) */
+/* merge time values whose difference is at most tol times the larger of the two (in place); see time_fix() in expand.hpp */
 int sc_timefix(int n, double* v, double tol, int* changed);
 /* robust (sandwich) variance V (sum_c U_c U_c') V; U n x p row-major; cl 0-based cluster codes or NULL */
 int sc_sandwich(int n, int p, const double* U, const int* cl, int nc, const double* V, double* out);
@@ -900,6 +933,12 @@ int sc_ns_smooth(int n, const double* x, const double* y, int df, int ng, const 
 /* elementwise prediction formulas. sc_subdist_cif: Fine-Gray cumulative incidence
    1 - exp(-exp(x_i' beta) H_j), nr x nt row-major. sc_log_limits: limits est exp(-+ z se / est)
    of a positive quantity (hazard, cumulative hazard, quantile, RMST); NaN where undefined */
+/* covariates measured from their column means for a prediction exp(x'b) H0, when |mean'b| > 100 for one of the nb coefficient vectors (nb x p):
+   *shifted = 1 with out_X (n x p) and out_new (m x p); otherwise 0 and the outputs are not written */
+int sc_center_covariates(int n, int p, const double* X, int nb, const double* betas, int m, const double* Xnew, double* out_X, double* out_new,
+                         int* shifted);
+/* linear predictors of K causes (K x nr, changed in place): where the largest of a row exceeds 600 the same amount is taken from every cause */
+int sc_limit_predictors(int K, int nr, double* lp);
 int sc_subdist_cif(int nr, int p, const double* X, const double* offset, const double* beta, int nt, const double* H, double* out);
 int sc_log_limits(int n, const double* est, const double* se, double z, double* lower, double* upper);
 
@@ -981,6 +1020,13 @@ int sc_hazard_increments(int nb, const double* btime, const double* bcum, const 
    so very large or very small scales do not harm convergence; results are returned on the
    original scale (survcore/scaling.hpp). */
 int sc_collinear(int n, int p, const double* X, double tol, int* out, int* ndep);
+/* the same, also of the indicators of the strata (codes 0..S-1; S = 0: none): a covariate that does not vary within the strata has no
+   effect that can be estimated next to a baseline hazard per stratum */
+int sc_collinear_strata(int n, int p, const double* X, const int* strata, int S, double tol, int* out, int* ndep);
+/* is_far[j] = 1: the mean of column j exceeds 16 of its standard deviations (a calendar year, for example). The direct fits centre such
+   covariates internally when every baseline absorbs the shift (Gompertz, three-parameter Gompertz, Weibull, spline:
+   survcore/direct_centre.hpp); the other baselines are not closed under a shift and depend on the origin of the covariates. */
+int sc_far_columns(int n, int p, const double* X, int* is_far);
 
 
 
@@ -988,7 +1034,7 @@ int sc_collinear(int n, int p, const double* X, double tol, int* out, int* ndep)
    TPR_t(y) = g(alpha' eta(t) + h(y)), FPR(y) = P(Y >= y | T > tau). status: 0 censored, 1 event; pred: M markers of n
    values each; link: 0 probit, 1 logit; basis: 0 powers of log t, 1 powers of t (degree 1..3); rho >= 0: weight of the
    subjects censored before tau; trim: share of the marker distribution left out at each end of the slope estimation;
-   times <= tau. Curves in the slots r*nt+j of size n+1 (as sc_roc_id), ne event times up to tau with AUC eauc[r*n+j],
+   times <= tau. Curves in the slots r*nt+j of size n+1 (as sc_roc_id), ne event times up to tau with AUC eauc[r*n+j] (null: not computed),
    coef[r*degree+k], base[r*n+k] = h at the k-th largest distinct marker value. Returns -2 invalid values, -3 no case or
    no control, -4 the estimate cannot be computed. */
 int sc_roc_static(int n, const double* time, const int* status, int M, const double* pred, const double* cw, int link,
@@ -1012,12 +1058,13 @@ int sc_roc_static(int n, const double* time, const int* status, int M, const dou
  *   (W given, cens_strata codes 0, 1, ...), 3 Cox model on the cens_p columns of cens_X (n x cens_p, row-major; cens_strata optional; W given).
  *   Other values, or arguments that do not fit the type: -1.
  *   mask (bits): 1 = Brier block (columns 0-2, 5, 13-15, 19-20), 2 = AUC block (3, 6, 16-18, 21-22), 4 = calibration block (4, 7-12);
+ *   + 8 = the calibration block without the smooth curve (10-12 NaN), + 16 = without the groups (4 NaN), for callers that use sc_smooth_calibration, sc_calibration;
  *   the columns of the blocks not asked for are NaN; 7 = all. The reference model of ref is the lowest Brier score (highest AUC without bit 1).
  * sc_concordance: C index of `interest` (uno bit 1: Harrell (0) or Uno (1); bit 2: a control censored at the time of a case is
  *   compared (0, survival::concordance) or not (2, Wolbers et al. 2014 eq. 3.4; with Uno, gown must be null); uno = 0..3; event
  *   times <= tau; Wolbers with competing causes): out (8) = C, se, concordant, discordant, tied (weighted), pairs, and the
  *   interval C -/+ z se within [0, 1]; dfbeta (n, may be null) the infinitesimal-jackknife influence
- *   of every subject.
+ *   of every subject; without a comparable pair all are NaN except the counts.
  * sc_mean_curve: time average of y on the grid (trapezoids over the finite points / their range).
  * sc_net_benefit: net benefit of the predicted risks and of treating all, at m thresholds.
  * sc_smooth_calibration: ICI, E50, E90 (out) and the calibrated risk of every subject (observed,
@@ -1073,9 +1120,13 @@ int sc_roc_venkatraman(int n1, const int* y1, const double* x1, int n2, const in
  * class i) or ncol = 1 (one marker, ordered classes); cw may be null. a[c * c]: A(i|j) at a[i * c + j]; M: mean over pairs.
  * -3: a class without a subject of positive weight. */
 int sc_roc_multiclass(int n, int c, const int* y, int ncol, const double* P, const double* cw, double* a, double* M);
+/* The empirical curves of the ordered pairs of classes, the pairs one after the other: with ncol = c the pairs (cases i, controls j), i < j, in lexicographic
+ * order, then (cases j, controls i); with one marker (cases j, controls i), i < j. m[pairs]: the number of points of every pair. sens, spec: room for
+ * (ncol == 1 ? 1 : 2) * ((c - 1) * n + c * (c - 1) / 2) values. -3: a class without a subject of positive weight. */
+int sc_roc_pairs(int n, int c, const int* y, int ncol, const double* P, const double* cw, int* m, double* sens, double* spec);
 /* Power of tests of ROC indices (survcore/roc_more.hpp). design 0 one curve, 1 independent, 2 paired; method 0 Hanley &
  * McNeil (1982; index 0, designs 0-1), 1 Obuchowski & McClish (1997); index 0 AUC, 1 partial AUC between the false positive
- * rates c1, c2, 2 sensitivity at the false positive rate c1 (ref, alt on the normal quantile scale); solve 0 number of cases,
+ * rates c1, c2, 2 sensitivity at the false positive rate c1 (ref, alt sensitivities, tested as normal quantiles); solve 0 number of cases,
  * 1 power, 2 detectable alt. par[13] = ref, alt, b_ref, b_alt, controls per case, alpha, sides, power, cases, c1, c2,
  * correlation in controls, correlation in cases. out[8] = cases, controls, unrounded cases, power, alt, V0, V1, ref (V0, V1
  * NaN for method 0). -3: no solution. */
@@ -1117,7 +1168,7 @@ int sc_roc_simband(int n, int M, int nt, const double* aif, const int* cluster, 
  * (constant coefficient), 1 local linear smooth of the scaled Schoenfeld residuals, 2 local linear partial likelihood; span in
  * (0, 1] for methods 1 and 2. Curves as sc_roc_cd with slots r * nt + j (m, auc, gamma of size M * nt; thr, sens, spec of size
  * M * nt * (n + 1)). ne, etime[n]: the distinct event times of the cause; eauc, egamma [r * n + j]: AUC(t) and coefficient
- * there; conc[r]: concordance up to tau (NaN with competing events). -2: invalid values or span; -3: no event of the cause;
+ * there; conc[r]: concordance up to tau (NaN with competing events); eauc null: these three are not computed. -2: invalid values or span; -3: no event of the cause;
  * -4: the Cox model of the marker cannot be fitted. */
 int sc_roc_id(int n, const double* entry, const double* time, const int* cause, int interest, int M, const double* pred,
               const double* cw, int method, double span, double tau, int nt, const double* times, int* m, double* thr,
@@ -1178,6 +1229,14 @@ int sc_net_benefit(int n, const double* time, const int* cause, int interest, co
                    const double* thr, double* nb, double* nb_all, const double* cw);
 int sc_smooth_calibration(int n, const double* time, const int* cause, int interest, const double* pred, double t,
                           double* observed, double* out, const double* cw, int ngrid, const double* grid, double* grid_obs);
+/* sc_binary_calibration: calibration of predicted probabilities of a binary outcome y (0/1): logistic models of the outcome on the logit of the
+ *   prediction (Steyerberg et al. 2004; Austin et al. 2020, sec. 2). cw: case weights, cluster: codes 0 <= c < n (both may be null; either gives
+ *   robust standard errors). out[11]: ICI, E50, E90; calibration slope, se, interval (z); calibration in the large (intercept with the slope
+ *   fixed at 1), se, interval; NaN where undefined (the slope when the predictions are constant or separate the outcome). observed (n, may be null),
+ *   grid/grid_obs as sc_smooth_calibration. Returns 1 when the smooth curve cannot be fitted (the other numbers are still given), -3 without
+ *   a case or a control. */
+int sc_binary_calibration(int n, const int* y, const double* pred, double z, const double* cw, const int* cluster, double* observed, double* out,
+                          int ngrid, const double* grid, double* grid_obs);
 /* sc_pseudo_calibration: smooth calibration by jackknife pseudo-values of the Aalen-Johansen estimate and a nearest-neighbourhood
  *   smoother (Gerds, Andersen & Kattan 2014). bandwidth in (0, 1] on the scale of the empirical distribution of the predictions
  *   (<= 0 or NaN: direct plug-in choice). observed, pseudo (n, may be null): calibrated risk and pseudo-value of every subject;
@@ -1267,12 +1326,22 @@ int sc_power_rmst(int m, const double* cut, const double* h0, const double* hr, 
  * plus (-1)^aD t (corrected form of eq. (26), ADR-024).
  * -3: rows inconsistent; -4: censored rows but
  * no censoring model (methods 2 and 3); -5: a hazard model without events or without non-events; -6: a treatment arm empty;
- * -7: an adjusted hazard outside [0, 1] on a row at risk of arm aD (the subjects of the cross combination (1 - aD, aD)). */
+ * -7: an adjusted hazard outside [0, 1] on a row at risk of arm aD (the subjects of the cross combination (1 - aD, aD)); -8: no event of
+ * interest in an arm (methods 0 and 3). */
 int sc_sep_discrete(int nrow, int nsub, int nk, const int* sub, const int* k, const int* y, const int* d, const int* c,
                     const int* a, int py, const double* Xy, const double* Xy0, const double* Xy1, int pd, const double* Xd,
                     const double* Xd0, const double* Xd1, int pc, const double* Xc, const double* Xc0, const double* Xc1,
                     int pa, const double* Xa, const double* w, int method, double* cif, double* coef_y, double* coef_d,
                     double* coef_c, double* coef_a, int* iterations, double* wmax, const double* tsens);
+
+/* sc_sep_boot: the estimates of sc_sep_discrete for nb sets of counts (count: nb x nsub, how often each subject was drawn; the frequency weight
+ * of a subject is w times its count). start_* (may be null): starting values, the coefficients of sc_sep_discrete; they change the number of
+ * iterations only. cif: nb blocks of the size of sc_sep_discrete, NaN where a sample failed. rcs (nb): 0 or the code of sc_sep_discrete. */
+int sc_sep_boot(int nrow, int nsub, int nk, const int* sub, const int* k, const int* y, const int* d, const int* c, const int* a, int py,
+                const double* Xy, const double* Xy0, const double* Xy1, int pd, const double* Xd, const double* Xd0, const double* Xd1, int pc,
+                const double* Xc, const double* Xc0, const double* Xc1, int pa, const double* Xa, const double* w, int method, const double* tsens,
+                const double* start_y, const double* start_d, const double* start_c, const double* start_a, int nb, const int* count, double* cif,
+                int* rcs);
 
 /* sc_sep_expand: person-interval rows of sc_sep_discrete from right-censored competing-risks data (layout of Stensrud et al. 2021,
  * Appendix E). Intervals j = 0..nb-2 are (breaks[j], breaks[j+1]] (the first also contains breaks[0]); breaks strictly increasing,
@@ -1741,6 +1810,8 @@ int sc_rf_min_depth(int ntree, const int* tree_start, const int* var, const int*
 int sc_rf_partial(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, int p, const double* X, const int* xtype, int d, const double* value, int xvar, int ngrid, const double* xgrid, int nthreads, double* out, double* ice);
 /* n x n share of trees with both rows in the same terminal node */
 int sc_rf_proximity(int n, int ntree, const int* leaf, const int* inbag, int oob, int nthreads, double* prox);
+/* the rows (0-based) in the order of the leaves of the average-linkage tree of the symmetric n x n dissimilarities D; -2: not finite */
+int sc_rf_linkage_order(int n, const double* D, int* out);
 /* n x n forest distance of sidification clustering */
 int sc_rf_distance(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, const int* leaf, int nthreads, double* out);
 /* Lower predictive bounds (lpb.hpp; Farina et al. 2026; Ezzatabadipour & Delino, submitted; R9 step S6). grid g values with grid[0] = 0, increasing,

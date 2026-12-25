@@ -21,7 +21,7 @@ namespace roc_detail {
 inline std::vector<std::size_t> descending(const double* x, std::size_t n, const double* w) {
   std::vector<std::size_t> ord;
   for (std::size_t i = 0; i < n; ++i) if (!w || w[i] > 0.0) ord.push_back(i);
-  std::sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return x[a] > x[b]; });
+  stable_order_down(ord, x);
   return ord;
 }
 
@@ -56,7 +56,7 @@ inline CdRocCurve roc_cd_recursive(std::size_t n, const double* time, const int*
                                    const double* w) {
   std::vector<std::size_t> byt;
   for (std::size_t i = 0; i < n; ++i) if (!w || w[i] > 0.0) byt.push_back(i);
-  std::sort(byt.begin(), byt.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
+  stable_order(byt, time);
   double risk = 0.0;
   for (std::size_t i : byt) risk += w ? w[i] : 1.0;
   const double W = risk;
@@ -104,11 +104,11 @@ inline CdRocCurve roc_cd_weighted(std::size_t n, const double* time, const int* 
                                   double span, const double* w) {
   std::vector<std::size_t> byt;
   for (std::size_t i = 0; i < n; ++i) if (!w || w[i] > 0.0) byt.push_back(i);
-  std::sort(byt.begin(), byt.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
+  stable_order(byt, time);
   double W = 0.0;
   for (std::size_t i : byt) W += w ? w[i] : 1.0;
   std::vector<std::size_t> byx = byt;
-  std::sort(byx.begin(), byx.end(), [&](std::size_t a, std::size_t b) { return x[a] < x[b]; });
+  stable_order(byx, x);
   std::vector<std::size_t> pos(n, 0);
   for (std::size_t k = 0; k < byx.size(); ++k) pos[byx[k]] = k;
   std::vector<double> cm(n, 0.0), km(n, 0.0), sm(n, 0.0), h(byt.size());

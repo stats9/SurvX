@@ -166,33 +166,83 @@ inline bool multiclass_auc(std::size_t n, std::size_t c, const int* y, std::size
   const double nan = std::numeric_limits<double>::quiet_NaN();
   for (std::size_t k = 0; k < c * c; ++k) a[k] = nan;
   M = nan;
+  // one pass over each ordered column serves all pairs: at a block of equal values every case of class i counts the controls of class j
+  // below it and half of those in the block
+  std::vector<double> total(c, 0.0), below(c), tie(c), u(c * c, 0.0);   // u[i * c + j]: the count with cases i and controls j
+  std::vector<std::size_t> ord, at;
+  ord.reserve(n);
+  for (std::size_t s = 0; s < n; ++s) if (!cw || cw[s] > 0.0) { ord.push_back(s); total[static_cast<std::size_t>(y[s])] += cw ? cw[s] : 1.0; }
+  for (std::size_t k = 0; k < c; ++k) if (!(total[k] > 0.0)) return false;
+  std::vector<double> x(n);
+  for (std::size_t col = 0; col < ncol; ++col) {
+    for (std::size_t s = 0; s < n; ++s) x[s] = P[s * ncol + col];
+    at = ord;
+    stable_order(at, x);
+    std::fill(below.begin(), below.end(), 0.0);
+    for (std::size_t p = 0; p < at.size();) {
+      std::size_t q = p;
+      std::fill(tie.begin(), tie.end(), 0.0);
+      for (; q < at.size() && x[at[q]] == x[at[p]]; ++q) tie[static_cast<std::size_t>(y[at[q]])] += cw ? cw[at[q]] : 1.0;
+      for (std::size_t i = ncol == 1 ? 0 : col; i < (ncol == 1 ? c : col + 1); ++i)
+        if (tie[i] > 0.0) for (std::size_t j = 0; j < c; ++j) u[i * c + j] += tie[i] * (below[j] + 0.5 * tie[j]);
+      for (std::size_t k = 0; k < c; ++k) below[k] += tie[k];
+      p = q;
+    }
+  }
   double sum = 0.0;
-  std::vector<int> yy;
-  std::vector<double> xx, ww, v;
   for (std::size_t i = 0; i < c; ++i)
     for (std::size_t j = i + 1; j < c; ++j) {
-      double one[2];
-      for (int side = 0; side < (ncol == 1 ? 1 : 2); ++side) {
-        const std::size_t pos = ncol == 1 ? j : (side == 0 ? i : j), neg = pos == i ? j : i, col = ncol == 1 ? 0 : pos;
-        yy.clear(); xx.clear(); ww.clear();
-        double w1 = 0.0, w0 = 0.0;
-        for (std::size_t s = 0; s < n; ++s) {
-          const std::size_t k = static_cast<std::size_t>(y[s]);
-          if (k != pos && k != neg) continue;
-          const double w = cw ? cw[s] : 1.0;
-          if (!(w > 0.0)) continue;
-          yy.push_back(k == pos); xx.push_back(P[s * ncol + col]); ww.push_back(w);
-          if (k == pos) w1 += w; else w0 += w;
-        }
-        if (!(w1 > 0.0) || !(w0 > 0.0)) return false;
-        one[side] = binary_roc_components(yy.size(), yy.data(), xx.data(), ww.data(), w1, w0, v);
-      }
-      if (ncol == 1) one[1] = one[0];
-      a[i * c + j] = one[0];
-      a[j * c + i] = one[1];
-      sum += 0.5 * (one[0] + one[1]);
+      const double back = u[j * c + i] / (total[i] * total[j]);
+      a[j * c + i] = back;                                           // one marker: the later class has the larger values
+      a[i * c + j] = ncol == 1 ? back : u[i * c + j] / (total[i] * total[j]);
+      sum += 0.5 * (a[i * c + j] + a[j * c + i]);
     }
   M = 2.0 * sum / (static_cast<double>(c) * static_cast<double>(c - 1));
+  return true;
+}
+
+// The empirical curves of the ordered pairs of classes, each that of binary_roc_curve() for the cases of class i against the controls of class j by the
+// probability of class i. ncol = c: the pairs (i, j), i < j, in lexicographic order, then the pairs (j, i); one marker: the pairs (j, i), i < j, by the marker.
+// m[k]: the number of points of pair k; sens, spec: the points of all pairs one after the other, at most (c - 1) n + c (c - 1) / 2 values, twice as many with
+// ncol = c. Every column is sorted once. Classes without a case of positive weight: false.
+inline bool multiclass_curves(std::size_t n, std::size_t c, const int* y, std::size_t ncol, const double* P, const double* cw, int* m, double* sens, double* spec) {
+  std::vector<double> total(c, 0.0);
+  std::vector<std::size_t> ord;
+  ord.reserve(n);
+  for (std::size_t s = 0; s < n; ++s) if (!cw || cw[s] > 0.0) { ord.push_back(s); total[static_cast<std::size_t>(y[s])] += cw ? cw[s] : 1.0; }
+  for (std::size_t k = 0; k < c; ++k) if (!(total[k] > 0.0)) return false;
+  struct Column { std::vector<double> x, w; std::vector<int> y; };
+  std::vector<Column> cols(ncol);
+  std::vector<double> x(n);
+  for (std::size_t col = 0; col < ncol; ++col) {
+    for (std::size_t s = 0; s < n; ++s) x[s] = P[s * ncol + col];
+    std::vector<std::size_t> at = ord;
+    stable_order_down(at, x);
+    Column& k = cols[col];
+    k.x.resize(at.size()); k.y.resize(at.size());
+    if (cw) k.w.resize(at.size());
+    for (std::size_t q = 0; q < at.size(); ++q) { k.x[q] = x[at[q]]; k.y[q] = y[at[q]]; if (cw) k.w[q] = cw[at[q]]; }
+  }
+  std::size_t pair = 0, to = 0;
+  auto curve = [&](std::size_t cases, std::size_t controls) {
+    const Column& k = cols[ncol == 1 ? 0 : cases];
+    const int one = static_cast<int>(cases), zero = static_cast<int>(controls);
+    const std::size_t from = to, len = k.y.size();
+    double c1 = 0.0, c0 = 0.0, last = 0.0;
+    bool open = false;                                                   // subjects of the present value have been counted and not yet written
+    sens[to] = 0.0; spec[to++] = 1.0;
+    for (std::size_t q = 0; q < len; ++q) {
+      const int g = k.y[q];
+      if (g != one && g != zero) continue;
+      if (open && k.x[q] != last) { sens[to] = c1 / total[cases]; spec[to++] = 1.0 - c0 / total[controls]; }
+      last = k.x[q]; open = true;
+      (g == one ? c1 : c0) += cw ? k.w[q] : 1.0;
+    }
+    if (open) { sens[to] = c1 / total[cases]; spec[to++] = 1.0 - c0 / total[controls]; }
+    m[pair++] = static_cast<int>(to - from);
+  };
+  for (std::size_t i = 0; i < c; ++i) for (std::size_t j = i + 1; j < c; ++j) ncol == 1 ? curve(j, i) : curve(i, j);
+  if (ncol > 1) for (std::size_t i = 0; i < c; ++i) for (std::size_t j = i + 1; j < c; ++j) curve(j, i);
   return true;
 }
 
@@ -204,9 +254,10 @@ inline bool multiclass_auc(std::size_t n, std::size_t c, const int* y, std::size
 //   Q1 = A/(2-A), Q2 = 2A^2/(1+A) (eq. 1-2); AUC only, designs 0 and 1.
 // method 1, Obuchowski & McClish (1997), Stat Med 16:1529-1542: binormal curve with A = (muA - muN)/sigA, B = sigN/sigA,
 //   R = nN/nA; index 0 AUC, 1 partial area between the false positive rates c1 < c2 (eq. 1), 2 sensitivity at the false
-//   positive rate c1 on the normal quantile scale; V = f^2 (1 + B^2/R + A^2/2) + g^2 B^2 (1+R)/(2R) (eq. 4, f and g of
+//   positive rate c1, here theta = A + B qnorm(c1), its normal quantile; V = f^2 (1 + B^2/R + A^2/2) + g^2 B^2 (1+R)/(2R) (eq. 4, f and g of
 //   Table I), covariance of paired tests eq. (5) with the correlations rN, rA; nA = [z_a sqrt(V0) + z_b sqrt(V1)]^2 / delta^2
-//   (eq. 2). The variance under the null hypothesis of two tests takes both indices equal to ref.
+//   (eq. 2). Eq. (4) leaves out the covariance of the estimates of A and B, 2 f g A B / 2 in eq. (6) and (9), on purpose (their
+//   sec. 3.1 and 4): the sizes are on the safe side of those for estimates from normal data. The variance under the null hypothesis of two tests takes both indices equal to ref.
 // ------------------------------------------------------------------------------------------------
 struct RocPowerInput {
   int design = 0, method = 1, index = 0;
@@ -232,7 +283,7 @@ inline double binormal_partial(double A, double B, double c1, double c2) {   // 
 
 inline double binormal_a(const RocPowerInput& in, double theta, double B) {
   if (in.index == 0) return qnorm_p(theta) * std::sqrt(1.0 + B * B);
-  if (in.index == 2) return qnorm_p(theta) - B * qnorm_p(in.c1);
+  if (in.index == 2) return theta - B * qnorm_p(in.c1);                  // theta = A + B z on the normal quantile scale
   double lo = -20.0, hi = 20.0;
   for (int it = 0; it < 100; ++it) {
     const double mid = 0.5 * (lo + hi);
@@ -295,7 +346,7 @@ inline double hanley_var(double a, double na, double nn) {
 }
 
 inline double roc_power_at(const RocPowerInput& in, double alt, double na) {
-  const double z = qnorm_p(1.0 - in.alpha / in.sides), delta = std::fabs(alt - in.ref);
+  const double z = qnorm_up(in.alpha / in.sides), delta = std::fabs(alt - in.ref);
   double se0, se1;
   if (in.method == 0) {
     const double nn = std::ceil(in.ratio * na - 1e-9);
@@ -333,7 +384,7 @@ inline bool roc_power_solve(const RocPowerInput& in, int solve, double power, do
   if (in.method == 1) {
     double V0, V1;
     roc_detail::obu_variances(in, alt, V0, V1);
-    const double za = qnorm_p(1.0 - in.alpha / in.sides), zb = qnorm_p(power), d = std::fabs(alt - in.ref);
+    const double za = qnorm_up(in.alpha / in.sides), zb = qnorm_p(power), d = std::fabs(alt - in.ref);
     const double s = za * std::sqrt(V0) + zb * std::sqrt(V1);
     n_exact = s > 0.0 ? s * s / (d * d) : 0.0;
     n_cases = std::max(2.0, std::ceil(n_exact - 1e-9));
@@ -396,7 +447,7 @@ inline bool normal_youden(const std::vector<double>& d, const std::vector<double
   const double vd = sdd * sdd, vh = sdh * sdh;
   if (std::fabs(vh - vd) <= 1e-10 * (vh + vd)) cut = 0.5 * (md + mh);
   else cut = ((md * vh - mh * vd) - sdh * sdd * std::sqrt((mh - md) * (mh - md) + (vh - vd) * std::log(vh / vd))) / (vh - vd);
-  sens = 1.0 - pnorm_std((cut - md) / sdd);
+  sens = pnorm_up((cut - md) / sdd);
   spec = pnorm_std((cut - mh) / sdh);
   return true;
 }

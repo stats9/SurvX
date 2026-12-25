@@ -68,3 +68,22 @@ test_that("fg(variance = 'analytic') = the core variance; print says so; plain f
   g <- fg(Event(time, status) ~ x + z, d, variance = "analytic")
   expect_equal(unname(vcov(g)), unname(g@vcov_robust), tolerance = 1e-12)
 })
+
+test_that("predict(se = TRUE) at chosen times equals the influence of all event times (sc_cif_coherent)", {
+  set.seed(4); n <- 90
+  d <- data.frame(x = rnorm(n), z = rbinom(n, 1, 0.5), s = rep(1:2, length.out = n), g = rep(1:3, length.out = n), id = rep(1:45, 2), w = rep(c(1, 0.7, 1.9), length.out = n))
+  t1 <- rexp(n, 0.2 * exp(0.5 * d$x)); t2 <- rexp(n, 0.15); cs <- runif(n, 1, 10)
+  d$time <- pmin(t1, t2, cs); d$status <- ifelse(cs == d$time, 0L, ifelse(t1 < t2, 1L, 2L)); d$e <- 0.4 * d$time * rep(0:1, length.out = n)
+  N <- data.frame(x = c(-1, 0, 2), z = c(0, 1, 1), s = c(1, 2, 1)); at <- c(6, 0.001, 2, 4, 2)
+  A <- Event(time, status) ~ x + z; B <- Event(time, status, entry = e) ~ x + z + strata(s) + cluster(id)
+  fits <- list(fg(A, d), fg(Event(time, status, entry = e) ~ x + z, d), fg(B, d, weights = d$w, censoring_strata = ~ g),
+               fg(B, d, weights = d$w, censoring_strata = ~ g, entry_weights = "geskus"), fg(A, d, censoring = ~ x, weights = d$w, censoring_strata = ~ g),
+               fg(Event(time, status, entry = e) ~ x + z, d, censoring = ~ x, truncation = ~ z))
+  for (f in fits) {
+    r <- SurvX:::.coherent_fg_call(list(f), N, at, 7, 0L, 0L, -1, 0.95)
+    p <- predict(f, N, times = at, se = TRUE)
+    expect_equal(as.vector(t(p$se)), r$se, tolerance = 1e-10)
+    expect_identical(p$se, predict(f, N, times = at, se = TRUE, threads = 3)$se)
+  }
+  expect_true(all(predict(fits[[1L]], N, times = 0.0001, se = TRUE)$se == 0))
+})

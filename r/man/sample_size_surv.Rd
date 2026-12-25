@@ -112,7 +112,8 @@ simulated (normal, correlation \eqn{\sqrt{R^2}} with the compared covariate, no 
 \code{"simpson"} (Simpson's rule of Schoenfeld 1983, eq. 2, which reproduces published tables).}
 
 \item{intervals}{\code{method = "lakatos"} only: number of intervals of equal length into which the trial is divided (with
-\code{method = "simulation"} it is used only for the Lakatos value printed for comparison).}
+\code{method = "simulation"} it is used only for the Lakatos value printed for comparison). It is checked in every call, as are
+\code{nsim}, \code{phi_size} and \code{phi_reps}.}
 
 \item{test}{\code{method = "simulation"} only: the analysis of each simulated trial. \code{"logrank"} (log-rank test),
 \code{"cox_score"} (score test of the Cox model), \code{"cox_wald"} (Wald test of the Cox model, Efron ties, as
@@ -317,7 +318,10 @@ inflates their variance (close to 1 when every subject is followed beyond \code{
 \itemize{
   \item With \code{design}: "'design' must be the result of gs_design()"; "'design' is a group-sequential design of the
     log-rank statistic with proportional hazards; ... cannot be combined with it"; "'sides' differs from that of 'design'".
+    "unknown or unnamed arguments" and "with 'design', 'hr' (or 'n', 'events') must be one number" (\code{power_surv()}).
     "'design' is an equivalence design ...": an equivalence design (\code{gs_design(equivalence = )}) is not accepted; change it in \code{gs_design()}.
+  \item "'power' must be larger than the type I error in the direction of the effect (alpha / sides)": such a power is reached without any effect.
+  \item "no event of the compared cause can occur by the analysis": the hazards, \code{accrual} and \code{followup} give a probability of 0.
   \item "'hr' must differ from 1": there is no difference to detect.
   \item "a hazard ratio that changes with time ... needs method = "lakatos" or "simulation""; "'noncompliance', 'dropin'
     and 'strata' need method = "lakatos" or "simulation""; "type = ... is computed by method = "schoenfeld" only (...) or by
@@ -373,9 +377,9 @@ growing with the effect per standard deviation as the formula is a small-effect 
 and with an independent simulation analysed with \pkg{survival} and \pkg{cmprsk} within Monte Carlo error (largest |z| 1.84 in
 15 comparisons), the mean events equal n times the exact probability of an event, and the type I error of every test at
 hazard ratio 1 is 0.047 to 0.054 (20000 trials). With \code{type = "rmst"} the closed forms of the restricted mean and
-standard deviation agree with numerical integrals to \eqn{2 	imes 10^{-14}}; Table 1 of Royston and Parmar (2013) is
+standard deviation agree with numerical integrals to \eqn{2 \times 10^{-14}}; Table 1 of Royston and Parmar (2013) is
 reproduced (14 designs: numbers of subjects within 4, horizons within 0.3 years); the Royston-Parmar estimator of each group
-equals \code{rstpm2::stpm2(df = 3)} (estimates \eqn{2 	imes 10^{-8}}, standard errors \eqn{10^{-6}}) and the Kaplan-Meier
+equals \code{rstpm2::stpm2(df = 3)} (estimates \eqn{2 \times 10^{-8}}, standard errors \eqn{10^{-6}}) and the Kaplan-Meier
 test equals \code{survRM2::rmst2}; \eqn{\phi} agrees with an independent implementation within Monte Carlo error (14 to 19
 times faster); the simulated power at the designed size is 88.7 to 91.0 percent for 90, and the type I error 0.049 to 0.054
 (10000 trials), as for independent code.

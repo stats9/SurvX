@@ -50,7 +50,7 @@
 #' @param bootstrap number of bootstrap samples of the subjects (clusters, if the fit has them) in
 #'   which the whole procedure (screening, choice of the forms, final fit) is repeated. \code{0}
 #'   (default): none. 200 or more gives percentile intervals that include the choice of the forms
-#'   and the frequency with which each form is chosen.
+#'   and the frequency with which each form is chosen. At most 1000000.
 #' @param seed seed of the bootstrap: a whole number, or \code{NULL} (default) to take the seed
 #'   from the random numbers of the session (so that \code{set.seed()} before the call governs the
 #'   result). With \code{rng = "R"} and a number the state of the session's generator is left as it
@@ -60,9 +60,10 @@
 #'   seeded by \code{seed} and leaves R's generator alone. The Python package uses the same core
 #'   generator, so the same \code{seed} gives the same draws there. The two choices give different
 #'   results.
-#' @param max_rows (one number, 1 or larger; \code{Inf}: no limit) largest number of rows of the data split at every event time. Beyond it, follow-up
-#'   is split at quantiles of the event times instead, and the result says so.
-#' @param threads number of threads on which the models of the forms are fitted (a whole number of at least 1, default 2);
+#' @param max_rows (one number, 1 or larger; \code{Inf}: no limit) largest number of subjects at risk, summed over the event times (the rows of the data
+#'   split at every event time), for which the forms change at every event time. Beyond it all forms but the steps change at up to 3200 quantiles of the event times, and the
+#'   result says so.
+#' @param threads number of threads on which the models of the forms are fitted (a whole number from 1 to 1024, default 2);
 #'   the results do not depend on it. With many covariates and events more threads shorten the run: for a Fine-Gray model
 #'   with 12 covariates, 1000 subjects and 424 events of the cause, 40 s on one thread, 21 s on two and 10 s on eight (one
 #'   machine, 16 logical processors).
@@ -88,15 +89,15 @@
 #'     basis function, for example \code{forms = list("constant", "log", sqrt = function(t) sqrt(t))}.}
 #' }
 #' A factor gets one time-varying term per level (each with the same form). Every model is fitted by
-#' partial likelihood on the data split at every event time, as \code{cox(..., tt = )} does
+#' partial likelihood of the data split at every event time (which are not made), as \code{cox(..., tt = )} does
 #' (Therneau and Grambsch 2000, Chapter 6), so the time functions are evaluated exactly at the event
 #' times. For \code{fg} the same is done on the weighted counting-process data of Geskus (2011),
 #' which reproduce the Fine-Gray estimator, with robust standard errors clustered on the subject
 #' (Lin and Wei 1989). For a model fitted with \code{censoring = ~ ...} (and \code{truncation = ~ ...}) the rows
 #' are those of the Fine-Gray estimator with the covariate-dependent weights (Cox models for the censoring time and for
 #' the entry time, computed by the core); the standard errors of the final fit are the sandwich of the exact influence of every
-#' case weight, which includes the estimation of the two Cox models (they equal those of \code{fg()} for constant effects), when the follow-up
-#' is split at every event time and the model has no model strata and no censoring groups; otherwise the weights are treated as known
+#' case weight, which includes the estimation of the two Cox models (they equal those of \code{fg()} for constant effects), when the
+#' model has no model strata and no censoring groups; otherwise the weights are treated as known
 #' (a note says so). With a \code{truncation} model the weights \eqn{1/H} have a heavy tail and the standard errors, like those of
 #' \code{fg()}, are too small (see \code{\link{fg}}); \code{bootstrap} is recommended in that case.
 #' }
@@ -166,12 +167,15 @@
 #' @section Messages and common problems:
 #' \describe{
 #'   \item{\code{forms: give at least one form}}{\code{forms} is empty; name at least one form of the change over time.}
+#'   \item{\code{the Kaplan-Meier estimate falls to 0} (a note)}{with delayed entry the time scale \code{"km"} of the test may end at an
+#'     early time at which only one subject is at risk; later changes are then not seen by the test. Use \code{transform = "rank"},
+#'     or \code{screen = "all"}.}
 #'   \item{\code{... was kept constant}}{the model with all chosen forms did not converge (often two
 #'     flexible forms for correlated covariates); use \code{fix} or fewer forms.}
-#'   \item{\code{follow-up was split at ... quantiles}}{the data split at every event time would have
-#'     had more than \code{max_rows} rows; the forms are then evaluated at the quantiles, which is
-#'     an approximation. Increase \code{max_rows} if memory allows.}
-#'   \item{Long computing times}{each term and form is a separate fit on the split data, and the
+#'   \item{\code{smooth forms change at ... quantiles of the event times}}{the subjects at risk, summed over the event times, are more
+#'     than \code{max_rows}; each form but the steps is then constant between neighbouring quantiles, a close approximation. With
+#'     \code{max_rows = Inf} the forms change at every event time; that needs more time, not more memory.}
+#'   \item{Long computing times}{each term and form is a separate fit, and the
 #'     bootstrap repeats everything; examine fewer \code{terms} or use fewer \code{forms}.}
 #' }
 #' @section Works with:
@@ -218,11 +222,13 @@
 #'     over time and a reading \cr
 #'   \code{summary(x)} \tab also the comparison for every screened term and the constant effects \cr
 #'   \code{plot(x, term = NULL, cause = NULL, residuals = TRUE, scale = "ratio", interval, reference, legend, rug, col, lwd)} \tab \eqn{e^{\beta(t)}}
-#'     with its band, the constant fit and the scaled Schoenfeld residuals; each of these layers can be switched off; every text (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}) is the package text when not given, a string to replace it or \code{NULL} to remove it \cr
-#'   \code{predict(x, newdata, times, cause = 1)} \tab survival or cumulative incidence \cr
+#'     with its band, the constant fit and the scaled Schoenfeld residuals; the axis covers the curve over the central 95\% of the event
+#'     times (a form in \eqn{\log t} grows without bound near time 0; \code{ylim} sets another range); each of these layers can be switched off; every text (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}) is the package text when not given, a string to replace it or \code{NULL} to remove it \cr
+#'   \code{predict(x, newdata, times, cause = NULL)} \tab survival (\code{cox}) or cumulative incidence (\code{csc}: \code{cause}, by
+#'     default 1; \code{fg}: the cause of the fit) \cr
 #'   \code{as.data.frame(x, what)} \tab \code{"effects"}, \code{"screening"}, \code{"forms"},
 #'     \code{"coefficients"} or \code{"stability"} \cr
-#'   \code{report(x, file)} \tab a self-contained HTML report \cr
+#'   \code{report(x)}, \code{report(x, file)} \tab a self-contained HTML report, shown only or kept in \code{file} \cr
 #'   \code{\link{sx_references}(x)} \tab the references of the methods \cr
 #' }
 #' @references
@@ -313,9 +319,8 @@
 #' (leave one or two for other work). The estimates are the same for every number of threads. Further ways to shorten the run,
 #' which \emph{do} change what is computed: fewer forms (\code{forms = c("constant", "log")}; the step form tries several
 #' change points and is the most expensive one unless \code{breaks} is given), only the covariates of interest
-#' (\code{terms = }), and no bootstrap (\code{bootstrap = 0}, the default) until the forms have been looked at. Each thread
-#' holds its own copy of the data split at the event times, so with very large data the number used is lowered to keep the
-#' copies within about 2 GB.
+#' (\code{terms = }), and no bootstrap (\code{bootstrap = 0}, the default) until the forms have been looked at. The data are
+#' never split at the event times, so memory is no limit.
 #' @section Refused calls:
 #' \code{predict()} stops on an argument that it does not have (for example a misspelt name), on a \code{cause} that the
 #' model cannot give, and on a covariate of \code{newdata} whose type differs from that at the fit. The result of
@@ -325,7 +330,7 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
                          screen = c("holm", "unadjusted", "all"), alpha = 0.05, criterion = c("aic", "bic"),
                          transform = c("km", "rank", "identity", "log"), df = 3L, breaks = NULL, times = NULL,
                          level = 0.95, bootstrap = 0L, seed = NULL, rng = c("R", "core"),
-                         max_rows = 5e6, threads = 2L) {
+                         max_rows = 5e7, threads = 2L) {
   .sx_check_args()
   .check_threads(threads)
   if (!is.numeric(max_rows) || length(max_rows) != 1L || is.na(max_rows) || max_rows < 1) stop("max_rows must be one number, 1 or larger (Inf: no limit)", call. = FALSE)
@@ -337,13 +342,14 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
   df <- as.integer(df)
   if (length(df) != 1L || is.na(df) || df < 1L || df > 8L) stop("df must be an integer from 1 to 8", call. = FALSE)
   bootstrap <- as.integer(bootstrap)
-  if (length(bootstrap) != 1L || is.na(bootstrap) || bootstrap < 0L) stop("bootstrap must be 0 or a number of resamples", call. = FALSE)
+  if (length(bootstrap) != 1L || is.na(bootstrap) || bootstrap < 0L || bootstrap > 1e6) stop("bootstrap must be 0 or a number of resamples (at most 1000000)", call. = FALSE)
   if (bootstrap > 0L && bootstrap < 20L) stop("bootstrap: use at least 20 resamples (200 or more for intervals)", call. = FALSE)
   if (!is.null(times) && (!is.numeric(times) || any(!is.finite(times)) || any(times <= 0)))
     stop("times must be positive numbers", call. = FALSE)
-  if (!is.null(breaks) && (!is.numeric(breaks) || any(!is.finite(breaks)) || any(breaks <= 0)))
+  if (!is.null(breaks) && (!is.numeric(breaks) || !length(breaks) || any(!is.finite(breaks)) || any(breaks <= 0)))
     stop("breaks must be positive numbers (times at which the effect may change)", call. = FALSE)
   raw <- .te_raw(fit)
+  if (is.data.frame(fix)) stop("fix must be a named list or character vector: term = form", call. = FALSE)
   if (!is.null(fix)) fix <- as.list(fix)
   spec <- list(forms = .te_form_specs(forms), fix = fix, screen = screen, alpha = alpha, criterion = criterion,
                transform = transform, df = df, breaks = breaks, level = level, max_rows = max_rows, threads = as.integer(threads))
@@ -361,6 +367,15 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
 # ----------------------------------------------------------------------------------------------
 # input: the fitted model
 # ----------------------------------------------------------------------------------------------
+# rows M less the column means of X in the columns that lie far from 0 (mean above 16 standard deviations, as in the fits). The products x B(t) of a covariate
+# far from 0 are otherwise almost collinear. The partial likelihood does not change: at every event time the shift is common to the subjects at risk.
+.te_centred <- function(X, M = X) {
+  r <- .C("SX_far_columns", nrow(X), ncol(X), .rm(X), far = integer(ncol(X)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  .sx_rc(r$rc, "covariates")
+  for (j in which(r$far == 1L)) M[, j] <- .sx_ew("sub", M[, j], .sx_colmeans(X[, j, drop = FALSE]))
+  M
+}
+
 .te_raw <- function(fit) {
   if (.sx_is_landmark_super(fit))
     stop("time_effects() does not take a landmark supermodel: its coefficients are effects on the window after a landmark, ",
@@ -377,10 +392,10 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
     stop("time_effects() is not available for models with frailty(); give it the model without frailty()", call. = FALSE)
   } else {
     stop("time_effects() takes a model fitted by cox(), by csc() with a Cox baseline, or by fg(); this is an object of class ",
-         class(fit)[1L], call. = FALSE)
+         sub("^SurvX::", "", class(fit)[1L]), call. = FALSE)
   }
-  X <- fit@X
-  asg <- attr(X, "assign")
+  X <- .te_centred(fit@X)
+  asg <- attr(fit@X, "assign")
   labs <- attr(fit@terms, "term.labels")
   if (is.null(asg) || length(asg) != ncol(X) || is.null(labs) || any(asg < 1L) || any(asg > length(labs))) {
     asg <- seq_len(ncol(X)); labs <- colnames(X)
@@ -529,17 +544,55 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
   r
 }
 
-# the Cox models of many designs x, x[, src] * B[, bcol] on the split rows S, in one call of the core; loglik and converged per job
-.te_fit_batch <- function(S, ties, B, jobs, threads) {
+# Cox models of the rows u of one analysis with the terms x[, src] * B[, bcol](t), fitted by the core without splitting the follow-up (Therneau &
+# Grambsch 2000, sec. 6.2, 6.5): the arguments shared by the C routines sc_coxph_tv_*. B holds the functions of time at the event times et
+.te_tv_args <- function(u, ties) c(.cox_args(u$stop, u$status, u$X, u$w, u$start, u$strata, u$offset), list(as.integer(ties == "efron")))
+.te_time_args <- function(et, B) list(length(et), as.double(et), as.integer(ncol(B)), if (ncol(B)) .rm(B) else double(1))
+
+# many models in one call; per job the log-likelihood, whether it converged, the coefficients and their variance
+.te_fit_batch <- function(u, ties, et, B, jobs, threads) {
   nfit <- length(jobs)
   src <- as.integer(unlist(lapply(jobs, `[[`, "src"))); bcol <- as.integer(unlist(lapply(jobs, `[[`, "bcol")))
-  start <- c(0L, as.integer(cumsum(vapply(jobs, function(j) length(j$src), integer(1)))))
-  r <- do.call(.C, c(list("SX_coxph_tv_batch"), .cox_args(S$stop, S$status, S$X, S$w, S$start, S$strata, S$offset),
-                     list(as.integer(ties == "efron"), 50L, 1e-9, as.integer(ncol(B)), .rm(B), as.integer(nfit), start, src, bcol,
-                          as.integer(threads), loglik = double(nfit), converged = integer(nfit), rc = integer(1),
-                          NAOK = TRUE, PACKAGE = "SurvX")))
+  q <- vapply(jobs, function(j) length(j$src), integer(1)); P <- ncol(u$X) + q
+  r <- do.call(.C, c(list("SX_coxph_tv_batch"), .te_tv_args(u, ties), list(50L, 1e-9), .te_time_args(et, B),
+                     list(as.integer(nfit), c(0L, as.integer(cumsum(q))), if (length(src)) src else integer(1), if (length(bcol)) bcol else integer(1),
+                          as.integer(threads), loglik = double(nfit), converged = integer(nfit), beta = double(sum(P)), var = double(sum(P * P)),
+                          rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")))
   .sx_rc(r$rc, "time_effects")
-  list(loglik = r$loglik, converged = r$converged == 1L)
+  list(loglik = r$loglik, converged = r$converged == 1L, beta = r$beta, var = r$var)
+}
+
+# the final model d of .te_design(); NULL when the fit failed
+.te_fit_final <- function(u, ties, et, d) {
+  r <- tryCatch(.te_fit_batch(u, ties, et, d$B, list(list(src = d$src, bcol = seq_along(d$src) - 1L)), 1L), error = function(e) NULL)
+  if (is.null(r) || !r$converged) return(NULL)
+  P <- length(r$beta)
+  list(coefficients = stats::setNames(r$beta, d$names), vcov = .matrix_rm(r$var, P, P, list(d$names, d$names)), loglik = r$loglik)
+}
+
+# the variance of Lin & Wei (1989) from the score residuals summed over the rows of a cluster
+.te_robust <- function(u, ties, et, d, fin, cluster) {
+  n <- length(u$stop); P <- length(fin$coefficients); q <- length(d$src); V <- fin$vcov
+  r <- do.call(.C, c(list("SX_coxph_tv_score"), .te_tv_args(u, ties), .te_time_args(et, d$B),
+                     list(q, if (q) d$src else integer(1), if (q) seq_len(q) - 1L else integer(1), as.double(fin$coefficients), U = double(n * P),
+                          rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")))
+  .sx_rc(r$rc, "score residuals")
+  cl <- match(cluster, unique(cluster)) - 1L
+  r <- .C("SX_sandwich", as.integer(n), as.integer(P), r$U, 1L, as.integer(cl), as.integer(max(cl) + 1L), .rm(V), out = double(P * P), rc = integer(1),
+          PACKAGE = "SurvX")
+  .sx_rc(r$rc, "robust variance")
+  .matrix_rm(r$out, P, P, dimnames(V))
+}
+
+# cumulative baseline hazard of a final model at the event times of every stratum
+.te_baseline <- function(tv, b) {
+  n <- length(tv$rows$stop); q <- length(tv$src)
+  r <- do.call(.C, c(list("SX_coxph_tv_baseline"), .te_tv_args(tv$rows, tv$ties), .te_time_args(tv$et, tv$B),
+                     list(q, if (q) tv$src else integer(1), if (q) seq_len(q) - 1L else integer(1), as.double(b), time = double(n), cumhaz = double(n),
+                          stratum = integer(n), m = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")))
+  .sx_rc(r$rc, "baseline hazard")
+  k <- seq_len(r$m)
+  data.frame(time = r$time[k], cumhaz = r$cumhaz[k], stratum = r$stratum[k])
 }
 
 # cut every row (start, stop] at the event times et strictly inside it (as cox() does for tt()); C++ core
@@ -586,37 +639,25 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
   list(columns = data.frame(column = colnames(raw$X), term = term_of, chisq = r$chi_col, df = 1L, p = r$p_col, stringsAsFactors = FALSE),
        terms = data.frame(term = terms, chisq = r$chi_term[seq_len(q)], df = as.integer(r$df_term[seq_len(q)]), p = r$p_term[seq_len(q)],
                           stringsAsFactors = FALSE),
-       global = c(chisq = r$chi_glob, df = p, p = r$p_glob))
+       global = c(chisq = r$chi_glob, df = p, p = r$p_glob), scale = list(time = r$ev_time[seq_len(r$nd)], g = r$g[seq_len(r$nd)]))
 }
 
-# design of the split data with the chosen form of every column: base columns, then for every column
-# with a time-varying form the products x * B(t); `map` says where each column's coefficients are
-.te_design <- function(Xs, stop, term_of, sel, bases) {
-  map <- list(); off <- ncol(Xs)
-  Bs <- list(); src <- integer(0)                     # bases of the time-varying columns and their source column
+# the products x_j * B(t) of the chosen forms: B the functions of time for the event times et, evaluated at the times `at` (steps: at et), src their covariate columns (0-based), map for every
+# column its form, the positions of its products (tv) and its functions of time
+.te_design <- function(Xs, et, at, term_of, sel, bases) {
+  map <- list(); off <- ncol(Xs); Bs <- list(); src <- integer(0); nm <- colnames(Xs)
   for (j in seq_len(ncol(Xs))) {
     tm <- term_of[j]; f <- sel[[tm]] %||% "constant"
     b <- bases[[tm]][[f]] %||% NULL
     if (is.null(b) || b$q == 0L) { map[[j]] <- list(col = j, form = "constant", tv = integer(0), basis = NULL); next }
-    Bm <- b$B(stop)
+    Bm <- b$B(if (is.null(b$breaks)) at else et); q <- ncol(Bm)
     Bs[[length(Bs) + 1L]] <- Bm
-    src <- c(src, rep.int(j, ncol(Bm)))
-    map[[j]] <- list(col = j, form = f, tv = off + seq_len(ncol(Bm)), basis = b)
-    off <- off + ncol(Bm)
+    src <- c(src, rep.int(j - 1L, q))
+    map[[j]] <- list(col = j, form = f, tv = off + seq_len(q), basis = b)
+    nm <- c(nm, paste0(colnames(Xs)[j], ":", f, if (q > 1L) seq_len(q) else ""))
+    off <- off + q
   }
-  # all products x_j * B(t) in one call of the C++ core: the bases side by side times the matching
-  # covariate columns, element by element
-  X <- if (length(Bs)) {
-    Bmat <- do.call(cbind, Bs)
-    P <- .sx_ew("mul", Bmat, Xs[, src, drop = FALSE])
-    dim(P) <- dim(Bmat)
-    cbind(Xs, P)
-  } else Xs
-  nm <- colnames(Xs)
-  for (j in seq_along(map)) if (length(map[[j]]$tv))
-    nm <- c(nm, paste0(colnames(Xs)[j], ":", map[[j]]$form, if (length(map[[j]]$tv) > 1L) seq_along(map[[j]]$tv) else ""))
-  colnames(X) <- nm
-  list(X = X, map = map)
+  list(B = if (length(Bs)) unname(do.call(cbind, Bs)) else matrix(0, length(at), 0L), src = src, map = map, names = nm)
 }
 
 .te_ic <- function(ll, k, d, criterion) if (criterion == "aic") .sx_aic(ll, k) else .sx_bic(ll, k, d)
@@ -644,6 +685,13 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
     zf <- tryCatch(.te_psh(raw, k, r0$coefficients, spec$transform, term_of), error = function(e) NULL)
     zp <- if (is.null(zf)) NULL else c(zf, list(resid = if (is.null(zp)) NULL else zp$resid))
   }
+  notes <- character(0)
+  if (keep && is.null(zp)) notes <- "the test of a constant effect could not be computed, so no term was flagged by it; use screen = \"all\""
+  if (keep && !is.null(zp) && spec$transform == "km") {
+    sc <- if (raw$kind == "fg") zp$scale else zp$resid
+    km0 <- .ph_km_zero(sc$time, sc$g)
+    if (!is.null(km0)) notes <- paste("the test of a constant effect:", km0)
+  }
   scr <- if (is.null(zp)) data.frame(term = terms, chisq = NA_real_, df = NA_integer_, p = NA_real_) else zp$terms
   scr$p_holm <- if (all(is.na(scr$p))) NA_real_ else .sx_p_holm(scr$p)
   scr$considered <- switch(spec$screen,
@@ -653,26 +701,21 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
   scr$considered <- scr$considered & scr$term %in% spec$terms
   fixed <- spec$fix %||% list()
   scr$considered[scr$term %in% names(fixed)] <- TRUE
-  # split at the event times (a grid of event-time quantiles if that would be too large)
+  # the forms are evaluated at the event times; where the subjects at risk at all of them together are more than max_rows, at the next one of
+  # some quantiles of the event times
   et <- sort(unique(u$stop[u$status == 1L & w1 > 0]))
-  grid <- FALSE
+  grid <- FALSE; at <- et
   if (.te_split_size(u$start, u$stop, et) > spec$max_rows) {
-    m <- 400L
+    m <- 3200L
     repeat {
-      eg <- unique(.sx_quantile(et, .sx_seq(0, 1, m), type = 1L))
-      if (.te_split_size(u$start, u$stop, eg) <= spec$max_rows || m <= 25L) break
+      cut <- unique(.sx_quantile(et, .sx_seq(0, 1, m), type = 1L))
+      if (.te_split_size(u$start, u$stop, cut) <= spec$max_rows || m <= 25L) break
       m <- m %/% 2L
     }
-    grid <- TRUE; cut <- eg
-  } else cut <- et
-  sp <- .te_split(u$start, u$stop, u$status, cut)
-  S <- list(start = sp$start, stop = sp$stop, status = sp$status, X = u$X[sp$idx, , drop = FALSE],
-            w = if (is.null(u$w)) NULL else u$w[sp$idx], strata = if (is.null(u$strata)) NULL else u$strata[sp$idx],
-            offset = if (is.null(u$offset)) NULL else u$offset[sp$idx],
-            cluster = if (is.null(u$cluster)) (if (raw$robust) u$id[sp$idx] else NULL) else u$cluster[sp$idx])
-  fitS <- function(Xd) .te_cox(S$start, S$stop, S$status, Xd, S$w, raw$ties, S$strata, TRUE, S$offset)
-  base <- fitS(S$X)
-  if (is.null(base)) stop(label, ": the model could not be fitted on the split data", call. = FALSE)
+    grid <- TRUE; at <- cut[findInterval(et, cut, left.open = TRUE) + 1L]
+  }
+  cluster <- u$cluster %||% (if (raw$robust) u$id else NULL)
+  base <- r0
   # bases of every form for every term (piecewise without breaks: change point by profile likelihood)
   bases <- list()
   # one row of the comparison table per term and form; the columns grow as vectors and become one
@@ -684,12 +727,12 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
     cc$loglik <<- c(cc$loglik, as.double(loglik)); cc$npar <<- c(cc$npar, as.integer(npar))
     cc$extra <<- c(cc$extra, as.integer(extra)); cc$converged <<- c(cc$converged, as.logical(converged))
   }
-  # every form of every term is a separate model on the same split rows: they are collected and fitted together by the core
+  # every form of every term is a separate model of the same rows: they are collected and fitted together by the core
   # (on spec$threads threads), then entered in the table in the order of the terms and forms
   jobs <- list(); bmat <- list(); seen <- list(); nb <- 0L; nj <- 0L
   columns_of <- function(key, b) {
     if (is.null(seen[[key]])) {
-      Bm <- b$B(S$stop)
+      Bm <- b$B(if (is.null(b$breaks)) at else et)               # steps cost the same for every number of times
       bmat[[length(bmat) + 1L]] <<- Bm
       seen[[key]] <<- nb + seq_len(ncol(Bm)) - 1L
       nb <<- nb + ncol(Bm)
@@ -728,7 +771,7 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
       plan[[length(plan) + 1L]] <- list(term = tm, form = fs$name, jobs = job(paste(ifs), bb), bases = list(bb), search = FALSE)
     }
   }
-  fits <- if (nj) .te_fit_batch(S, raw$ties, do.call(cbind, bmat), jobs, spec$threads %||% 1L)
+  fits <- if (nj) .te_fit_batch(u, raw$ties, et, do.call(cbind, bmat), jobs, spec$threads %||% 1L)
   for (pl in plan) {
     tm <- pl$term
     if (is.null(pl$jobs)) { add_comp(tm, "constant", "constant", base$loglik, length(base$coefficients), 0L, TRUE); next }
@@ -748,10 +791,11 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
   comp$ic <- .te_ic(comp$loglik, comp$k, nev, spec$criterion)
   ll0 <- base$loglik
   comp$lr_df <- comp$k - length(base$coefficients)
-  t <- .sx_lr(comp$loglik, ll0, comp$lr_df)
+  # in a bootstrap sample without a flagged term there is nothing to compare: every effect is constant there
+  t <- if (nrow(comp)) .sx_lr(comp$loglik, ll0, comp$lr_df) else list(stat = numeric(0), p = numeric(0))
   comp$lr <- t$stat
   comp$p_lr <- ifelse(comp$lr_df > 0 & is.finite(comp$lr), t$p, NA_real_)
-  comp$delta <- NA_real_
+  comp$delta <- rep(NA_real_, nrow(comp))
   sel <- list()
   for (tm in terms) {
     i <- which(comp$term == tm)
@@ -764,10 +808,9 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
   }
   comp$chosen <- comp$form == vapply(comp$term, function(tm) sel[[tm]], character(1))
   # final model with every chosen form; terms whose form makes the joint model fail fall back to constant
-  notes <- character(0)
   repeat {
-    dsg <- .te_design(S$X, S$stop, term_of, sel, bases)
-    fin <- fitS(dsg$X)
+    dsg <- .te_design(u$X, et, at, term_of, sel, bases)
+    fin <- .te_fit_final(u, raw$ties, et, dsg)
     if (!is.null(fin)) break
     tv <- names(sel)[vapply(sel, function(f) f != "constant", logical(1)) & !names(sel) %in% names(fixed)]
     if (!length(tv)) stop(label, ": the final model did not converge", call. = FALSE)
@@ -781,13 +824,13 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
   }
   comp$chosen <- comp$form == vapply(comp$term, function(tm) sel[[tm]], character(1))
   vm <- fin$vcov
-  if (!is.null(S$cluster)) fin$vcov <- .cox_robust(fin, S$stop, S$status, dsg$X, S$w, raw$ties, S$start, S$strata, S$cluster, S$offset)
+  if (!is.null(cluster)) fin$vcov <- .te_robust(u, raw$ties, et, dsg, fin, cluster)
   # weights from Cox models (censoring = , truncation = ): the sandwich of the exact influence of every case weight, which includes
-  # the estimation of the two Cox models (core, sc_fg_tv_var); needs the split at every event time (the design is then B(t_j)) and
-  # is not available with model strata or censoring groups
-  if (keep && raw$kind == "fg" && !is.null(raw$cens_z) && !is.null(S$cluster)) {
-    if (grid || !is.null(raw$strata) || !is.null(raw$cens_group)) {
-      notes <- c(notes, "the standard errors treat the weights of the censoring model as known (not available with model strata, censoring groups or a split at quantiles)")
+  # the estimation of the two Cox models (core, sc_fg_tv_var); is
+  # not available with model strata or censoring groups
+  if (keep && raw$kind == "fg" && !is.null(raw$cens_z) && !is.null(cluster)) {
+    if (!is.null(raw$strata) || !is.null(raw$cens_group)) {
+      notes <- c(notes, "the standard errors treat the weights of the censoring model as known (not available with model strata or censoring groups)")
     } else {
       v2 <- tryCatch(.te_tv_var(raw, dsg, fin, vm, et, k), error = function(e) e)
       if (inherits(v2, "error")) {
@@ -802,8 +845,8 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
   lr_df <- length(fin$coefficients) - length(base$coefficients); lr_all <- .sx_lr(fin$loglik, ll0, lr_df)$stat
   if (raw$kind == "fg") notes <- c(notes, paste0("the Fine-Gray log-likelihood is a weighted pseudo-likelihood: ", toupper(spec$criterion),
                                                   " and likelihood ratio tests are guides, not exact tests"))
-  if (grid) notes <- c(notes, paste0("follow-up was split at ", length(cut), " quantiles of the event times instead of every event time ",
-                                    "(more than max_rows rows); the forms are evaluated at these points"))
+  if (grid) notes <- c(notes, paste0("smooth forms change at ", length(cut), " quantiles of the event times instead of every event time ",
+                                    "(more than max_rows subjects at risk, summed over the event times)"))
   # effects at chosen times and on a grid for plots
   tq <- sort(unique(times %||% .sx_signif(.sx_quantile(et, c(0.1, 0.25, 0.5, 0.75, 0.9), type = 1L), 2L)))
   eff <- .te_effects(fin, fin$vcov, dsg$map, term_of, tq, spec$level)
@@ -814,12 +857,12 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
               comparison = comp, selected = unlist(sel), final = list(coefficients = fin$coefficients, vcov = fin$vcov,
               vcov_model = vm, loglik = fin$loglik, loglik_constant = ll0, lr = lr_all, lr_df = lr_df,
               p = if (lr_df > 0) .sx_pchisq_upper(.sx_ew("pmax", lr_all, 0), lr_df) else NA_real_,
-              robust = !is.null(S$cluster), map = dsg$map),
+              robust = !is.null(cluster), map = dsg$map),
               effects = eff, curve = curve, times = tq, event_times = et, any_tv = any_tv, notes = notes,
               constant = list(coefficients = base$coefficients, vcov = base$vcov), grid = grid)
   if (keep) {
     out$resid <- if (is.null(zp)) NULL else zp$resid
-    out$split <- list(start = S$start, stop = S$stop, status = S$status, X = dsg$X, w = S$w, strata = S$strata, offset = S$offset, ties = raw$ties)
+    out$tv <- list(rows = u[c("start", "stop", "status", "w", "strata", "offset", "X")], ties = raw$ties, et = et, B = dsg$B, src = dsg$src)
   }
   out
 }
@@ -832,7 +875,7 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
   for (mp in dsg$map) {
     src[mp$col] <- mp$col - 1L
     if (length(mp$tv)) {
-      Bm <- mp$basis$B(et)
+      Bm <- dsg$B[, mp$tv - p0, drop = FALSE]
       for (c in seq_along(mp$tv)) { src[mp$tv[c]] <- mp$col - 1L; mult[mp$tv[c], ] <- Bm[, c] }
     }
   }
@@ -1073,6 +1116,25 @@ S7::method(as.data.frame, TimeEffects) <- function(x, row.names = NULL, optional
   out
 }
 
+# the range of the axis of a figure on the log scale, widened by half for the residuals: the curve and its band over the central 95% of the event times
+# (a form in log(t) is unbounded near time 0), the constant effect and no effect
+.te_log_range <- function(u, cv, b0) {
+  mid <- .sx_quantile(u$event_times, c(0.025, 0.975), type = 1L)
+  k <- cv$time >= mid[1L] & cv$time <= mid[2L]
+  lr <- range(c(.sx_ew("log", c(cv$lower[k], cv$upper[k])), b0, 0), finite = TRUE)
+  lr + c(-0.5, 0.5) * max(diff(lr), 0.1)
+}
+
+# a step form is drawn as steps: the corners of the right-continuous functions in the columns of d
+.te_stairs <- function(m, d) {
+  if (!length(m$tv) || is.null(m$basis$breaks) || nrow(d) < 2L) return(d)
+  i <- rep(seq_len(nrow(d)), each = 2L)
+  out <- d[i[-length(i)], , drop = FALSE]
+  out$x <- d$x[i[-1L]]
+  rownames(out) <- NULL
+  out
+}
+
 S7::method(plot, TimeEffects) <- function(x, term = NULL, cause = NULL, residuals = TRUE, scale = c("ratio", "log"),
                                           col = "#0072B2", lwd = 2, interval = TRUE, reference = TRUE, legend = TRUE, rug = TRUE,
                                           title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, ...) {
@@ -1102,7 +1164,8 @@ S7::method(plot, TimeEffects) <- function(x, term = NULL, cause = NULL, residual
                           xlab = "Time", ylab = if (scale == "ratio") rn else paste0("log ", rn)), title, subtitle, xlab, ylab, caption)
   leg <- if (isTRUE(legend)) c("chosen form", if (reference) "constant (PH) fit", if (residuals) "scaled Schoenfeld residuals") else NULL
   op <- graphics::par(mfrow = if (np == 1L) c(1L, 1L) else c(ceiling(np / min(np, 2L)), min(np, 2L)), mar = c(4, 4.2, 2.6, 1))
-  on.exit(graphics::par(op))
+  os <- options(scipen = 10)                                  # ratios on the axis in full, not as 5e-01
+  on.exit({ graphics::par(op); options(os) })
   .sx_outer_open(lb, leg)
   name_of <- function(pn) {
     m <- pn$u$final$map[[match(pn$col, names(pn$u$final$coefficients))]]
@@ -1125,14 +1188,14 @@ S7::method(plot, TimeEffects) <- function(x, term = NULL, cause = NULL, residual
       if (length(pts$t) > 1000L) { s <- seq(1L, length(pts$t), length.out = 1000L); pts <- list(t = pts$t[s], y = pts$y[s]) }
     }
     # the range of the curve and its band, widened by half on the log scale; residuals outside it are clipped
-    lr <- range(.sx_ew("log", c(cv$lower, cv$upper, .sx_ew("exp", u$constant$coefficients[[cn]]))), na.rm = TRUE)
-    lr <- lr + c(-0.5, 0.5) * max(diff(lr), 0.1)
+    lr <- .te_log_range(u, cv, u$constant$coefficients[[cn]])
     yl <- if (scale == "ratio") .sx_ew("exp", lr) else lr
     .sx_canvas(list(...), cv$time, y, type = "n", ylim = yl, log = if (scale == "ratio") "y" else "", xlab = if (is.null(lb$xlab)) "" else lb$xlab,
                    ylab = if (is.null(lb$ylab)) "" else lb$ylab)
     if (!is.null(pts)) graphics::points(pts$t, if (scale == "ratio") .sx_ew("exp", pts$y) else pts$y, pch = 16, cex = 0.4, col = "grey75")
-    if (interval) graphics::polygon(c(cv$time, rev(cv$time)), c(lo, rev(hi)), col = grDevices::adjustcolor(col, 0.2), border = NA)
-    graphics::lines(cv$time, y, lwd = lwd, col = col)
+    st <- .te_stairs(u$final$map[[match(cn, names(u$final$coefficients))]], data.frame(x = cv$time, y = y, lo = lo, hi = hi))
+    if (interval) graphics::polygon(c(st$x, rev(st$x)), c(st$lo, rev(st$hi)), col = grDevices::adjustcolor(col, 0.2), border = NA)
+    graphics::lines(st$x, st$y, lwd = lwd, col = col)
     b0 <- u$constant$coefficients[[cn]]
     if (reference) { graphics::abline(h = tr(0), lty = 3, col = "grey40"); graphics::abline(h = tr(b0), lty = 2, col = "grey30") }
     m <- u$final$map[[match(cn, names(u$final$coefficients))]]
@@ -1146,29 +1209,31 @@ S7::method(plot, TimeEffects) <- function(x, term = NULL, cause = NULL, residual
 
 
 # predictions with the time-varying effects: survival (cox), cumulative incidence (fg, csc)
-S7::method(predict, TimeEffects) <- function(object, newdata = NULL, times, cause = 1L, ...) {
+S7::method(predict, TimeEffects) <- function(object, newdata = NULL, times, cause = NULL, ...) {
   .sx_check_args()
   if (!missing(newdata)) newdata <- .sx_data(newdata)
   .sx_predict_args(list(...), "time_effects()", NULL, "type")
   .refuse_rmtl_type(list(...), "time_effects()")
   if (missing(times)) stop("times are needed", call. = FALSE)
   fit <- object@fit
-  if (object@kind != "csc") .sx_check_cause("single", cause, "predict()")
-  else if (length(cause) != 1L || !cause %in% seq_len(fit@K)) stop("cause must be one of 1 to ", fit@K, call. = FALSE)
-  Xn <- .sx_newX(fit, newdata)
+  if (object@kind == "csc") {
+    if (is.null(cause)) cause <- 1L
+    if (length(cause) != 1L || !cause %in% seq_len(fit@K)) stop("cause must be one of 1 to ", fit@K, call. = FALSE)
+  } else .sx_check_cause(if (object@kind == "fg") fit@cause else "single", cause, "predict()")   # a Fine-Gray model predicts its own cause
+  Xn <- .te_centred(fit@X, .sx_newX(fit, newdata))
   sn <- .sx_newstrata(fit, newdata)
   # offsets of the new rows (P1: the variables must be in newdata); one vector, or one per cause for csc
   on <- function(u) if (object@kind == "csc") (if (.csc_has_offset(fit)) .csc_offset(fit, u$cause, newdata) else NULL) else .sx_newoffset(fit, newdata)
   haz <- function(u) {                               # hazard increments: rows of newdata x event times
-    sp <- u$split
+    tv <- u$tv
     b <- u$final$coefficients
-    bh <- .cox_baseline_raw(b, sp$stop, sp$status, sp$X, sp$w, sp$ties, sp$start, sp$strata, sp$offset)
+    bh <- .te_baseline(tv, b)
     tj <- sort(unique(bh$time))
     nb <- ncol(fit@X)
     nr <- nrow(Xn); m <- length(tj)
     LP <- matrix(.sx_linpred(Xn, b[seq_len(nb)]), nr, m)         # x'b + sum of x_j B_j(t)'b_j (C++ core)
     for (mp in u$final$map) if (length(mp$tv)) {
-      g <- .sx_linpred(mp$basis$B(tj), b[mp$tv])                 # B_j(t)'b_j at the grid times
+      g <- .sx_linpred(tv$B[match(tj, tv$et), mp$tv - nb, drop = FALSE], b[mp$tv])                 # B_j(t)'b_j at the grid times
       LP <- .sx_ew("add", LP, .sx_ew("mul", matrix(Xn[, mp$col], nr, m), rep(g, each = nr)))
     }
     o <- on(u)
@@ -1207,7 +1272,7 @@ S7::method(predict, TimeEffects) <- function(object, newdata = NULL, times, caus
 # ----------------------------------------------------------------------------------------------
 S7::method(report, TimeEffects) <- function(x, file = NULL, width = 7, height = 5, ...) {
   .sx_check_args()
-  if (is.null(file)) stop("file must be given, for example file = tempfile(fileext = \".html\")", call. = FALSE)
+  file <- .rp_file(file, width, height)
   esc <- function(s) gsub(">", "&gt;", gsub("<", "&lt;", gsub("&", "&amp;", s)))
   img <- function(u, cn) {
     tf <- tempfile(fileext = ".png")
@@ -1251,8 +1316,8 @@ S7::method(report, TimeEffects) <- function(x, file = NULL, width = 7, height = 
     "For each such term the log hazard ratio was modelled as beta + gamma'B(t) with the forms ", paste(x@forms, collapse = ", "),
     " (log-linear: B(t) = log(t / median event time); step: an indicator of t after a change point chosen by profile likelihood among ",
     "the 20th to 80th percentiles of the event times, counted as one extra parameter; spline: a natural cubic spline in log t ",
-    "with ", s$df, " degrees of freedom, as in Hess (1994)), each fitted by partial likelihood on follow-up split at every event ",
-    "time (Therneau and Grambsch 2000, Chapter 6), and the form with the smallest ", toupper(s$criterion), " was chosen ",
+    "with ", s$df, " degrees of freedom, as in Hess (1994)), each fitted by partial likelihood with the form evaluated at ",
+    if (any(vapply(x@units, function(u) isTRUE(u$grid), NA))) "quantiles of the event times" else "every event time", " (Therneau and Grambsch 2000, Chapter 6), and the form with the smallest ", toupper(s$criterion), " was chosen ",
     if (s$criterion == "aic") "(Akaike 1974)" else "(Schwarz 1978)", ". The final model contains all chosen forms together. ",
     if (x@kind == "fg") "For the Fine-Gray model the same was done on the weighted counting-process data of Geskus (2011), with robust standard errors (Lin and Wei 1989). " else "",
     if (!is.null(x@bootstrap)) paste0("The whole procedure was repeated in ", x@bootstrap[[1L]]$B, " bootstrap samples of the subjects (Efron and Tibshirani 1993); ",
@@ -1278,6 +1343,5 @@ S7::method(report, TimeEffects) <- function(x, file = NULL, width = 7, height = 
             "<h2>References</h2>", paste0("<p>", esc(refs), "</p>"),
             "</body></html>")
   writeLines(html, file, useBytes = TRUE)
-  message("report written to ", normalizePath(file, mustWork = FALSE))
-  invisible(file)
+  .rp_done(file)
 }

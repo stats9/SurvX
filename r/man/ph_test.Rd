@@ -147,6 +147,14 @@ Grambsch-Therneau test (global p = 0.41) and plots of scaled Schoenfeld residual
   \item{\code{the test of proportional subdistribution hazards cannot be computed ...}}{the information
     of the extended model is singular (for example a covariate constant among the events), there is no event
     of the cause, or a censoring model of the fit did not converge when it was re-estimated.}
+  \item{\code{all events are at one time}}{a change over time cannot be seen; the test stops. In a \code{csc()} fit the cause is
+    left out with a warning (\code{NA} in the table, "Not tested" in the print) and the other causes are tested.}
+  \item{\code{the fit did not converge}}{the test is evaluated at the maximum of the likelihood; refit with a larger \code{max_iter}.}
+  \item{\code{a coefficient of the model is diverging}}{a warning: a covariate separates events from non-events, so its test
+    has no meaning; see the flags in the print of the fit.}
+  \item{\code{the Kaplan-Meier estimate falls to 0}}{a warning, with delayed entry: when the only subject at risk has the event the
+    estimate stays 0, all later event times have one value on the scale \code{"km"} and the test sees no change after that time
+    (\code{survival::cox.zph} gives the same without a message). Use \code{transform = "rank"}.}
   \item{\code{ph_test() is not available for a landmark supermodel}}{test the \code{fg()} model of one
     landmark window instead.}
   \item{\code{transform = "log" needs positive event times}}{an event at time 0; use \code{"km"} or
@@ -179,7 +187,7 @@ Grambsch-Therneau test (global p = 0.41) and plots of scaled Schoenfeld residual
 In the validation suite of the package (\url{https://github.com/stats9/SurvX}, directory
 \code{validation}), the score statistics agree with \code{survival::cox.zph} for all four
 transforms, with and without strata, clusters and ties, to \eqn{10^{-8}} (Efron ties:
-\eqn{10^{-14}}). In a Monte Carlo study
+\eqn{10^{-14}}). The test does not depend on the origin or the unit of a covariate (means up to 1e8 standard deviations) or of time. In a Monte Carlo study
 (1000 replications, \eqn{n} = 200 to 1000) the size at the 5\% level was 4.5 to 5.9\% and identical to
 that of \code{cox.zph} on the same data; with crossing hazards the power was 100\%.
 For \code{fg} the 1-df statistics agree with \code{crrSC::psh.test} (computed at the same

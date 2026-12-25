@@ -180,17 +180,17 @@ test_that("time_effects numerics agree with R: time functions (splines::ns), spl
   fin <- list(coefficients = b)
   expect_equal(SurvX:::.te_effects(fin, V, map, c("x", "z"), c(0.5, 1, 3), 0.9),
                ref_te_effects(fin, V, map, c("x", "z"), c(0.5, 1, 3), 0.9), tolerance = 1e-12)
-  # design of the split data: the products x_j * B(t) are built in one call; same as column by column
+  # design of the split data: functions of time B(t) and the covariate of every product x_j * B(t); same as column by column
   Xs <- cbind(x = rnorm(30), z = rnorm(30), w = rnorm(30)); st <- sort(runif(30, 0.1, max(et)))
   bs <- SurvX:::.te_basis(list(name = "spline", type = "spline"), et, 3, NULL)
   bases <- list(x = list(log = bl), z = list(spline = bs), w = list(constant = NULL))
-  dsg <- SurvX:::.te_design(Xs, st, c("x", "z", "w"), list(x = "log", z = "spline", w = "constant"), bases)
+  dsg <- SurvX:::.te_design(Xs, st, st, c("x", "z", "w"), list(x = "log", z = "spline", w = "constant"), bases)
   naive <- cbind(Xs, bl$B(st) * Xs[, "x"], bs$B(st) * Xs[, "z"])
-  expect_identical(unname(dsg$X), unname(naive))
-  expect_identical(colnames(dsg$X), c("x", "z", "w", "x:log", paste0("z:spline", 1:3)))
+  expect_identical(unname(cbind(Xs, dsg$B * Xs[, dsg$src + 1L])), unname(naive))
+  expect_identical(dsg$names, c("x", "z", "w", "x:log", paste0("z:spline", 1:3)))
   expect_identical(dsg$map[[2]]$tv, 5:7)
-  d0 <- SurvX:::.te_design(Xs, st, c("x", "z", "w"), list(), bases)
-  expect_identical(d0$X, Xs)
+  d0 <- SurvX:::.te_design(Xs, st, st, c("x", "z", "w"), list(), bases)
+  expect_identical(dim(d0$B), c(30L, 0L)); expect_identical(d0$names, colnames(Xs))
 })
 
 test_that("Fine-Gray expansion, timefix and robust variance agree with R", {

@@ -1,4 +1,4 @@
-# term_value() (R9 step S4): the value of the terms of a fitted model. Orchestration only: every model is refitted by its public
+# term_value(): the value of the terms of a fitted model. Orchestration only: every model is refitted by its public
 # function with the formula changed, the folds and the paired differences of the measures come from compare_models() (the engine of
 # S2), the likelihood-ratio tests from the existing helpers (.sx_nested, .frailty_lrt), the arithmetic from the core (project
 # rule 1). Design: docs/R9_S4_S6_DESIGN.md. The combination of the pieces (which models are refitted, how the answers are combined)
@@ -80,14 +80,34 @@ SurvXTermValue <- S7::new_class("SurvXTermValue", package = "SurvX",
     environment(g) <- environment(f)
     return(g)
   }
+  env <- environment(f)
   for (l in labs) f <- stats::update.formula(f, stats::as.formula(paste0(". ~ . - ", l)))
+  environment(f) <- env
   f
 }
 
-.tv_add_formula <- function(f, lab) {
+.tv_add_formula <- function(f, lab, data, env) {
   g <- tryCatch(stats::update.formula(f, stats::as.formula(paste0(". ~ . + ", lab))), error = function(e) NULL)
   if (is.null(g)) stop("add: '", lab, "' is not a term of a formula", call. = FALSE)
+  old <- .tv_terms(f); new <- .tv_terms(g)
+  if (length(lost <- setdiff(old, new))) stop("add: '", lab, "' removes ", paste0("'", lost, "'", collapse = ", "), " from the model; terms to remove are given in drop =", call. = FALSE)
+  gain <- setdiff(new, old)
+  if (!length(gain)) stop("add: '", lab, "' is in the model already", call. = FALSE)
+  kind <- unname(vapply(gain, .tv_kind, ""))
+  if (length(gain) > 1L && any(kind %in% c("strata", "cluster", "frailty", "tt", "offset")))
+    stop("add: '", lab, "': give strata(), cluster(), frailty(), tt() and offset() each as an element of its own", call. = FALSE)
+  used <- unique(unlist(lapply(gain, function(l) all.vars(str2lang(l)))))
+  if (length(out <- intersect(used, all.vars(f[[2L]])))) stop("add: '", out[1L], "' is part of the outcome and cannot be a term of the model", call. = FALSE)
+  if (length(out <- Filter(function(v) !v %in% names(data) && !exists(v, envir = env), used))) stop("add: '", out[1L], "' is not a column of the data", call. = FALSE)
+  attr(g, "tv_kind") <- if (length(gain) == 1L) kind else "covariate"
   g
+}
+
+# one variable or expression inside a call of the formula replaced by another
+.tv_swap <- function(e, from, to) {
+  if (identical(e, from)) return(to)
+  if (is.call(e)) for (i in seq_along(e)) if (!identical(e[[i]], quote(expr = ))) e[[i]] <- .tv_swap(e[[i]], from, to)
+  e
 }
 
 # the entry argument of Event() in the response
@@ -118,7 +138,7 @@ SurvXTermValue <- S7::new_class("SurvXTermValue", package = "SurvX",
     stop(pre, "'", sub("^SurvX::", "", class(fit)[1L]), "' cannot be used: a landmark model is fitted to the landmark data sets of several landmark times stacked together (clustered on the subject), ",
          "which this function does not rebuild for a changed formula; ",
          "refit the landmark model with the terms changed and compare the fits with compare_models()", call. = FALSE)
-  if (!S7::S7_inherits(fit, SurvXFit) && !S7::S7_inherits(fit, CSCFit) && !S7::S7_inherits(fit, ParCSCFit))
+  if (!S7::S7_inherits(fit, SurvXFit) && !S7::S7_inherits(fit, CSCFit) && !S7::S7_inherits(fit, ParCSCFit) && !S7::S7_inherits(fit, SurvXFGPath))
     stop(pre, "give a model fitted by cox(), fg(), csc(), parsurv(), directcif() or a model with frailty()", call. = FALSE)
   if (!any(vapply(.tv_classes(), function(cl) S7::S7_inherits(fit, get(cl)), logical(1)))) {
     cl <- class(fit)[1L]
@@ -133,7 +153,7 @@ SurvXTermValue <- S7::new_class("SurvXTermValue", package = "SurvX",
 }
 
 # every change as list(id, change, kind, group, formula, w, note); base = the model as fitted
-.tv_changes <- function(fit, f0, drop, add, data) {
+.tv_changes <- function(fit, f0, drop, add, data, env) {
   labs <- .tv_terms(f0)
   kinds <- vapply(labs, .tv_kind, "")
   has_w <- !is.null(.sx_slot(fit, "weights"))
@@ -183,10 +203,9 @@ SurvXTermValue <- S7::new_class("SurvXTermValue", package = "SurvX",
       out[[length(out) + 1L]] <- mk(paste0("add entry (", a, ")"), "entry", "design", .tv_set_entry(f0, a), has_w, note_design)
     } else if (nzchar(nm)) stop("add: only entry = and weights = may be named", call. = FALSE)
     else {
-      if (a %in% labs) stop("add: '", a, "' is in the model already", call. = FALSE)
-      k <- .tv_kind(a)
+      g <- .tv_add_formula(f0, a, data, env); k <- attr(g, "tv_kind"); attr(g, "tv_kind") <- NULL
       if (k == "tt" && is.null(.sx_slot(fit, "tt"))) stop("add: tt() needs the function tt = of cox(); fit the model with tt = and add terms to it", call. = FALSE)
-      out[[length(out) + 1L]] <- mk(paste0("add ", a), k, if (k == "cluster") "design" else "model", .tv_add_formula(f0, a), has_w,
+      out[[length(out) + 1L]] <- mk(paste0("add ", a), k, if (k == "cluster") "design" else "model", g, has_w,
                                     if (k == "cluster") note_design else NA_character_)
     }
   }
@@ -209,7 +228,32 @@ SurvXTermValue <- S7::new_class("SurvXTermValue", package = "SurvX",
   suppressWarnings(eval(cl, e))
 }
 
+# The Cox, cause-specific Cox and Fine-Gray models without any covariate cannot be fitted by their functions; their (pseudo) log-likelihood is the one at
+# beta = 0 of the model as fitted, strata, offset and weights included
+.tv_null <- function(fit, formula) {
+  if (inherits(fit, "sx_tv_null") || S7::S7_inherits(fit, FrailtyFit)) return(NULL)
+  if (S7::S7_inherits(fit, CoxFit) || S7::S7_inherits(fit, FineGrayFit)) ll <- fit@loglik_null
+  else if (S7::S7_inherits(fit, CSCFit)) ll <- .sx_reduce("sum", vapply(fit@models, function(m) as.numeric(m$loglik_null), numeric(1)))
+  else return(NULL)
+  if (!identical(formula[[2L]], .tv_formula(fit)[[2L]])) return(NULL)                                            # another outcome (entry)
+  structure(list(ll = ll, nobs = .tv_lik(fit)$nobs, outcome = formula[[2L]], K = if (is.null(.sx_slot(fit, "status"))) 2L else max(fit@status)), class = "sx_tv_null")
+}
+.tv_only_design <- function(formula) all(vapply(.tv_terms(formula), .tv_kind, "") %in% c("strata", "cluster", "offset"))
+
+# its risks: the Kaplan-Meier or Aalen-Johansen estimate, the same for every subject
+.tv_marginal <- function(outcome, d, env) {
+  f <- stats::as.formula(call("~", outcome, 1), env = env)
+  e <- eval(outcome, d, env)
+  structure(list(curve = if (max(unclass(e)[, 2L]) > 1L) aj(f, d) else km(f, d)), class = "sx_tv_null")
+}
+predict.sx_tv_null <- function(object, newdata, times, cause = 1L, ...) {
+  p <- predict(object$curve, times = times)
+  v <- if (S7::S7_inherits(object$curve, KMFit)) .sx_ew("sub", 1, p$surv) else p[[paste0("cif.", cause)]]
+  matrix(v, nrow(newdata), length(times), byrow = TRUE)
+}
+
 .tv_lik <- function(fit) {
+  if (inherits(fit, "sx_tv_null")) return(list(ll = fit$ll, k = 0, nobs = fit$nobs))
   ll <- stats::logLik(fit)
   list(ll = as.numeric(ll), k = as.numeric(attr(ll, "df")), nobs = as.numeric(attr(ll, "nobs") %||% .sx_slot(fit, "nevent")))
 }
@@ -224,6 +268,7 @@ SurvXTermValue <- S7::new_class("SurvXTermValue", package = "SurvX",
     pv <- .sx_ew("mul", 2, .sx_pnorm(.sx_ew("neg", .sx_ew("abs", .sx_ew("div", as.numeric(b), as.numeric(se))))))
     data.frame(name = paste0(pre, names(b)), est = as.numeric(b), se = as.numeric(se), p = pv, stringsAsFactors = FALSE)
   }
+  if (inherits(fit, "sx_tv_null")) return(data.frame(name = character(), est = numeric(), se = numeric(), p = numeric(), stringsAsFactors = FALSE))
   b <- tryCatch(stats::coef(fit), error = function(e) NULL); v <- tryCatch(stats::vcov(fit), error = function(e) NULL)
   out <- if (is.list(b)) do.call(rbind, lapply(seq_along(b), function(k) one(b[[k]], if (is.list(v)) v[[k]] else NULL, paste0(names(b)[k] %||% paste0("cause", k), ": "))))
          else one(b, v)
@@ -260,7 +305,8 @@ SurvXTermValue <- S7::new_class("SurvXTermValue", package = "SurvX",
 #' @param fit a model fitted by \code{\link{cox}}, \code{\link{fg}}, \code{\link{csc}}, \code{\link{parsurv}},
 #'   \code{\link{directcif}} or with \code{frailty()}; or a named list of such models, which gives one block of rows for each. The model
 #'   must have been fitted with \code{data = }, and the data must still exist where \code{term_value()} is called: the formula is
-#'   changed through the call of the model.
+#'   changed through the call of the model. They are looked for there and then where the formula of the model was written; data that
+#'   were changed after the fit are refused.
 #'   Models that are refused, each with a message naming the class and what to use instead: penalised models
 #'   (\code{\link{fg_path}}: the penalty chooses the terms), cure models (two formulas; refit with the terms changed and compare with
 #'   \code{\link{compare_models}}), landmark models (\code{landmark()} and its super models: fitted to stacked data of several landmark
@@ -275,18 +321,20 @@ SurvXTermValue <- S7::new_class("SurvXTermValue", package = "SurvX",
 #' @param add \code{NULL} (default) adds nothing. Otherwise the terms to try, as text: \code{"z"}, \code{"x:z"}, \code{"strata(g)"},
 #'   \code{"frailty(g)"}, \code{"cluster(g)"}, \code{"ns(x, 3)"}. Delayed entry and case weights are given by the name of a column of the
 #'   data: \code{add = list("z", entry = "t0", weights = "w")}. With \code{drop = NULL} and \code{add} given, only the additions
-#'   are tried; with both given, each drop and each addition is its own row.
+#'   are tried; with both given, each drop and each addition is its own row. An element adds terms only; several terms in one
+#'   element (\code{"z + x:z"}) are tried together.
 #' @param measures \code{"auto"} (Brier score, integrated Brier score when there are two or more times, AUC and calibration) or
 #'   any of \code{"brier"}, \code{"ibs"}, \code{"auc"}, \code{"calibration"}, \code{"d"}, as in \code{\link{compare_models}}.
 #'   Only the Brier score, the integrated Brier score and the AUC have a paired difference.
 #' @param times the time horizons, in the time unit of the data, at which the prediction block is computed (positive numbers).
-#'   \code{NULL} (default): the quartiles of the event times of the model.
+#'   \code{NULL} (default): the quartiles of the event times of the model (of the first one of a list, for all).
 #' @param folds number of folds of the cross-validation of the prediction block (default 5; whole clusters are kept together for
 #'   clustered and frailty data). \code{0} gives the apparent values only: the model is judged on the data it was fitted to, which
 #'   always favours the larger model. One fold is refused.
 #' @param B number of bootstrap samples (subjects, or whole clusters) for an interval of the difference of the AIC of the model terms and for
 #'   the interval and p-value of the difference of every coefficient (default 0: none; it is the only inference offered for the
-#'   difference of a coefficient). Every sample refits the model and every change.
+#'   difference of a coefficient), otherwise at least 20. Every sample refits the model and every change; a cluster drawn twice
+#'   is two clusters.
 #' @param by the measure that names the reference of the paired differences, as in \code{\link{compare_models}} (\code{"brier"},
 #'   \code{"auc"} or \code{"ibs"}); by default the first of them that is computed.
 #' @param seed,rng random numbers of the folds and of the bootstrap, as in the other functions: \code{rng = "R"} (default) uses R's
@@ -324,7 +372,9 @@ SurvXTermValue <- S7::new_class("SurvXTermValue", package = "SurvX",
 #' the changes of the same measure and time. It exists for the Brier score, the AUC and the integrated Brier score; no test of a difference of
 #' calibration, D or R2_D is published, so that column is empty. A feature of the data design is not judged by prediction (the table says so),
 #' and a model that cannot be scored (delayed entry, for example) leaves the table empty with a note. A frailty model is scored for a new cluster
-#' (the marginal prediction), with folds of whole clusters.
+#' (the marginal prediction), with folds of whole clusters. A Cox, cause-specific Cox or Fine-Gray model without its last covariate has
+#' the likelihood of that model at \eqn{\beta = 0}{beta = 0} and is scored as the Kaplan-Meier or Aalen-Johansen estimate, the same risk for
+#' every subject.
 #'
 #' \strong{Table 3, coefficients (block \code{"inference"}).} Every coefficient of either model: estimate, standard error and Wald p-value of
 #' the model as fitted and of the model with the change, the difference of the estimates (base - new), and the difference divided by the
@@ -394,6 +444,11 @@ SurvXTermValue <- S7::new_class("SurvXTermValue", package = "SurvX",
 #'   \item{"the weights of the model have n values for m rows of data"}{the weights do not match the data frame (rows with missing
 #'     values were dropped in the fit): refit with complete data.}
 #'   \item{"add: tt() needs the function tt = of cox()"}{a time-dependent term can be added only to a model fitted with \code{tt =}.}
+#'   \item{"the call of the model gives another model now ..."}{the data frame was changed after the fit, so that the first model of
+#'     every comparison would not be \code{fit}: fit the model again.}
+#'   \item{"add: '...' removes ...", "... is part of the outcome", "... is not a column of the data"}{an element of \code{add} is a term, or
+#'     several joined by \code{+}, made of columns of the data other than the outcome.}
+#'   \item{"prediction: ..."}{a warning of \code{compare_models()}, for example times after the last observed time.}
 #'   \item{"change: one of ..."}{\code{print(x, change = )} was given a name that is not one of the changes.}
 #'   \item{"... cannot be used: ..."}{the object is not a regression model with a formula (a penalised model, a forest, a cure model).}
 #' }
@@ -439,7 +494,7 @@ SurvXTermValue <- S7::new_class("SurvXTermValue", package = "SurvX",
 #'   \code{level}, \code{n}. \code{plot(x, measure = )} and \code{autoplot(x, measure = )} draw the difference (base - new) of \code{"brier"},
 #'   \code{"auc"}, \code{"ibs"}, \code{"aic"} or \code{"bic"} for every model term, with the arguments \code{interval}, \code{reference},
 #'   \code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption} (default text, a string, or \code{NULL} to remove), \code{col}
-#'   and \code{lwd}.
+#'   and \code{lwd}; with several models the name of the model stands before each change.
 #'
 #' @references
 #' Wilks SS (1938). The large-sample distribution of the likelihood ratio for testing composite hypotheses. Annals of Mathematical
@@ -490,16 +545,21 @@ term_value <- function(fit, drop = NULL, add = NULL, measures = "auto", times = 
   if (!is.logical(prediction) || length(prediction) != 1L || is.na(prediction)) stop("prediction must be TRUE or FALSE", call. = FALSE)
   folds <- as.integer(folds); B <- as.integer(B)
   if (length(folds) != 1L || is.na(folds) || folds < 0L || folds == 1L) stop("folds must be 0 (apparent values only) or a whole number of at least 2", call. = FALSE)
-  if (length(B) != 1L || is.na(B) || B < 0L) stop("B must be a whole number, 0 or more", call. = FALSE)
+  if (length(B) != 1L || is.na(B) || B < 0L || (B > 0L && B < 20L)) stop("B must be 0 (no bootstrap) or a whole number of at least 20", call. = FALSE)
   if (!is.numeric(level) || length(level) != 1L || !(level > 0 && level < 1)) stop("level must be a number between 0 and 1", call. = FALSE)
   if (!is.null(drop) && (!is.character(drop) || anyNA(drop))) stop("drop: the terms to remove, as text", call. = FALSE)
+  if (!is.null(add) && !(is.character(add) || is.list(add) && !is.data.frame(add))) stop("add: every element is one term as text, such as \"z\" or \"strata(g)\"", call. = FALSE)
   if (!is.null(add) && !is.list(add)) add <- as.list(add)
   measures <- .sx_check_measures(measures, c("brier", "ibs", "auc", "calibration", "d", "threshold"), "term_value()")
   if ("threshold" %in% measures) stop("term_value(): measures = \"threshold\" needs cutoffs, which are not given here; use compare_models() for it", call. = FALSE)
   if (!is.null(times) && (!is.numeric(times) || !length(times) || anyNA(times) || any(times <= 0))) stop("times: give the time horizons as positive numbers", call. = FALSE)
   seed <- .resolve_seed(seed, rng, need = (prediction && isTRUE(folds >= 2L)) || B > 0L)
   for (nm in names(fit)) .tv_check_fit(fit[[nm]], if (length(fit) > 1L) nm)
-  parts <- lapply(names(fit), function(nm) .tv_one(fit[[nm]], nm, drop, add, measures, times, folds, B, by, seed, level, env, prediction))
+  parts <- list()
+  for (nm in names(fit)) {
+    parts[[length(parts) + 1L]] <- .tv_one(fit[[nm]], nm, drop, add, measures, times, folds, B, by, seed, level, env, prediction)
+    if (is.null(times)) times <- parts[[1L]]$times           # the horizons of the first model serve all, so that they can stand in one table
+  }
   bind <- function(what) {
     r <- Filter(Negate(is.null), lapply(parts, `[[`, what))
     if (length(r)) do.call(rbind, r)
@@ -514,23 +574,42 @@ term_value <- function(fit, drop = NULL, add = NULL, measures = "auto", times = 
 
 .tv_one <- function(fit, name, drop, add, measures, times, folds, B, by, seed, level, env, prediction) {
   cl0 <- fit@model_call
-  data <- tryCatch(eval(cl0$data, env), error = function(e) NULL)
-  if (!is.data.frame(data)) stop("term_value(): the data of the model ('", paste(deparse(cl0$data), collapse = ""), "') is not found; fit the model with data = a data frame that still exists", call. = FALSE)
   f0 <- .tv_formula(fit)
+  # the data are looked for where term_value() is called, then where the formula of the model was written
+  data <- tryCatch(eval(cl0$data, env), error = function(e) NULL)
+  if (!is.data.frame(data) && !is.null(environment(f0))) { env <- environment(f0); data <- tryCatch(eval(cl0$data, env), error = function(e) NULL) }
+  if (!is.data.frame(data)) stop("term_value(): the data of the model ('", paste(deparse(cl0$data), collapse = ""), "') is not found; fit the model with data = a data frame that still exists", call. = FALSE)
   w0 <- .sx_slot(fit, "weights")
   if (!is.null(w0)) {
+    # the fit holds the weights of the rows it used; those of all rows are in the call
+    given <- tryCatch(eval(cl0$weights, env), error = function(e) NULL)
+    if (is.numeric(given) && length(given) == nrow(data)) w0 <- given
     if (length(w0) != nrow(data)) stop("term_value(): the weights of the model have ", length(w0), " values for ", nrow(data), " rows of data; fit it with data free of missing values in the model variables", call. = FALSE)
     data$.tv_w <- as.double(w0)
   }
-  chg <- .tv_changes(fit, f0, drop, add, data)
+  chg <- .tv_changes(fit, f0, drop, add, data, env)
   # the same rows for every model: the complete cases of every variable that any of them uses
   vars <- unique(c(all.vars(f0), unlist(lapply(chg, function(c) all.vars(c$formula))), unlist(lapply(chg, function(c) if (is.character(c$w)) c$w))))
-  data <- data[stats::complete.cases(data[, intersect(vars, names(data)), drop = FALSE]), , drop = FALSE]
+  rows <- function(v) stats::complete.cases(data[, intersect(v, names(data)), drop = FALSE])
+  keep <- rows(vars); same_rows <- identical(keep, rows(all.vars(f0)))
+  data <- data[keep, , drop = FALSE]
   specs <- c(list(list(change = "as fitted", kind = "base", group = "base", formula = f0, w = !is.null(w0), note = NA_character_)), chg)
   notes <- character(0)
-  fits <- lapply(specs, function(s) tryCatch(.tv_fit(cl0, s$formula, s$w, data, env), error = function(e) structure(list(), why = conditionMessage(e))))
+  fit_one <- function(s) tryCatch(.tv_fit(cl0, s$formula, s$w, data, env), error = function(e) structure(list(), why = conditionMessage(e)))
+  first <- fit_one(specs[[1L]])
+  fits <- c(list(first), lapply(specs[-1L], function(s) {
+    null <- if (is.object(first) && identical(s$w, specs[[1L]]$w) && .tv_only_design(s$formula) && !s$kind %in% c("strata", "offset")) .tv_null(first, s$formula)
+    if (is.null(null)) fit_one(s) else null
+  }))
   bad <- vapply(fits, function(f) !is.object(f), logical(1))
   if (bad[1L]) stop("term_value(): the model could not be refitted to the complete cases: ", attr(fits[[1L]], "why"), call. = FALSE)
+  # the call of the model evaluated again must give the model: the data frame may have been changed since
+  if (same_rows) {
+    a <- .tv_lik(fit)$ll; b <- .tv_lik(first)$ll
+    if (!identical(as.numeric(fit@n), as.numeric(first@n)) || (is.finite(a) && is.finite(b) && .sx_ew("absdiff", a, b) > .sx_ew("mul", 1e-6, .sx_ew("add", 1, .sx_ew("abs", a)))))
+      stop("term_value(): the call of the model gives another model now (log-likelihood ", format(b, digits = 8), ", not ", format(a, digits = 8), "): '", paste(deparse(cl0$data), collapse = ""),
+           "' has changed since the fit; fit the model again", call. = FALSE)
+  }
   labs <- vapply(specs, `[[`, "", "change")
   why_bad <- vapply(fits, function(f) if (is.object(f)) NA_character_ else attr(f, "why"), "")
   for (i in which(bad)) notes <- c(notes, paste0(if (name != "model") paste0("[", name, "] "), labs[i], ": the model could not be fitted (", why_bad[i], ")"))
@@ -594,7 +673,7 @@ term_value <- function(fit, drop = NULL, add = NULL, measures = "auto", times = 
                     converged = NA, stringsAsFactors = FALSE)
     if (!is.object(f)) { r$test <- paste0("not fitted: ", why_bad[i]); return(r) }
     ln <- liks[[i]]
-    r$converged <- .scan_converged(f); r$nobs_new <- ln$nobs
+    r$converged <- inherits(f, "sx_tv_null") || .scan_converged(f); r$nobs_new <- ln$nobs
     if (s$group == "design") {
       r$loglik_new <- ln$ll; r$npar_new <- ln$k
       r$test <- "none: a feature of the data design, not a selection criterion"
@@ -612,11 +691,12 @@ term_value <- function(fit, drop = NULL, add = NULL, measures = "auto", times = 
       r$loglik_new <- ln$ll; r$npar_new <- ln$k
       small <- if (startsWith(s$change, "drop")) f else b; large <- if (startsWith(s$change, "drop")) b else f
       why <- tryCatch({
-        .anova_ok(small); .anova_ok(large)
-        if (isTRUE(.sx_slot(large, "robust")) || isTRUE(.sx_slot(small, "robust"))) stop("the variance is robust (clusters), and the likelihood-ratio test ignores it", call. = FALSE)
+        null <- inherits(small, "sx_tv_null")
+        suppressWarnings({ if (!null) .anova_ok(small); .anova_ok(large) })      # its warning about clusters is the reason given next
+        if (isTRUE(.sx_slot(large, "robust")) || (!null && isTRUE(.sx_slot(small, "robust")))) stop("the variance is robust (clusters), and the likelihood-ratio test ignores it", call. = FALSE)
         if (s$kind %in% c("strata", "offset")) stop(if (s$kind == "strata") "the partial likelihoods of a stratified and an unstratified model differ: judge strata() by the prediction block" else "an offset() is a coefficient fixed at 1: the models are not nested", call. = FALSE)
         if (!identical(lb$nobs, ln$nobs)) stop("the models use different numbers of events", call. = FALSE)
-        n <- .sx_nested(small, large); if (!is.null(n)) stop(n, call. = FALSE)
+        n <- if (!null) .sx_nested(small, large); if (!is.null(n)) stop(n, call. = FALSE)
         NA_character_
       }, error = function(e) sub("^anova: ", "", conditionMessage(e)), warning = function(w) NA_character_)
       if (is.na(why)) {
@@ -668,23 +748,31 @@ term_value <- function(fit, drop = NULL, add = NULL, measures = "auto", times = 
 
 # ---- block 2: prediction (the engine of compare_models()) ----
 .tv_prediction <- function(name, specs, fits, labs, cl0, data, env, measures, tms, cause, folds, by, seed) {
-  ok <- which(vapply(fits, is.object, logical(1)) & vapply(specs, `[[`, "", "group") != "design")      # design features are not judged by prediction
+  null <- vapply(fits, inherits, logical(1), "sx_tv_null")
+  # without covariates the risk is the Kaplan-Meier or Aalen-Johansen estimate, which knows no strata, offset or weights
+  mute <- null & (isTRUE(specs[[1L]]$w) | vapply(specs, function(s) any(vapply(.tv_terms(s$formula), .tv_kind, "") %in% c("strata", "offset")), logical(1)))
+  ok <- which(vapply(fits, is.object, logical(1)) & !mute & vapply(specs, `[[`, "", "group") != "design")      # design features are not judged by prediction
   if (length(ok) < 2L) return(list(table = NULL, cmp = NULL, notes = character(0)))
   wnote <- if (isTRUE(specs[[1L]]$w)) paste0(if (name != "model") paste0("[", name, "] "), "the prediction measures are computed without the case weights")
   full <- fits
   mkfun <- function(i) {
     s <- specs[[i]]
+    if (inherits(full[[i]], "sx_tv_null")) return(function(formula, d) .tv_marginal(full[[i]]$outcome, d, env))
     function(formula, d) if (nrow(d) == nrow(data) && is.object(full[[i]])) full[[i]] else .tv_fit(cl0, s$formula, s$w, d, env)
   }
+  wnote <- c(wnote, if (any(mute)) paste0(if (name != "model") paste0("[", name, "] "), labs[mute], ": no measures of prediction, because the model has no covariate left and its strata, offset or weights do not enter a Kaplan-Meier estimate"))
   models <- stats::setNames(lapply(ok, mkfun), labs[ok])
   f0 <- specs[[1L]]$formula
   # folds of whole clusters when a change brings in a frailty() term
   if (is.null(.tv_cluster_term(f0))) for (i in ok[-1L]) { g <- .tv_cluster_term(specs[[i]]$formula, "frailty"); if (!is.null(g)) { f0 <- specs[[i]]$formula; break } }
   m <- if (identical(measures, "auto")) c("brier", if (length(tms) > 1L) "ibs", "auc", "calibration") else setdiff(measures, if (length(tms) < 2L) "ibs")
-  res <- tryCatch(suppressWarnings(compare_models(f0, data, models = models, times = tms, cause = cause, folds = folds, seed = seed, measures = m,
-                                                   by = by %||% NULL)),
+  said <- character()                                          # a time beyond the follow-up or a model that is left out: shown with the notes
+  res <- tryCatch(withCallingHandlers(compare_models(f0, data, models = models, times = tms, cause = cause, folds = folds, seed = seed, rng = if (.seed_core(seed)) "core" else "R",
+                                                     measures = m, by = by),
+                                      warning = function(w) { said <<- c(said, conditionMessage(w)); invokeRestart("muffleWarning") }),
                   error = function(e) conditionMessage(e))
   if (is.character(res)) return(list(table = NULL, cmp = NULL, notes = paste0(if (name != "model") paste0("[", name, "] "), "prediction block not computed: ", res)))
+  if (length(said)) wnote <- c(wnote, paste0(if (name != "model") paste0("[", name, "] "), "prediction: ", unique(said)))
   dif <- tryCatch(as.data.frame(res, what = "differences"), error = function(e) NULL)
   tab <- NULL
   if (!is.null(dif)) {
@@ -700,7 +788,7 @@ term_value <- function(fit, drop = NULL, add = NULL, measures = "auto", times = 
     tab <- d[, c("base", "change", "data", "measure", "time", "difference", "se", "p", "p_holm")]
     row.names(tab) <- NULL
   }
-  list(table = tab, cmp = res, notes = wnote)
+  list(table = tab, cmp = res, notes = as.character(wnote))
 }
 
 .tv_cluster_term <- function(f, kind = c("any", "frailty", "cluster")) {
@@ -712,21 +800,25 @@ term_value <- function(fit, drop = NULL, add = NULL, measures = "auto", times = 
 
 # ---- bootstrap of the change of the AIC ----
 .tv_bootstrap <- function(name, specs, labs, cl0, data, env, fits, B, seed, level, f0) {
+  # whole clusters are drawn when the model, or a change, has frailty() or cluster()
   cv <- .tv_cluster_term(f0)
-  cluster <- if (!is.null(cv)) data[[sub("\\)$", "", sub("^(frailty|cluster)\\(", "", cv))]]
+  if (is.null(cv)) for (s in specs[-1L]) if (!is.null(cv <- .tv_cluster_term(s$formula))) break
+  of <- if (!is.null(cv)) str2lang(cv)[[2L]]
+  cluster <- if (!is.null(cv)) eval(of, data, env)
   ids <- unique(cluster %||% seq_len(nrow(data)))
   rows_of <- if (is.null(cluster)) as.list(seq_len(nrow(data))) else split(seq_len(nrow(data)), match(cluster, ids))
-  fv <- if (!is.null(cv) && .tv_kind(cv) == "frailty") sub("\\)$", "", sub("^frailty\\(", "", cv))
+  # a cluster drawn twice is two clusters: the variable of frailty() and cluster() is a column with the number of the draw
+  if (!is.null(cv)) specs <- lapply(specs, function(s) { s$formula <- .tv_swap(.tv_swap(s$formula, call("frailty", of), quote(frailty(.tv_c))), call("cluster", of), quote(cluster(.tv_c))); s })
   draws <- .sx_resample(length(rows_of), B, seed)
   idx <- seq_along(specs)[-1L]
   res <- lapply(seq_len(B), function(b) {
     rows <- unlist(rows_of[draws[b, ]], use.names = FALSE)
     db <- data[rows, , drop = FALSE]
-    if (!is.null(fv) && fv %in% names(db)) db[[fv]] <- rep(seq_len(ncol(draws)), lengths(rows_of[draws[b, ]]))
+    if (!is.null(cv)) db$.tv_c <- rep(seq_len(ncol(draws)), lengths(rows_of[draws[b, ]]))
     tryCatch({
       fb <- .tv_fit(cl0, specs[[1L]]$formula, specs[[1L]]$w, db, env); cbase <- .tv_coefs(fb)
       lapply(idx, function(i) {
-        fi <- tryCatch(.tv_fit(cl0, specs[[i]]$formula, specs[[i]]$w, db, env), error = function(e) NULL)
+        fi <- if (inherits(fits[[i]], "sx_tv_null")) .tv_null(fb, specs[[i]]$formula) else tryCatch(.tv_fit(cl0, specs[[i]]$formula, specs[[i]]$w, db, env), error = function(e) NULL)
         if (is.null(fi)) return(NULL)
         cn <- .tv_coefs(fi); sh <- intersect(cbase$name, cn$name)
         list(aic = .tv_ic_change(specs[[i]], .tv_pair(specs[[i]], fb, fi))[1L],
@@ -878,7 +970,7 @@ S7::method(print, SurvXTermValue) <- function(x, change = NULL, ...) {
   op <- options(width = max(getOption("width"), 110L)); on.exit(options(op))
   keys <- unique(x@changes[, c("base", "change")])
   if (!is.null(change)) {
-    sel <- if (is.numeric(change)) seq_len(nrow(keys))[change] else which(keys$change %in% change)
+    sel <- if (is.numeric(change)) if (all(change %in% seq_len(nrow(keys)))) change else NA else which(keys$change %in% change)
     if (!length(sel) || anyNA(sel) || (is.character(change) && !all(change %in% keys$change)))
       stop("change: one of ", paste0("\"", unique(keys$change), "\"", collapse = ", "), " (or its number)", call. = FALSE)
     detail <- keys[sel, , drop = FALSE]
@@ -957,7 +1049,8 @@ local({
     p <- p[p$data == dat & p$measure == measure, , drop = FALSE]
     if (!nrow(p)) stop("plot: measure = \"", measure, "\" was not computed; give it in measures =", call. = FALSE)
     tm <- if (measure == "ibs") NA_real_ else if (is.null(time)) p$time[1L] else time
-    if (!is.na(tm)) { p <- p[!is.na(p$time) & p$time == tm, , drop = FALSE]; if (!nrow(p)) stop("plot: time = ", tm, " is not one of the times: ", paste(format(x@times), collapse = ", "), call. = FALSE) }
+    # a time given as the result of an operation is the time of the table up to rounding
+    if (!is.na(tm)) { p <- p[!is.na(p$time) & vapply(p$time, function(v) isTRUE(all.equal(v, tm)), logical(1)), , drop = FALSE]; if (!nrow(p)) stop("plot: time = ", format(tm), " is not one of the times: ", paste(format(x@times), collapse = ", "), call. = FALSE) }
     z <- .sx_qnorm(.sx_ew("add", 0.5, .sx_ew("div", x@level, 2)))
     est <- p$difference; lo <- .sx_ew("sub", p$difference, .sx_ew("mul", z, p$se)); hi <- .sx_ew("add", p$difference, .sx_ew("mul", z, p$se))
     lab <- p$change; base <- p$base
@@ -968,6 +1061,7 @@ local({
     cap0 <- paste0("base - new. ", if (measure == "auc") "Positive: the model with the change has the lower AUC (worse). " else "Positive: the model with the change has the lower score (better). ", "n = ", x@n, ".")
   }
   lb <- .sx_override(lb, title, subtitle, xlab, ylab)
+  if (length(x@bases) > 1L) lab <- paste0("[", base, "] ", lab)
   list(lb = lb, caption = if (inherits(caption, "sx_auto")) cap0 else caption, est = est, lo = lo, hi = hi, lab = lab, base = base)
 }
 
@@ -1001,11 +1095,13 @@ S7::method(plot, SurvXTermValue) <- function(x, measure = "brier", time = NULL, 
 S7::method(autoplot, SurvXTermValue) <- function(object, measure = "brier", time = NULL, interval = TRUE, reference = TRUE, title = .sx_auto, subtitle = .sx_auto,
                                                  xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, col = NULL, lwd = 0.8, ...) {
   if (!requireNamespace("ggplot2", quietly = TRUE)) stop("autoplot() needs the ggplot2 package", call. = FALSE)
+  .sx_check_args()
   p <- .tv_plot_data(object, measure, time, title, subtitle, xlab, ylab, caption)
   d <- data.frame(change = factor(p$lab, levels = rev(unique(p$lab))), est = p$est, lo = p$lo, hi = p$hi)
+  col <- rep_len(col %||% .okabe_ito[1L], nrow(d))
   g <- ggplot2::ggplot(d, ggplot2::aes(x = .data$est, y = .data$change))
   if (reference) g <- g + ggplot2::geom_vline(xintercept = 0, colour = "grey55", linetype = 3)
-  if (interval && any(is.finite(d$lo))) g <- g + ggplot2::geom_errorbarh(ggplot2::aes(xmin = .data$lo, xmax = .data$hi), height = 0.2, linewidth = lwd, colour = (col %||% .okabe_ito[1L])[1L], na.rm = TRUE)
-  g + ggplot2::geom_point(size = 2.2, colour = (col %||% .okabe_ito[1L])[1L]) +
+  if (interval && any(is.finite(d$lo))) g <- g + ggplot2::geom_errorbarh(ggplot2::aes(xmin = .data$lo, xmax = .data$hi), height = 0.2, linewidth = lwd, colour = col, na.rm = TRUE)
+  g + ggplot2::geom_point(size = 2.2, colour = col) +
     ggplot2::labs(x = p$lb$xlab, y = p$lb$ylab, title = p$lb$title, subtitle = p$lb$sub, caption = p$caption) + ggplot2::theme_classic(base_size = 11)
 }

@@ -36,7 +36,8 @@ inline std::size_t draw_index(std::uint64_t& s, std::size_t n) {
     const std::size_t j = v > 0 ? static_cast<std::size_t>(v) : 0;
     return j < n ? j : n - 1;
   }
-  return static_cast<std::size_t>(splitmix64(s) % static_cast<std::uint64_t>(n));
+  const std::uint64_t u = splitmix64(s), m = static_cast<std::uint64_t>(n);
+  return static_cast<std::size_t>((m & (m - 1)) == 0 ? u & (m - 1) : u % m);      // the same remainder without a division for a power of two
 }
 
 // a random permutation of 0..n-1 by the algorithm of R's sample(n): with R's source installed,

@@ -12,6 +12,7 @@ hazard_plot(
   level = 0.95,
   times = NULL,
   col = NULL,
+  lty = NULL,
   lwd = 2,
   title = NULL,
   subtitle = .sx_auto,
@@ -27,31 +28,34 @@ hazard_plot(
 }
 \arguments{
 \item{x}{a model fitted by \code{\link{parsurv}} or by \code{\link{csc}} with a parametric
-baseline, or a named list of such models fitted to the same data.}
+baseline, or a list of such models with the same event types, fitted to the same data. The names of the list are the names of the
+curves; a model without a name is called by its distribution.}
 
 \item{newdata}{data frame of covariate values, one curve per row; default typical values (mean of
 numeric covariates, most frequent level of categorical covariates). A model with an offset
 (\code{offset()}, or \code{cause_offset} of \code{\link{csc}}) needs the offset variables in
-\code{newdata}; the typical values have each offset at its sample mean.}
+\code{newdata}; the typical values have each offset at its sample mean. Rows with missing values are refused.}
 
-\item{type}{\code{"hazard"}, \code{"cumhaz"} or \code{"survival"}.}
+\item{type}{\code{"hazard"}, \code{"cumhaz"} or \code{"survival"} (with several causes the probability of no event of any cause).}
 
-\item{cause}{causes to show (cause-specific models); default all.}
+\item{cause}{causes to show (cause-specific models); default all. Not used with \code{type = "survival"}.}
 
-\item{reference}{overlay the non-parametric estimate of all subjects. It is a fair check of the
-fitted curve at typical covariate values or without covariates.}
+\item{reference}{overlay the non-parametric estimate of all subjects of the first model, computed without case weights. It is a
+fair check of the fitted curve without covariates, and an approximate one at typical covariate values. Interval-censored data have
+the Turnbull estimate, and none for \code{type = "hazard"}.}
 
 \item{conf.int}{draw pointwise confidence bands.}
 
 \item{level}{confidence level.}
 
-\item{times}{time grid; default 201 points up to the largest observed time.}
+\item{times}{time grid, at least two different times; default 201 points up to the largest observed time.}
 
-\item{col, lwd}{colours and line width of the models.}
+\item{col, lty, lwd}{colours, line types and line width of the models; colours and types are recycled. When not given, every curve has a
+colour and a line type of its own; the non-parametric estimate is grey and dashed.}
 
 \item{title, subtitle, xlab, ylab, caption}{the texts of the figure: the package text when not given (no title; the subtitle names
 the quantity and the intervals), a string to replace it, \code{NULL} to remove it. \code{caption} is a note under the
-figure (none by default). With several causes the texts belong to the first panel.}
+figure (none by default). With several causes the texts and the legend belong to the whole figure.}
 
 \item{main}{earlier name of \code{title}.}
 
@@ -80,8 +84,8 @@ several distributions are to be compared visually.
 }
 \section{Interpreting the plot}{
 
-The fitted curve should run inside the confidence band of the non-parametric estimate over the
-range where many subjects are at risk. Systematic departures (a fitted monotone hazard where the
+The non-parametric curve (dashed, grey) should run close to the fitted curve, inside its confidence band for most of the
+range where many subjects are at risk; the bands belong to the fitted models. Systematic departures (a fitted monotone hazard where the
 non-parametric one rises and falls, for example) suggest another distribution: try a log-normal
 or log-logistic, or the flexible \code{"rp"} spline, and compare them with \code{AIC()}. Departures
 in the far tail, where few subjects remain, matter less.

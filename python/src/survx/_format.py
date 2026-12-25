@@ -75,6 +75,10 @@ def as_character_num(x):
     x = float(x)
     if math.isnan(x):
         return "NA"
+    if 1e-3 <= abs(x) < 1e5:                         # never scientific in this range; the shortest decimals, when there are at most 15 digits
+        s = repr(x)
+        if len(s) <= 16:
+            return s.removesuffix(".0")
     return format_real([x], digits=15, trim=True)[0]
 
 
@@ -140,7 +144,7 @@ def format_column(col, digits=DIGITS):
 
 
 def print_frame(names, columns, rownames, width=WIDTH, digits=DIGITS):
-    """print() of a data frame: right-justified columns, left-justified row names, wrapped to the width."""
+    """print() of a data frame: right-justified columns, left-justified row names, wrapped before a line would reach the width."""
     n = len(rownames)
     if not names:
         return f"data frame with 0 columns and {n} rows"
@@ -151,7 +155,7 @@ def print_frame(names, columns, rownames, width=WIDTH, digits=DIGITS):
     rw = max(len(r) for r in rownames)
     blocks, cur, used = [], [], rw
     for j, w in enumerate(widths):
-        if cur and used + 1 + w > width:
+        if cur and used + 1 + w >= width:
             blocks.append(cur); cur, used = [], rw
         cur.append(j); used += 1 + w
     blocks.append(cur)

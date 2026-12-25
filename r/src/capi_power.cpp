@@ -464,7 +464,7 @@ int sc_ad_cef(int test, int n, const double* p1, double alpha1, double alpha0, d
     if (p1[i] <= alpha1) a = 1.0;
     else if (p1[i] > alpha0) a = 0.0;
     else if (test == 0) a = std::min(1.0, std::pow(crit / p1[i], 1.0 / w));
-    else if (test == 1) a = 1.0 - pnorm_std((crit - w * qnorm_p(1.0 - p1[i])) / std::sqrt(1.0 - w * w));
+    else if (test == 1) a = pnorm_up((crit - w * qnorm_up(p1[i])) / std::sqrt(1.0 - w * w));
     else a = ad::cef_circular(p1[i], alpha1, alpha0);
     out[i] = a;
   }

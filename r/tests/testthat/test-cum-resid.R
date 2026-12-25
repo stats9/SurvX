@@ -143,7 +143,7 @@ test_that("entry times, weights and clusters work for the residual processes; a 
   pdf(NULL); on.exit(dev.off())
   r1 <- cum_resid_test(f1, type = "covariate", B = 100, seed = 1, rng = "core", max_grid = 20L)
   expect_silent(plot(r1)); expect_silent(plot(r1, term = "z", cause = 1))
-  expect_error(plot(r1, term = "nope"), "no process")
+  expect_error(plot(r1, term = "nope"), "no coefficient or process.*terms: z")
   expect_silent(plot(cum_resid_test(f1, type = "link", B = 100, seed = 1, rng = "core", max_grid = 20L)))
   expect_silent(plot(cum_resid_test(f1, type = "omnibus", B = 100, seed = 1, rng = "core", max_grid = 20L, max_grid_t = 5L)))
   # a quadratic effect fitted as linear
@@ -193,11 +193,16 @@ test_that("weighted estimator: the observed score process is the score of the we
     U <- function(s) tau * expm1(rho * s) / rho
     sum(R$w * ((R$status == 1L & R$stop <= t) * log(exp(eta) * tau * exp(rho * R$stop)) - exp(eta) * (U(pmin(R$stop, t)) - U(pmin(R$start, t)))))
   }
+  # efficient score of beta: the projection on the score of the baseline removed (ADR-040), H from second differences
   num <- function(t) vapply(1:3, function(j) { h <- 1e-6; e <- numeric(3); e[j] <- h; (ll(th + e, t) - ll(th - e, t)) / (2 * h) }, 0)
   r <- cum_resid_test(fit, type = "time", B = 100, seed = 1, rng = "core", max_grid = 6L, nkeep = 0L)
   raw <- sweep(r@observed, 2, r@sd, "/")
   ref <- t(sapply(r@grid, num))
-  expect_lt(max(abs(raw - ref)) / max(abs(raw)), 1e-6)
+  he <- function(a, b) { h <- 1e-4; ea <- eb <- numeric(3); ea[a] <- h; eb[b] <- h
+    -(ll(th + ea + eb, tmax) - ll(th + ea - eb, tmax) - ll(th - ea + eb, tmax) + ll(th - ea - eb, tmax)) / (4 * h^2) }
+  H <- outer(1:3, 1:3, Vectorize(he))
+  ref[, 3] <- ref[, 3] - ref[, 1:2] %*% solve(H[1:2, 1:2], H[1:2, 3])
+  expect_lt(max(abs(raw - ref)) / max(abs(raw)), 1e-5)
   rc <- cum_resid_test(fit, type = "covariate", B = 100, seed = 1, rng = "core")
   rec <- rc@observed[[1L]]
   qi <- vapply(seq_len(n), function(i) {
@@ -233,4 +238,30 @@ test_that("weighted estimator: entry, censoring models, groups, weights and clus
   fq <- suppressWarnings(directcif(Event(time, status) ~ x + z, dq, baseline = "gompertz", link = "PH", estimation = "weighted"))
   rq <- cum_resid_test(fq, type = "covariate", B = 300, seed = 5, rng = "core", max_grid = 30L)
   expect_lt(rq@table$p[rq@table$term == "x"], 0.05)
+})
+
+test_that("origin and unit of the covariates and the unit of time change no result (ADR-040)", {
+  d <- sim_dc_joint(300, al = c(0, 0))
+  forms <- list(d, transform(d, z = z + 1e4), transform(d, z = z * 1e6 - 3), transform(d, time = time * 1e6))
+  for (est in c("joint", "weighted")) for (ty in c("time", "covariate", "link", "omnibus")) {
+    r <- lapply(forms, function(D) cum_resid_test(directcif(Event(time, status) ~ x + z, D, link = "PH", estimation = est), type = ty, B = 100,
+                                                  seed = 2, rng = "core", max_grid = 15L, max_grid_t = 5L))
+    for (k in 2:4) {
+      expect_equal(r[[k]]@table$p, r[[1L]]@table$p)
+      expect_equal(r[[k]]@table$stat, r[[1L]]@table$stat, tolerance = 1e-5)
+    }
+  }
+})
+
+test_that("figures: a single kept path, no path, and causes or terms that were not tested", {
+  d <- sim_dc_joint(300, al = c(0, 0))
+  fit <- directcif(Event(time, status) ~ x + z, data = d, link = "PH")
+  pdf(NULL); on.exit(dev.off())
+  for (k in 0:1) for (ty in c("time", "covariate")) {
+    r <- cum_resid_test(fit, type = ty, B = 100, seed = 1, rng = "core", max_grid = 15L, nkeep = k)
+    expect_silent(plot(r))
+    if (requireNamespace("ggplot2", quietly = TRUE)) expect_silent(ggplot2::ggplot_build(ggplot2::autoplot(r)))
+  }
+  expect_error(plot(r, cause = c(1, 9)), "cause 9 was not tested; causes: 1, 2")
+  expect_error(plot(r, term = c("z", "zz")), "zz; terms: z")
 })

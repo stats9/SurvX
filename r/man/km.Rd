@@ -35,7 +35,7 @@ or \code{c(from, to)}.}
 }
 \value{
 An S7 object of class \code{KMFit}. Slots: \code{curves} (a list with one data frame per group,
-columns \code{time}, \code{n.risk}, \code{n.event}, \code{surv}, \code{se} (of \eqn{\log S}),
+columns \code{time}, \code{n.risk}, \code{n.event}, \code{surv}, \code{se} (standard error of \code{surv}),
 \code{lower}, \code{upper}), \code{counts} (per group: \code{n}, \code{events}, \code{median} with
 \code{median.lower} and \code{median.upper}), \code{test} (the log-rank test) and \code{level}.
 
@@ -45,9 +45,9 @@ Methods:
   \code{summary(fit, times = c(1, 3, 5))} \tab survival with intervals at chosen times \cr
   \code{predict(fit, times = c(1, 3, 5))} \tab the same values as a data frame, one block per group \cr
   \code{plot(fit, ...)} \tab survival curves with a risk table; arguments \code{conf.int},
-    \code{risk.table}, \code{median}, \code{mark.times}, \code{percent}, \code{censor.marks}, \code{legend}, \code{labels}, \code{col},
+    \code{risk.table}, \code{median}, \code{mark.times}, \code{percent}, \code{censor.marks}, \code{band} (the simultaneous band of \code{band =} as dotted lines), \code{legend}, \code{labels}, \code{col},
     \code{lty}, \code{lwd}, \code{xlim} and the usual graphical ones (see \code{\link{SurvX-methods}}); every text (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}) is the package text when not given, a string to replace it or \code{NULL} to remove it (\code{main} is the
-    earlier name of \code{title}); the legend sits above the panel and every layer can be switched off \cr
+    earlier name of \code{title}); every curve ends at the last observed time of its group, with a cross at every censored time; the legend sits above the panel and every layer can be switched off \cr
   \code{as.data.frame(fit)} \tab all curves in one data frame with a \code{group} column \cr
 }
 }
@@ -79,6 +79,8 @@ default of \code{survival::survfit}.
 \subsection{Median survival}{
 The median is the first time at which \eqn{\hat S(t) \le 0.5}; its confidence limits are the first
 times at which the lower and upper limits of the curve reach 0.5 (Brookmeyer and Crowley 1982).
+A curve that differs from 0.5 only by rounding has reached 0.5. When it stays at exactly 0.5 for a while, the median is the
+beginning of that interval; \code{survival::survfit} gives its midpoint.
 When the curve does not fall to 0.5 during follow-up, the median is \code{NA}: report the
 survival at fixed times instead.
 }
@@ -149,7 +151,7 @@ curves is not adjusted for covariates; use \code{\link{adjusted_risk}} for that.
 In the validation suite of the package (\url{https://github.com/stats9/SurvX}, directory
 \code{validation}), on 81 data sets: survival at the event times and Greenwood standard errors
 agree with \code{survival::survfit} to \eqn{4 \times 10^{-16}}, medians and their confidence limits
-exactly. In a Monte Carlo study (1000 replications, \eqn{n} = 200 to 1000) the 95\% intervals
+exactly, apart from a curve that stays at exactly 0.5 (see the details). In a Monte Carlo study (1000 replications, \eqn{n} = 200 to 1000) the 95\% intervals
 covered 93.7 to 96.1\%. The simultaneous band (\code{band}) is the band of \code{aj()} for one event type (equal to one
 minus it, to \eqn{10^{-12}}, in the tests; coverage under \code{\link{aj}}). Against \code{km.ci::km.ci} (log-transformed equal-precision and Hall-Wellner bands with an
 analytic quantile; another transformation, so not equal) on 300 subjects the bands differ by at most 0.004 where the survival

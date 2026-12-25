@@ -422,13 +422,13 @@ S7::method(as.data.frame, TurnbullFit) <- function(x, row.names = NULL, optional
          test = if (is.null(x@test)) NULL else cbind(x@test$table, statistic = x@test$statistic, df = x@test$df, p.value = x@test$p.value))
 }
 
-S7::method(plot, TurnbullFit) <- function(x, conf.int = !is.null(x@boot), col = NULL, lwd = 2, lty = 1, legend = TRUE,
+S7::method(plot, TurnbullFit) <- function(x, conf.int = !is.null(x@boot), col = NULL, lwd = 2, lty = NULL, legend = TRUE,
                                           title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, main = NULL, xlim = NULL, ylim = c(0, 1), ...) {
   .sx_check_args()
   if (is.null(title) || inherits(title, "sx_auto")) { if (!is.null(main)) title <- main }       # `main` is the earlier name of `title`
   G <- length(x@groups)
   col <- rep_len(col %||% .okabe_ito, G)
-  lty <- rep_len(lty, G)
+  lty <- .sx_lty(G, lty)
   st <- lapply(x@fits, .tb_steps)
   xr <- xlim %||% c(0, max(unlist(lapply(st, `[[`, "time"))))
   lb <- .sx_text_set(list(title = NULL, sub = paste0("Turnbull estimate of the survival function (interval-censored data)", if (isTRUE(conf.int) && !is.null(x@boot)) ", bootstrap band" else ""),

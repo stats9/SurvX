@@ -29,6 +29,7 @@
 
 #include "compare.hpp"
 #include "summaries.hpp"
+#include "sorting.hpp"
 
 namespace survcore {
 
@@ -48,10 +49,10 @@ inline Group make_group(const std::vector<double>& time, const std::vector<int>&
   const std::size_t n = time.size();
   g.has_entry = entry != nullptr;
   g.tim = time; std::sort(g.tim.begin(), g.tim.end());
-  if (entry) { g.ent = *entry; std::sort(g.ent.begin(), g.ent.end()); }
+  if (entry) { g.ent = *entry; sort_values(g.ent); }
   std::vector<std::size_t> ord(n);
   for (std::size_t i = 0; i < n; ++i) ord[i] = i;
-  std::stable_sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
+  stable_order(ord, time);
   double S = 1.0, F = 0.0, left = 0.0;
   std::size_t ne = 0;
   for (std::size_t i = 0; i < n;) {

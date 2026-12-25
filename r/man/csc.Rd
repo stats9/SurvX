@@ -46,11 +46,11 @@ distribution per cause, for example \code{c("weibull", "gompertz")}. Cox and par
 baselines cannot be mixed.}
 
 \item{scale}{parametric baselines: \code{"PH"} or \code{"AFT"}, one value or one per cause;
-default as in \code{\link{parsurv}}.}
+default as in \code{\link{parsurv}}. No effect with \code{baseline = "cox"}, but another word is refused.}
 
 \item{df, knots, cuts}{spline (\code{"rp"}) and piecewise exponential (\code{"pwexp"})
 baselines, as in \code{\link{parsurv}}; by default knots and cut points are chosen from the
-events of each cause.}
+events of each cause. Knots and cut points that are given hold for every cause; a list with one vector per cause is refused.}
 
 \item{max_iter, tol}{iteration limit and convergence tolerance.}
 
@@ -172,13 +172,19 @@ A sentence for a report: \emph{"Treatment reduced the rate of relapse (cause-spe
   \item{\code{baseline: 'cox' cannot be mixed with parametric distributions}}{choose all Cox or all
     parametric baselines.}
   \item{\code{at least one covariate is needed}}{for no covariates use \code{\link{aj}}.}
+  \item{\code{cause k: no events of this cause in the data}}{the causes are numbered 1, 2, ... up to the largest status, and one of
+    them does not occur; number the causes of the data without a gap.}
+  \item{\code{anova: model 1 is not nested in model 2}}{the models differ in the outcome, \code{cause_offset}, strata, ties, scale or
+    the knots of a cause; compare such models with \code{AIC()}. With a robust variance \code{anova} warns that the likelihood-ratio
+    test ignores the clusters.}
   \item{\code{newdata must contain the variables of the offset of cause k (...)}}{a model with
     \code{offset()} or \code{cause_offset} predicts only for new rows that have every offset variable;
     an offset is never taken as 0 silently.}
   \item{\code{newdata does not have the strata variable(s)} / \code{newdata has strata that are not in the data}}{a
     stratified model predicts only for strata it was fitted to; give the strata variables in \code{newdata}.}
   \item{\code{a linear combination of the other covariates and strata}}{a covariate that is constant within
-    the strata (or equal to a stratum indicator) cannot be estimated next to them; remove one of the two.}
+    the strata (or equal to a stratum indicator) cannot be estimated next to them; the whole model is refused, with the Cox and
+    the parametric baselines. Remove the covariate, or the \code{strata()} term.}
   \item{\code{cumulative incidence: ... were limited to 1}}{the Cox models give a hazard increment so large that the
     incidences of the causes together would pass 1; this happens where very few subjects are at risk (the latest event
     times, or the first ones with delayed entry), for subjects with a high predicted risk. The increment is cut so that

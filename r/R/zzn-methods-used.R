@@ -1,4 +1,4 @@
-# methods_used() (R9 step S7): the record of what was run, read from the slot `settings` that every fit and result keeps.
+# methods_used(): the record of what was run, read from the slot `settings` that every fit and result keeps.
 # Layout and bookkeeping only, no statistics (no literature source needed, project rule 10(d)); the sources of the methods are
 # those of sx_references(fit). Design: docs/R9_S7_DESIGN.md.
 

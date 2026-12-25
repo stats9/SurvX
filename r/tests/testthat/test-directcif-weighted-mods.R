@@ -123,3 +123,36 @@ test_that("weighted fits with modifiers work with the functions that take a dire
     expect_true(length(capture.output(sx_references(f))) > 5L)
   }
 })
+
+test_that("the weights end with the last observation of the censoring group: log-likelihood and standard errors", {
+  set.seed(21); n <- 90
+  d <- data.frame(x = rnorm(n), g = rep(1:3, length.out = n), w = rep(c(1, 0.7, 1.9, 1.3), length.out = n))
+  t1 <- rexp(n, 0.2 * exp(0.5 * d$x)); t2 <- rexp(n, 0.15); cs <- runif(n, 1, c(6, 10, 14)[d$g])
+  d$time <- pmin(t1, t2, cs); d$status <- ifelse(d$time == cs, 0L, ifelse(t1 < t2, 1L, 2L))
+  d <- d[!(d$g == 1 & d$time > max(d$time[d$g == 1 & d$status > 0])), ]; n <- nrow(d)          # the last observation of group 1 is an event
+  last <- tapply(d$time, d$g, max)
+  expect_lt(last[["1"]], max(d$time[d$status == 1]))
+  for (cox in c(FALSE, TRUE)) {
+    f <- if (cox) directcif(Event(time, status) ~ x, d, estimation = "weighted", weights = d$w, censoring_strata = ~ g, censoring = ~ x)
+         else directcif(Event(time, status) ~ x, d, estimation = "weighted", weights = d$w, censoring_strata = ~ g)
+    m <- if (cox) survival::coxph(survival::Surv(time, status == 0) ~ x + strata(g), d, weights = d$w, ties = "breslow", control = survival::coxph.control(eps = 1e-14))
+    G <- function(i, t, left) {                          # censoring distribution of the group of subject i, failures before censorings
+      own <- d$g == d$g[i]; ct <- sort(unique(d$time[own & d$status == 0])); ct <- if (left) ct[ct < t] else ct[ct <= t]
+      risk <- if (cox) d$w * exp(coef(m) * d$x) else d$w
+      a <- vapply(ct, function(c) sum(d$w[own & d$status == 0 & d$time == c]) / sum(risk[own & (d$time > c | (d$time == c & (cox | d$status == 0)))]), 0)
+      if (cox) exp(-exp(coef(m) * d$x[i]) * sum(a)) else prod(1 - a)
+    }
+    F1 <- function(i, t) as.vector(predict(f, d[i, ], times = t))
+    ll <- 0
+    for (i in seq_len(n)) {
+      t <- d$time[i]; h <- 1e-4
+      ll <- ll + d$w[i] * switch(d$status[i] + 1L, log(1 - F1(i, t)), log((8 * (F1(i, t + h) - F1(i, t - h)) - (F1(i, t + 2 * h) - F1(i, t - 2 * h))) / (12 * h)), {
+        end <- last[[as.character(d$g[i])]]
+        ct <- sort(unique(d$time[d$g == d$g[i] & d$status == 0 & d$time >= t & d$time < end])); c0 <- c(ct, end)
+        mass <- c(vapply(ct, function(c) G(i, c, TRUE) - G(i, c, FALSE), 0), G(i, end, TRUE)) / G(i, t, TRUE)
+        sum(mass * log(1 - vapply(c0, function(c) F1(i, c), 0)))
+      })
+    }
+    expect_equal(f@loglik, ll, tolerance = 1e-7)
+  }
+})

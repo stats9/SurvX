@@ -100,11 +100,19 @@ def test_dot_expands_to_data_columns_without_the_response_symbols():
         terms_formula(parse_formula("y ~ ."))
 
 
-@pytest.mark.parametrize("rhs,msg", [("a + 2", "only 0 and 1"), ("a %in% b", "%in%"), ("offset(w)", "offset"), ("a^x", "power"),
+@pytest.mark.parametrize("rhs,msg", [("a + 2", "only 0 and 1"), ("a %in% b", "%in%"), ("a^x", "power"),
                                      ("(a+b)^0", "power"), ("y", "response"), ("'a'", "invalid term")])
 def test_invalid_terms_are_refused(rhs, msg):
     with pytest.raises(FormulaError, match=msg):
         terms_formula(parse_formula("y ~ " + rhs))
+
+
+def test_long_formulas():
+    names = [f"v{j}" for j in range(600)]
+    t = terms_formula(parse_formula("y ~ " + " + ".join(names) + " - v3 + v1 + v0:v2"))
+    assert t.term_labels == names[:3] + names[4:] + ["v0:v2"] and t.factors.shape == (601, 600)
+    with pytest.raises(FormulaError, match="response ~ ."):
+        terms_formula(parse_formula("y ~ " + " + ".join(f"v{j}" for j in range(3000))))
 
 
 def test_drop_terms_rebuilds_the_formula_from_the_labels():
@@ -385,9 +393,9 @@ def test_strata_cluster_frailty_and_their_rules():
     fr = frame("x + frailty(id)", frailty_ok=True)
     assert fr.frailty_var == "frailty(id)" and fr.colnames == ["x"]
     errors = [("x + strata(g)", dict(what="km()"), "strata() and cluster() are available in cox(), parsurv(), csc() and directcif() (cluster() also in cure()), not in km()"),
-              ("x + frailty(id)", dict(what="km()"), "frailty() (shared gamma frailty) is available in cox() and parsurv(), not in km()"),
+              ("x + frailty(id)", dict(what="km()"), "frailty() (shared gamma frailty) is available in cox(), fg() and parsurv(), not in km()"),
               ("tt(x)", dict(what="km()"), "tt() (time-varying coefficients) is available in cox(), not in km()"),
-              ("frailty(id) + strata(g)", dict(frailty_ok=True, specials_ok=True), "frailty() cannot be combined with strata(), cluster() or tt()"),
+              ("frailty(id) + tt(x)", dict(frailty_ok=True, specials_ok=True, tt_ok=True), "frailty() cannot be combined with tt() (time-varying coefficients)"),
               ("strata(g) * h", dict(specials_ok=True), "strata() cannot be part of an interaction"),
               ("strata(g):x", dict(specials_ok=True), "strata() cannot be part of an interaction"),
               ("cluster(id) + cluster(w)", dict(specials_ok=True), "only one cluster() term is allowed"),
@@ -414,7 +422,7 @@ def test_new_data_levels_and_strata():
     assert sx_new_strata(fr, nd).tolist() == [1, 0]
     with pytest.raises(FormulaError) as e:
         sx_new_x(fr, nd.assign(g=["c", "z"]))
-    assert str(e.value) == "factor g has new levels z"        # R's ngettext counts the levels of the new data (c and z), not the new ones
+    assert str(e.value) == "newdata: factor g has new levels z (a level that the model was not fitted to; the levels of the fit are in the 'xlevels' of the model)"        # R's ngettext counts the levels of the new data (c and z), not the new ones
     with pytest.raises(FormulaError) as e:
         sx_new_strata(fr, nd.assign(h=["q", "zz"]))
     assert str(e.value) == "newdata has strata that are not in the data: zz"
@@ -436,7 +444,7 @@ def test_groups():
     assert sx_groups(LHS + "1", D).group.levels == ["All patients"]
     assert sx_groups(LHS + "factor(id)", D).group.levels == [str(i) for i in range(6)]
     assert sx_groups(LHS + "I(x > 0)", D).group.levels == ["FALSE", "TRUE"]
-    with pytest.raises(FormulaError, match="could not find function \"strata\""):
+    with pytest.raises(FormulaError, match="strata\\(\\) belongs to the regression models"):
         sx_groups(LHS + "strata(g)", D)
     with pytest.raises(FormulaError) as e:
         sx_groups("Event(time, status, entry) ~ g", D.assign(entry=0.0), what="logrank_test()")
@@ -472,11 +480,11 @@ def test_new_level_message_is_plural_by_the_levels_of_the_new_data():
     fr = frame("g")
     one = D.iloc[:3].copy()
     one["g"] = ["q"] * 3                                              # one level in the new data, and it is new: "level"
-    with pytest.raises(FormulaError, match=r"^factor g has new level q$"):
+    with pytest.raises(FormulaError, match=r"^newdata: factor g has new level q \(a level"):
         sx_new_x(fr, one)
     two = D.iloc[:3].copy()
     two["g"] = ["q", "a", "a"]                                        # R counts the levels of the new data: "levels"
-    with pytest.raises(FormulaError, match=r"^factor g has new levels q$"):
+    with pytest.raises(FormulaError, match=r"^newdata: factor g has new levels q \(a level"):
         sx_new_x(fr, two)
 
 

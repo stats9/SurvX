@@ -53,7 +53,7 @@ A data frame with one row per analysis. \code{cond_power()}: \code{events}, \cod
   \code{type = "conditional"} \code{power_null}, \code{power_alternative} (only with \code{hr}) and \code{power_estimate}; for
   \code{type = "predictive"} \code{power}. \code{curtail_bounds()}: \code{events}, \code{information}, \code{z_reject}, \code{hr_reject}
   and, where it applies, \code{z_accept}, \code{hr_accept} (hazard-ratio limits \code{exp(-z / sqrt(information))}). Attributes
-  \code{information_final}, \code{critical_value}, \code{sides}, \code{type}.
+  \code{information_final}, \code{events_final}, \code{critical_value}, \code{sides}, \code{type}.
 }
 \description{
 Analysis of a running trial against a fixed-sample reference test of the log-rank statistic: \code{cond_power()} gives the

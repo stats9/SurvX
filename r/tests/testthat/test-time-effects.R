@@ -181,3 +181,47 @@ test_that("time_effects refuses an empty list of forms and a covariate that is n
   d$x[1] <- Inf
   expect_error(cox(Event(time, status) ~ x, d), "covariates, offsets and weights must be finite")
 })
+
+test_that("a flexible form of a factor with delayed entry converges to the fit of survival::coxph", {
+  skip_if_not_installed("survival")
+  set.seed(8); n <- 150
+  d <- data.frame(z = rnorm(n), g = factor(sample(c("o", "p", "q"), n, TRUE)), entry = runif(n, 0, 0.5))
+  d$time <- d$entry + rexp(n, exp(0.3 * d$z)); d$status <- rbinom(n, 1, 0.8)
+  x <- time_effects(cox(Event(time, status, entry = entry) ~ z + g, d), fix = list(g = "spline"), transform = "rank")
+  lt <- log(sort(unique(d$time[d$status == 1]))); kn <- quantile(lt, 1:2 / 3)
+  a <- as.integer(d$g == "p"); b <- as.integer(d$g == "q")
+  f <- survival::coxph(survival::Surv(entry, time, status) ~ z + a + b + tt(a) + tt(b), d, control = survival::coxph.control(eps = 1e-12, iter.max = 60),
+                       tt = function(x, t, ...) x * splines::ns(log(t), knots = kn, Boundary.knots = range(lt)))
+  expect_equal(x@units[[1]]$final$loglik, f$loglik[2], tolerance = 1e-9)
+  expect_equal(unname(x@units[[1]]$final$coefficients), unname(coef(f)), tolerance = 1e-5)
+  expect_equal(unname(sqrt(diag(x@units[[1]]$final$vcov))), unname(sqrt(diag(vcov(f)))), tolerance = 1e-5)
+})
+
+test_that("a bootstrap sample in which no effect is flagged counts with constant effects", {
+  set.seed(5); n <- 200
+  d <- data.frame(z = rnorm(n), w = rnorm(n)); d$time <- rexp(n); d$status <- rbinom(n, 1, 0.8)
+  b <- time_effects(cox(Event(time, status) ~ z + w, d), bootstrap = 20, seed = 1)@bootstrap[[1]]
+  expect_equal(b$ok, 20L)
+  expect_true(all(tapply(b$freq$share, b$freq$term, sum) == 1))
+})
+
+test_that("a Kaplan-Meier time scale that ends early is named, and nothing is tested on it", {
+  set.seed(4); n <- 120
+  d <- data.frame(x = rnorm(n), entry = runif(n, 0.01, 0.5)); d$time <- d$entry + rexp(n); d$status <- 1L
+  d$entry[1] <- 0; d$time[1] <- 0.005
+  f <- cox(Event(time, status, entry = entry) ~ x, d)
+  expect_warning(p <- ph_test(f), "falls to 0 at t = 0.005")
+  expect_true(all(is.na(p@table$p)))
+  expect_true(any(grepl("transform = \"rank\"", time_effects(f)@units[[1]]$notes)))
+  expect_warning(q <- ph_test(f, "rank"), NA); expect_true(all(is.finite(q@table$p)))
+})
+
+test_that("smooth forms on quantiles of many event times stay close to the exact fit, steps are exact", {
+  set.seed(6); n <- 1500
+  d <- data.frame(x = rbinom(n, 1, 0.5)); d$time <- rweibull(n, ifelse(d$x == 1, 0.8, 1.2)); d$status <- 1L
+  f <- cox(Event(time, status) ~ x, d)
+  a <- as.data.frame(time_effects(f, screen = "all"), what = "forms"); b <- as.data.frame(time_effects(f, screen = "all", max_rows = 3e5), what = "forms")
+  k <- grep("log", names(a), value = TRUE)[1]; s <- grepl("step", apply(a, 1, paste, collapse = " "))
+  expect_equal(a[[k]][s], b[[k]][s], tolerance = 1e-12)
+  expect_equal(a[[k]], b[[k]], tolerance = 1e-4)
+})

@@ -2,8 +2,8 @@
 # typical covariate values, the average over the sample or no covariates; drawn with base graphics
 # or ggplot2. cif_data() computes the curves, cif_plot() draws them.
 
-utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label", "step", "ymin", "ymax", "xend",
-                         "band_lower", "band_upper"))
+utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label", "text", "step", "ymin", "ymax", "xend",
+                         "band_lower", "band_upper", "tint", "style"))
 
 .okabe_ito <- c("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#000000", "#F0E442")
 
@@ -52,7 +52,9 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
   if (!length(vars)) return(paste("profile", seq_len(nrow(newdata))))
   vary <- vars[vapply(vars, function(v) length(unique(newdata[[v]])) > 1L, logical(1))]
   if (!length(vary)) vary <- vars
-  apply(newdata[, vary, drop = FALSE], 1L, function(r) paste0(vary, " = ", trimws(format(r)), collapse = ", "))
+  # every value as it is written in the data, not padded to the decimals of the other rows
+  out <- do.call(paste, c(lapply(vary, function(v) paste0(v, " = ", as.character(newdata[[v]]))), sep = ", "))
+  if (anyDuplicated(out)) paste("profile", seq_len(nrow(newdata))) else out
 }
 
 # ----------------------------------------------------------------------------------------------
@@ -147,10 +149,11 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
 .curves_direct <- function(fit, name, causes, rows, times, conf.int, level) {
   out <- list()
   for (k in causes) {
-    f <- fit; kk <- k
+    f <- fit; kk <- k; rows_k <- rows
     if (f@estimation == "weighted" && k != f@interest) {
       f <- tryCatch(.refit_direct(fit, ncol(fit@X) == 0L, cause = k), error = function(e) NULL)
       if (is.null(f)) { warning(name, ": the weighted model could not be fitted for cause ", k, call. = FALSE); next }
+      if (!is.null(rows$D)) rows_k$D <- rows$design(f)                       # the offsets and time-varying effects of that cause
     }
     if (f@estimation == "joint" && k > f@K) next
     usevar <- conf.int && all(is.finite(f@vcov))
@@ -172,7 +175,7 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
       out[[length(out) + 1L]] <- .curve_frame(name, k, "average over the sample", times, r$cif, se, .cif_interval(r$cif, se, .zq(level)), FALSE, "delta method")
     } else {
       for (i in seq_len(nrow(rows$X))) {
-        pr <- .direct_predict(f, if (is.null(rows$D)) rows$X[i, , drop = FALSE] else .dc_rows(rows$D, i), times, kk, TRUE)
+        pr <- .direct_predict(f, if (is.null(rows$D)) rows$X[i, , drop = FALSE] else .dc_rows(rows_k$D, i), times, kk, TRUE)
         se <- if (usevar) drop(pr$se) else rep(NA_real_, length(times))
         Fv <- drop(pr$cif)
         out[[length(out) + 1L]] <- .curve_frame(name, k, rows$labels[i], times, Fv, se, .cif_interval(Fv, se, .zq(level)), FALSE, "delta method")
@@ -237,10 +240,10 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
   do.call(rbind, out)
 }
 
-# csc() with strata or (entry, time] data and fg() with delayed entry are refitted in R (the
-# bootstrap of the C++ core covers the right-censored models without strata)
+# csc() with strata, clusters or (entry, time] data and fg() with delayed entry are refitted in R (the
+# bootstrap of the C++ core covers independent right-censored rows without strata)
 .needs_general_boot <- function(m) {
-  (S7::S7_inherits(m, CSCFit) && (!is.null(m@strata) || !is.null(m@entry))) ||
+  (S7::S7_inherits(m, CSCFit) && (!is.null(m@strata) || !is.null(m@entry) || !is.null(m@cluster))) ||
     (S7::S7_inherits(m, FineGrayFit) && (!is.null(m@entry) || .fg_extras(m)))
 }
 
@@ -254,7 +257,10 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
     if (adjust) {                                          # the offsets travel with their subjects
       if (!is.null(fit@offset)) fb@offset <- fit@offset[idx]
       if (!is.null(fit@cause_offset)) fb@cause_offset <- lapply(fit@cause_offset, sub)
-    } else { fb@offset <- NULL; fb@cause_offset <- NULL }   # models without covariates: no offset either
+    } else {                                               # models without covariates: no offset either, and with these settings
+      fb@offset <- NULL; fb@cause_offset <- NULL           # the cumulative incidence is the Aalen-Johansen estimate, as in .curves_boot()
+      fb@ties <- "breslow"; fb@product_limit <- TRUE
+    }
     fb@models <- lapply(seq_len(fit@K), function(k) {
       if (!adjust) return(list(coefficients = .zero_like(fit@models[[k]]$coefficients)))
       st <- as.integer(fb@status == k)
@@ -276,16 +282,17 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
 }
 
 # Fine-Gray curves for rows X in model strata s (0-based codes, NULL = one baseline) with offsets offs (NULL = none): the baseline
-# of every stratum at x = 0 and offset 0 (P2), as predict() does. A stratum with no rows in the fit (a bootstrap sample that
-# missed it) is an error, so that the sample is counted as not fitted.
-.predict_rows_fg <- function(fb, X, s, times, offs) {
-  bh <- .fg_fit_baseline(fb@time, fb@status, fb@X, fb@coefficients, fb@cause, fb@entry, fb@weights, fb@offset, fb@strata,
+# of every stratum at x = 0 and offset 0 (P2), as predict() does. A stratum without events of the cause has the incidence 0. `need`: the
+# strata that have events in the data; a bootstrap sample that missed all of them in one stratum is an error, so that it is counted as not fitted.
+.predict_rows_fg <- function(fb, X, s, times, offs, need = NULL) {
+  at <- .sx_centred(fb@X, fb@coefficients, X); X <- at$Xn
+  bh <- .fg_fit_baseline(fb@time, fb@status, at$X, fb@coefficients, fb@cause, fb@entry, fb@weights, fb@offset, fb@strata,
                          fb@cens_group, fb@entry_weights %||% "zhang", cens_z = fb@cens_z, trunc_z = fb@trunc_z)
   sg <- if (is.null(s)) rep(0L, nrow(X)) else as.integer(s)
   out <- matrix(0, nrow(X), length(times))
   for (g in unique(sg)) {
     b <- bh[bh$stratum == g, , drop = FALSE]
-    if (!nrow(b)) stop("no events in a stratum", call. = FALSE)
+    if (!nrow(b)) { if (g %in% need) stop("no events in a stratum", call. = FALSE); next }
     rows <- which(sg == g)
     out[rows, ] <- .sx_ph_predict(X[rows, , drop = FALSE], fb@coefficients, .step_at(b$time, b$cumhaz, times, 0), "cif",
                                   if (is.null(offs)) NULL else offs[rows])
@@ -294,9 +301,9 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
 }
 
 # predicted cumulative incidence (rows x times) of cause k for covariate rows X in strata s
-.predict_rows <- function(fb, X, s, times, k, offs = NULL) {
+.predict_rows <- function(fb, X, s, times, k, offs = NULL, need = NULL) {
   if (S7::S7_inherits(fb, CSCFit)) return(.csc_cif_general(fb, X, s, times, k, offs))
-  .predict_rows_fg(fb, X, s, times, offs)
+  .predict_rows_fg(fb, X, s, times, offs, need)
 }
 
 .curves_boot_general <- function(fit, name, causes, rows, times, conf.int, level, B, seed, interval, adjust) {
@@ -323,15 +330,18 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
     offs_rows <- lapply(seq_len(fit@K), function(k) { v <- .off_total(rows[["o"]], rows$oc[[k]]); if (is.null(v)) NULL else v[ex] })
   if (!avg && adjust && !is_csc && !is.null(fit@offset)) offs_rows <- rows$o[ex]     # fg: one offset per row
   fb_offs <- function(fb) if (is_csc) { if (.csc_has_offset(fb)) lapply(seq_len(fb@K), function(k) .csc_offset(fb, k)) else NULL } else fb@offset
-  curves <- function(fb, k) {
-    if (avg) return(matrix(.sx_colmeans(.predict_rows(fb, if (adjust) fb@X else .zero_like(fb@X), if (strat) fb@strata else NULL, times, k, fb_offs(fb))), 1L))
-    .predict_rows(fb, X, s, times, k, offs_rows)
+  curves <- function(fb, k, need = NULL) {
+    if (avg) return(matrix(.sx_colmeans(.predict_rows(fb, if (adjust) fb@X else .zero_like(fb@X), if (strat) fb@strata else NULL, times, k, fb_offs(fb), need)), 1L))
+    .predict_rows(fb, X, s, times, k, offs_rows, need)
   }
   out <- list()
   for (k in causes) {
-    if (is_csc && k > fit@K) next
-    if (!is_csc && k != fit@cause) next
-    est <- curves(.refit_rows(fit, seq_len(fit@n), adjust), k)
+    if (k > max(fit@status)) next
+    if (!is_csc) fit@cause <- k                                  # the model of every other cause has the same covariates and settings
+    full <- tryCatch(.refit_rows(fit, seq_len(fit@n), adjust), error = function(e) e)
+    if (inherits(full, "error")) { warning(name, ": the model could not be fitted for cause ", k, ": ", conditionMessage(full), call. = FALSE); next }
+    est <- curves(full, k)
+    need <- if (!is_csc && strat) unique(as.integer(fit@strata)[fit@status == k])
     nt <- length(times); Bu <- if (conf.int) as.integer(B) else 0L
     se <- lo <- up <- matrix(NA_real_, nrow(est), nt); n_ok <- 0L
     if (Bu > 1L) {
@@ -339,7 +349,7 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
       bs <- array(NA_real_, c(nrow(est), nt, Bu))
       for (b in seq_len(Bu)) {
         idx <- unlist(groups[draws[b, ]], use.names = FALSE)
-        r <- tryCatch(curves(.refit_rows(fit, idx, adjust), k), error = function(e) NULL)
+        r <- tryCatch(suppressWarnings(curves(.refit_rows(fit, idx, adjust), k, need)), error = function(e) NULL)
         if (!is.null(r)) { bs[, , b] <- r; n_ok <- n_ok + 1L }
       }
       if (n_ok < Bu) warning(name, ", cause ", k, ": ", Bu - n_ok, " of ", Bu, " bootstrap samples could not be fitted", call. = FALSE)
@@ -394,12 +404,15 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
   list(time = r$time[seq_len(m)], cif = .matrix_rm(r$cif[seq_len(m * K)], m, K), se = .matrix_rm(r$se[seq_len(m * K)], m, K), K = K)
 }
 
-.curves_aj <- function(curves, name, causes, times, level, K) {
-  out <- list()
+# last: NULL (the curves at `times`), or the last observed time of every group, where its curve ends
+.curves_aj <- function(curves, name, causes, times, level, K, last = NULL, conf.int = TRUE) {
+  out <- list(); grid <- times
   for (g in names(curves)) for (k in causes) {
     if (k > K) next
     cv <- curves[[g]]
-    Fv <- .step_at(cv$time, cv[[paste0("cif.", k)]], times, 0); se <- .step_at(cv$time, cv[[paste0("se.", k)]], times, 0)
+    if (!is.null(last)) times <- sort(unique(c(grid[grid <= last[[g]]], last[[g]])))
+    Fv <- .step_at(cv$time, cv[[paste0("cif.", k)]], times, 0)
+    se <- if (conf.int) .step_at(cv$time, cv[[paste0("se.", k)]], times, 0) else rep(NA_real_, length(times))
     fr <- .curve_frame(name, k, g, times, Fv, se, .cif_interval(Fv, se, .zq(level)), TRUE, "delta method")
     if (!is.null(cv[[paste0("band.lower.", k)]])) {   # simultaneous band of aj(band = ), missing outside its range
       bl <- cv[[paste0("band.lower.", k)]]; bu <- cv[[paste0("band.upper.", k)]]
@@ -408,6 +421,16 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
     out[[length(out) + 1L]] <- fr
   }
   do.call(rbind, out)
+}
+
+# the last observed time of every group of an Aalen-Johansen estimate
+.aj_last <- function(m) stats::setNames(vapply(seq_along(m@curves), function(g) max(m@time[as.integer(m@group) == g]), 1), names(m@curves))
+
+# the level of the intervals: the one given, or that of the aj() estimates among the models when they have one level in common, or 0.95
+.cif_level <- function(models, level) {
+  if (!is.null(level)) return(level)
+  own <- unique(unlist(lapply(models, function(m) if (S7::S7_inherits(m, AJFit)) m@level)))
+  if (length(own) == 1L) own else 0.95
 }
 
 # models without a band get missing band columns when another model has one
@@ -440,14 +463,18 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
 #' \code{\link{cox}} or \code{\link{parsurv}} model); or when the predictive accuracy of the model is
 #' the question (\code{\link{assess}}).
 #' @param x a model fitted by \code{\link{directcif}}, \code{\link{fg}} or \code{\link{csc}} (Cox or parametric baseline), an
-#'   \code{\link{aj}} estimate, or a named list of these for a comparison.
-#' @param newdata data frame of covariate values, one curve per row.
+#'   \code{\link{aj}} estimate, or a named list of these for a comparison (models with the same event types; the names must differ).
+#' @param newdata data frame of covariate values, one curve per row; every value must be known. It is refused when \code{x} has only
+#'   \code{\link{aj}} estimates, which have no covariates.
 #' @param cause causes to show: whole numbers from 1 to the number of causes of the model; default all.
-#' @param type \code{"profile"}, \code{"marginal"} or \code{"unadjusted"}; see Details.
-#' @param times time points; default a fine grid (direct models) or the event times (step functions).
-#' @param conf.int compute pointwise confidence intervals.
-#' @param level confidence level.
-#' @param B number of bootstrap samples for Fine-Gray and cause-specific Cox models.
+#' @param type \code{"profile"}, \code{"marginal"} or \code{"unadjusted"}; see Details. Without effect on an \code{\link{aj}} estimate.
+#' @param times time points; default a fine grid (direct models) or the event times (step functions). The curve of a group of an \code{\link{aj}}
+#'   estimate ends at the last observed time of the group; \code{cif_data()} gives values after it only at \code{times} that are asked for
+#'   (the last value, as \code{predict}), and \code{cif_plot()} does not draw them.
+#' @param conf.int compute pointwise confidence intervals and standard errors; with \code{FALSE} these columns are missing.
+#' @param level confidence level; \code{NULL} (default): the level of the fit for an \code{\link{aj}} estimate (for several models that of the
+#'   \code{aj()} estimates among them, when it is the same), and 0.95 for the other models.
+#' @param B number of bootstrap samples for Fine-Gray and cause-specific Cox models; with fewer than 2 there are no intervals.
 #' @param seed seed of the bootstrap: a whole number, or \code{NULL} (default) to take the seed
 #'   from the random numbers of the session (so that \code{set.seed()} before the call governs the
 #'   result). With \code{rng = "R"} and a number the state of the session's generator is left as it
@@ -460,24 +487,28 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
 #' @param interval \code{"cloglog"} or \code{"percentile"} for bootstrap intervals.
 #' @param layout \code{"panels"} (one panel per cause), \code{"overlay"} (all causes in one panel) or
 #'   \code{"stacked"} (the cumulative incidences of the causes stacked on each other, with the
-#'   event-free probability on top; one panel per model and covariate profile).
-#' @param risk.table show the number of subjects at risk under the time axis.
+#'   event-free probability on top; one panel per model and covariate profile; with some of the causes in \code{cause} the area on
+#'   top is the probability of no event of these causes).
+#' @param risk.table show the number of subjects at risk under the time axis; with delayed entry only subjects who have entered are counted.
 #' @param legend show the legend.
 #' @param caption a note printed under the figure: a string, or \code{NULL} (default) for none. A logical value (earlier use) is
 #'   read as a switch of the subtitle: \code{FALSE} removes it.
 #' @param band draw the simultaneous confidence band of an \code{\link{aj}} estimate fitted with \code{band =} (default
-#'   \code{TRUE}): dashed step lines above and below the curve, over the range where the band is defined. Nothing is drawn
+#'   \code{TRUE}): dotted step lines above and below the curve, over the range where the band is defined. Nothing is drawn
 #'   for other models or for an estimate without a band; \code{band = FALSE} omits it. \code{cif_data()} returns the band
 #'   as the columns \code{band_lower} and \code{band_upper} (missing outside the range and for models without a band).
 #' @param reference add the Aalen-Johansen estimate of the whole sample for comparison.
-#' @param mark.times time points (finite, non-negative) at which the values of the curves are written on the plot; \code{NULL}: none.
+#' @param mark.times time points (finite, non-negative) at which the values of the curves are written on the plot, computed at exactly these times;
+#'   \code{NULL}: none. A time outside the drawn part of a curve is left out; not used with \code{layout = "stacked"}.
 #' @param percent label the probability axis in percent.
 #' @param grid draw light horizontal grid lines.
 #' @param labels labels of the curves (model and profile combinations), in the order of the legend.
 #' @param cause.names names of the causes, e.g. \code{c("relapse", "death")}; one for each cause, without missing values.
-#' @param col,lty,lwd colours, line types and width of the curves.
+#' @param col,lty,lwd colours, line types and width of the curves; colours and types are recycled. When not given, every curve has a
+#'   colour and a line type of its own. With \code{layout = "overlay"} the line type shows the cause and the colour the curve (the cause
+#'   as well when there is one curve); with \code{layout = "stacked"} \code{col} gives the colours of the causes and the other two are not used.
 #' @param title,subtitle,xlab,ylab the texts of the figure: the package text when not given (no title; the subtitle states the
-#'   covariate values used, the axis titles are \dQuote{Time} and the quantity), a string to replace it, \code{NULL} to remove it.
+#'   covariate values used, the level of the intervals and the simultaneous band, the axis titles are \dQuote{Time} and the quantity), a string to replace it, \code{NULL} to remove it.
 #'   \code{main} is the earlier name of \code{title}.
 #' @param main earlier name of \code{title}.
 #' @param xlim,ylim limits of the axes.
@@ -493,8 +524,8 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
 #'   \item{\code{newdata}}{one curve for every row; \code{type} is then ignored.}
 #'   \item{\code{type = "marginal"}}{the average of the predicted curves of all subjects.}
 #'   \item{\code{type = "unadjusted"}}{the same model fitted without covariates (for a direct model the
-#'     parametric curve of Jeong and Fine 2006; for Fine-Gray and cause-specific Cox the models with all
-#'     coefficients zero).}
+#'     parametric curve of Jeong and Fine 2006; for Fine-Gray the model with all coefficients zero; for cause-specific Cox the
+#'     Aalen-Johansen estimate, also with delayed entry; with strata one curve per stratum).}
 #' }
 #' A \code{\link{csc}} model with \code{offset()} or \code{cause_offset} is supported (Cox or parametric baseline): with
 #' \code{newdata} every offset variable must be in \code{newdata} (an error otherwise, never a silent 0); the typical
@@ -505,10 +536,10 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
 #' curves are those of the parametric models fitted without covariates, strata and offsets.
 #'
 #' Curves of all causes are computed: a Fine-Gray model is refitted for every other cause and a
-#' weighted direct model is refitted for every other cause, with the same covariates.
+#' weighted direct model is refitted for every other cause, with the same covariates, weights, strata, clusters, offsets and entry times.
 #'
 #' Pointwise confidence intervals: delta method for direct models, parametric cause-specific models and the Aalen-Johansen estimator,
-#' nonparametric bootstrap of the subjects for Fine-Gray and cause-specific Cox models (Efron and
+#' nonparametric bootstrap of the subjects, or of whole clusters for a fit with \code{cluster()}, for Fine-Gray and cause-specific Cox models (Efron and
 #' Tibshirani 1993); both on the complementary log-log scale, \eqn{F^{\exp(\pm z\,se/(F \log F))}},
 #' so that the limits stay in [0, 1]. \code{interval = "percentile"} gives bootstrap percentile limits instead.
 #' @section Interpreting the curves and intervals:
@@ -519,12 +550,12 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
 #'     each"; an \emph{unadjusted} curve ignores the covariates and shows how the model compares with
 #'     the data.
 #'   \item The intervals (shaded) are pointwise: each covers the true incidence at its own time with the stated
-#'     probability; they are not a band for the whole curve. The simultaneous band of \code{aj(band = )} (dashed) is. Parametric models (\code{directcif},
+#'     probability; they are not a band for the whole curve. The simultaneous band of \code{aj(band = )} (dotted) is. Parametric models (\code{directcif},
 #'     parametric \code{csc}) use the delta method; Fine-Gray and Cox-baseline \code{csc} fits use the
 #'     bootstrap (\code{B} resamples of subjects, or of clusters with \code{cluster()}), with
 #'     \code{seed} (or \code{set.seed()} before the call) for reproducibility.
 #'   \item \code{reference = TRUE} adds the Aalen-Johansen estimate: a model whose unadjusted curve
-#'     departs from it fits the data poorly.
+#'     departs from it fits the data poorly. With delayed entry the estimate uses the entry times of the fit.
 #' }
 #' @section Messages and common problems:
 #' \itemize{
@@ -535,6 +566,11 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
 #'   \item A warning "the cumulative incidences of the causes add up to more than 1": separate
 #'     Fine-Gray models of the causes need not be compatible; use \code{\link{csc}} for curves that
 #'     form one competing-risks model.
+#'   \item "newdata has missing values in row(s) ...": a curve needs every covariate; \code{predict()} returns a missing value for such a row.
+#'   \item "... the estimated incidences of the causes together passed 1 and were limited to 1" (warning): a row of \code{newdata} lies far
+#'     outside the data, or very few subjects are at risk at some event times; the curves of such a row are not reliable.
+#'   \item "the models have different event types": the models of a list must have the same number of causes.
+#'   \item "... the model could not be fitted for cause ..." (warning): the curves of that cause are left out.
 #'   \item "... the model could not be fitted without covariates" (\code{type = "unadjusted"}): the
 #'     refit without covariates failed; the message gives the reason.
 #'   \item "reference = TRUE (Aalen-Johansen) is not available for interval-censored data".
@@ -582,27 +618,35 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
 #' cif_plot(fit, layout = "stacked", conf.int = FALSE)
 #' @export
 cif_data <- function(x, newdata = NULL, cause = NULL, type = c("profile", "marginal", "unadjusted"), times = NULL,
-                     conf.int = TRUE, level = 0.95, B = 200L, seed = NULL, rng = c("R", "core"),
+                     conf.int = TRUE, level = NULL, B = 200L, seed = NULL, rng = c("R", "core"),
                      interval = c("cloglog", "percentile")) {
   .sx_check_args()
   if (!missing(newdata)) newdata <- .sx_data(newdata)
+  if (is.data.frame(newdata) && !nrow(newdata)) stop("newdata has no rows", call. = FALSE)
   given <- !is.null(seed)
-  seed <- .resolve_seed(seed, rng, need = isTRUE(conf.int) && B > 0L)
   type <- match.arg(type); interval <- match.arg(interval)
   models <- if (is.list(x) && !S7::S7_inherits(x)) x else list(x)
   if (!length(models) || is.data.frame(x)) stop("cif_data() and cif_plot(): x must be a fitted model, or a list of fitted models", call. = FALSE)
-  if (is.null(names(models))) names(models) <- if (length(models) == 1L) .model_label(models[[1L]]) else paste("model", seq_along(models))
-  bad <- names(models) == ""
-  names(models)[bad] <- vapply(models[bad], .model_label, character(1))
-  for (m in models) .sx_no_supermodel(m, "cif_data() and cif_plot()")
+  names(models) <- .cif_names(models)
+  for (m in models) .sx_no_supermodel(m, "cif_data()")
   for (m in models) if (!S7::S7_inherits(m) || is.null(tryCatch(m@status, error = function(e) NULL)))
     stop("cif_data() takes models fitted by directcif(), fg(), csc() or an aj() estimate; an object of class '", class(m)[1L],
          "' is not one of them", call. = FALSE)
+  drawn <- isTRUE(conf.int) && B > 1L && any(vapply(models, function(m) S7::S7_inherits(m, FineGrayFit) || S7::S7_inherits(m, CSCFit), logical(1)))
+  seed <- .resolve_seed(seed, rng, need = drawn)             # no random numbers are taken from the session when there is no bootstrap
+  level <- .cif_level(models, level)
   ref <- models[[1L]]
   K <- max(ref@status)
   causes <- if (is.null(cause)) seq_len(K) else as.integer(cause)
   if (anyNA(causes) || any(causes < 1L | causes > K))
     stop("cause must be a whole number from 1 to ", K, " (the event types of the model)", call. = FALSE)
+  Ks <- vapply(models, function(m) as.integer(max(m@status)), 1L)
+  if (length(unique(Ks)) > 1L)
+    stop("cif_data() and cif_plot(): the models have different event types (", paste0("'", names(models), "': ", Ks, ifelse(Ks == 1L, " cause", " causes"), collapse = ", "),
+         "); give the models of one set of event types", call. = FALSE)
+  if (!is.null(newdata) && all(vapply(models, function(m) S7::S7_inherits(m, AJFit), logical(1))))
+    stop("newdata: an aj() estimate has no covariates; its curves are those of the groups of its formula", call. = FALSE)
+  causes <- unique(causes)
   tmax <- max(ref@time)
   if (!is.null(newdata)) type <- "newdata"
   out <- list(); desc <- character(0)
@@ -610,7 +654,7 @@ cif_data <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
     m <- models[[nm]]
     if (S7::S7_inherits(m, AJFit)) {
       tg <- if (is.null(times)) .grid_step(m@time, m@status, tmax) else times
-      out[[nm]] <- .curves_aj(m@curves, nm, causes, tg, level, m@K)
+      out[[nm]] <- .curves_aj(m@curves, nm, causes, tg, level, m@K, if (is.null(times)) .aj_last(m), conf.int)
       next
     }
     is_direct <- S7::S7_inherits(m, DirectCIFFit)
@@ -654,7 +698,8 @@ cif_data <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
       }
     }
     if (is_direct && !is.null(rows) && type != "unadjusted" && .dc_has_design(m)) {   # strata, time-varying effects, offsets
-      rows$D <- if (type == "newdata") .dc_design(m, newdata) else .dc_profile(m)
+      rows$design <- if (type == "newdata") function(fit) .dc_design(fit, newdata) else .dc_profile
+      rows$D <- rows$design(m)
       rows$X <- rows$D$X
       if (type != "newdata") { rows$labels <- rows$D$labels; desc[nm] <- rows$D$desc }
     }
@@ -663,17 +708,18 @@ cif_data <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
       rows$X <- rows$D$X
       if (type != "newdata") rows$labels <- rows$D$labels
     }
+    if (type == "newdata") .complete_rows(list(X = rows$X, offset = rows$o, offsets = rows$oc, strata = rows$strata, design = unclass(rows$D)), "cif_data() and cif_plot()")
     out[[nm]] <- if (is_par) .curves_parcsc(fit, nm, causes, rows, tg, conf.int, level)
                  else if (is_direct) .curves_direct(fit, nm, causes, rows, tg, conf.int, level)
                  else if (general) .curves_boot_general(fit, nm, causes, rows, tg, conf.int, level, B, seed, interval, adjust)
                  else .curves_boot(fit, nm, causes, rows, tg, conf.int, level, B, seed, interval, adjust)
   }
   any_band <- any(vapply(out, function(o) "band_lower" %in% names(o), logical(1)))
-  drawn <- isTRUE(conf.int) && B > 0L && !all(vapply(models, function(m) S7::S7_inherits(m, ParCSCFit) || S7::S7_inherits(m, DirectCIFFit), logical(1)))
   d <- do.call(rbind, lapply(out, .add_band_cols, any_band = any_band))
+  if (is.null(d)) stop("no curve could be computed", call. = FALSE)
   rownames(d) <- NULL
   .fg_sum_guard(d, names(models)[vapply(models, function(m) S7::S7_inherits(m, FineGrayFit), logical(1))])
-  attr(d, "description") <- if (type == "profile" && !length(desc)) NULL else switch(type,
+  attr(d, "description") <- if (type != "newdata" && all(vapply(models, function(m) S7::S7_inherits(m, AJFit), logical(1)))) NULL else switch(type,
     profile = if (length(unique(desc)) <= 1L) paste0("Typical covariate values: ", desc[1L], " (mean of numeric, most frequent level of categorical covariates)")
               else paste0("Typical covariate values (mean of numeric, most frequent level of categorical covariates): ", paste0(names(desc), ": ", desc, collapse = "; ")),
     marginal = "Average of the predicted curves of all subjects",
@@ -682,6 +728,7 @@ cif_data <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
   attr(d, "level") <- level
   if (drawn) attr(d, "seed") <- as.integer(seed)
   attr(d, "risk_time") <- ref@time
+  attr(d, "risk_entry") <- tryCatch(ref@entry, error = function(e) NULL)
   attr(d, "groups") <- if (S7::S7_inherits(ref, AJFit)) ref@group else NULL
   if (!drawn) seed <- NULL
   .sx_record(d, "cif_data", environment(), c("x", "newdata"), given)
@@ -697,8 +744,9 @@ cif_data <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
     bad <- character(0)
     for (pr in unique(s$profile)) {
       sp <- s[s$profile == pr, , drop = FALSE]
+      if (!all(is.finite(sp$cif))) next                      # an unknown incidence: a covariate value too far from the data
       ca <- sort(unique(sp$cause)); tg <- sort(unique(sp$time))
-      M <- matrix(vapply(ca, function(k) { c_ <- sp[sp$cause == k, , drop = FALSE]; .step_at(c_$time, c_$cif, tg, 0) },
+      M <- matrix(vapply(ca, function(k) { c_ <- sp[sp$cause == k, , drop = FALSE]; c_ <- c_[order(c_$time), , drop = FALSE]; .step_at(c_$time, c_$cif, tg, 0) },
                          numeric(length(tg))), ncol = length(ca))
       cum <- .sx_cumsum_rows(M)
       if (length(which(.sx_cmp("gt", cum[, ncol(cum)], .sx_ew("add", 1, 1e-9))))) bad <- c(bad, pr)
@@ -710,6 +758,19 @@ cif_data <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
               "Use csc() for the joint cumulative incidences.", call. = FALSE)
   }
   invisible(NULL)
+}
+
+# The names of the models: those given; one model without a name has that of its kind, several without any names are "model 1", "model 2", ...; in a
+# list with some names the others have that of their kind, with the number where two are alike.
+.cif_names <- function(models) {
+  nm <- names(models)
+  if (is.null(nm)) return(if (length(models) == 1L) .model_label(models[[1L]]) else paste("model", seq_along(models)))
+  none <- is.na(nm) | !nzchar(nm)
+  if (anyDuplicated(nm[!none])) stop("cif_data() and cif_plot(): the names of the models must differ from each other", call. = FALSE)
+  nm[none] <- vapply(models[none], .model_label, character(1))
+  again <- none & nm %in% nm[duplicated(nm)]
+  nm[again] <- paste0(nm[again], " (model ", which(again), ")")
+  nm
 }
 
 .model_label <- function(m) {
@@ -730,7 +791,7 @@ cif_data <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
 #' @rdname cif_data
 #' @export
 cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "marginal", "unadjusted"),
-                     layout = c("panels", "overlay", "stacked"), times = NULL, conf.int = TRUE, level = 0.95,
+                     layout = c("panels", "overlay", "stacked"), times = NULL, conf.int = TRUE, level = NULL,
                      B = 200L, seed = NULL, rng = c("R", "core"), interval = c("cloglog", "percentile"),
                      risk.table = TRUE, legend = TRUE,
                      caption = NULL, band = TRUE, reference = FALSE, mark.times = NULL, percent = FALSE, grid = FALSE,
@@ -740,10 +801,11 @@ cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
   .sx_check_args()
   if (!missing(newdata)) newdata <- .sx_data(newdata)
   type <- match.arg(type); layout <- match.arg(layout); engine <- match.arg(engine); interval <- match.arg(interval)
+  if (!is.null(times) && is.numeric(times) && !any(times > 0)) stop("nothing to plot: times must hold a time later than 0", call. = FALSE)
   if (!is.null(mark.times) && !(is.numeric(mark.times) && all(is.finite(mark.times)) && all(mark.times >= 0)))
     stop("mark.times must be NULL or finite, non-negative times", call. = FALSE)
-  if (!is.null(cause.names) && !(is.atomic(cause.names) && !is.factor(cause.names) && length(cause.names) && !anyNA(cause.names)))
-    stop("cause.names must be NULL or one name for each cause, without missing values", call. = FALSE)
+  if (!is.null(cause.names) && !(is.character(cause.names) && length(cause.names) && !anyNA(cause.names)))
+    stop("cause.names must be NULL or texts, one name for each cause, without missing values", call. = FALSE)
   # texts (project rule 15 (5)): `main` is the earlier name of `title`; a logical `caption` (earlier use) switches the description
   # printed under the title, now `subtitle`; a string or NULL `caption` is the note under the figure
   if (is.null(title)) title <- main
@@ -754,6 +816,14 @@ cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
   if (layout == "stacked") conf.int <- FALSE
   d <- cif_data(x, newdata = newdata, cause = cause, type = type, times = times, conf.int = conf.int, level = level,
                 B = B, seed = seed, rng = rng, interval = interval)
+  level <- attr(d, "level")
+  if (!is.null(times)) {                                 # no curve of an aj() estimate is drawn beyond the last observed time of its group
+    ms <- if (is.list(x) && !S7::S7_inherits(x)) x else list(x); nm <- unique(d$model); keep <- rep(TRUE, nrow(d))
+    if (length(nm) == length(ms)) for (j in seq_along(ms)) if (S7::S7_inherits(ms[[j]], AJFit)) {
+      i <- d$model == nm[j]; keep[i] <- d$time[i] <= .aj_last(ms[[j]])[d$profile[i]]
+    }
+    if (!all(keep)) { at <- attributes(d); d <- d[keep, , drop = FALSE]; for (a_ in setdiff(names(at), c("names", "row.names", "class"))) attr(d, a_) <- at[[a_]] }
+  }
   ref0 <- if (is.list(x) && !S7::S7_inherits(x)) x[[1L]] else x
   if (.is_ic(ref0)) {
     # interval-censored data: neither numbers at risk nor the Aalen-Johansen reference are defined
@@ -762,17 +832,23 @@ cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
   }
   if (isTRUE(reference)) {
     ref <- if (is.list(x) && !S7::S7_inherits(x)) x[[1L]] else x
-    a <- .aj_frame(ref@time, ref@status, level, if (S7::S7_inherits(ref, AJFit)) ref@entry else NULL)
+    a <- .aj_frame(ref@time, ref@status, level, .sx_slot(ref, "entry"))
     cv <- data.frame(time = a$time, a$cif, a$se); names(cv) <- c("time", paste0("cif.", seq_len(a$K)), paste0("se.", seq_len(a$K)))
     tg <- .grid_step(ref@time, ref@status, max(ref@time))
     ra <- .curves_aj(list("all subjects" = cv), "Aalen-Johansen", unique(d$cause), tg, level, a$K)
     if (!conf.int) ra$lower <- ra$upper <- NA_real_
-    keep <- list(description = attr(d, "description"), level = attr(d, "level"), risk_time = attr(d, "risk_time"), groups = attr(d, "groups"))
+    keep <- list(description = attr(d, "description"), level = attr(d, "level"), risk_time = attr(d, "risk_time"), risk_entry = attr(d, "risk_entry"), groups = attr(d, "groups"))
     ba <- "band_lower" %in% names(d)
     d <- rbind(.add_band_cols(d, ba), .add_band_cols(ra, ba))
     for (a_ in names(keep)) if (!is.null(keep[[a_]])) attr(d, a_) <- keep[[a_]]
   }
   if (!nrow(d)) stop("nothing to plot", call. = FALSE)
+  # the values at mark.times are computed at these times: the points of a drawn curve lie on a grid
+  mk <- NULL; ma <- if (layout != "stacked") if (length(mark.times)) sort(unique(as.double(mark.times)))
+  if (length(ma)) {
+    mk <- suppressWarnings(cif_data(x, newdata = newdata, cause = unique(d$cause), type = type, times = ma, conf.int = FALSE))[c("model", "profile", "cause", "time", "cif")]
+    if (isTRUE(reference)) mk <- rbind(mk, .curves_aj(list("all subjects" = cv), "Aalen-Johansen", unique(d$cause), ma, level, a$K)[names(mk)])
+  }
   if (!is.logical(band) || length(band) != 1L || is.na(band)) stop("band must be TRUE or FALSE", call. = FALSE)
   if (!band || !"band_lower" %in% names(d) || !any(is.finite(d$band_lower))) d$band_lower <- d$band_upper <- NULL
   # one key per curve: model and profile (only what distinguishes the curves)
@@ -782,15 +858,47 @@ cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
   d$curve <- if (nmod > 1L && nprof > 1L) paste0(d$model, ": ", d$profile) else if (nmod > 1L) d$model else d$profile
   keys <- unique(d$curve)
   if (!is.null(labels)) { if (length(labels) != length(keys)) stop("labels must have ", length(keys), " elements", call. = FALSE); d$curve <- labels[match(d$curve, keys)]; keys <- labels }
+  if (!is.null(mk)) {                                    # on the drawn part of each curve
+    key <- function(z, ...) paste(z$model, z$profile, ..., sep = "\r")
+    mk$curve <- d$curve[match(key(mk), key(d))]
+    ends <- tapply(d$time, key(d, d$cause), max); starts <- tapply(d$time, key(d, d$cause), min); own <- key(mk, mk$cause)
+    mk <- mk[!is.na(mk$curve) & own %in% names(ends) & mk$time <= ends[own] & mk$time >= starts[own], , drop = FALSE]
+  }
   causes <- sort(unique(d$cause))
-  cn <- if (is.null(cause.names)) paste("Cause", causes) else rep_len(as.character(cause.names), max(causes))[causes]
+  cn <- if (is.null(cause.names)) paste("Cause", causes)
+        else if (length(cause.names) >= max(causes)) as.character(cause.names)[causes]            # by the number of the cause
+        else if (length(cause.names) == length(causes)) as.character(cause.names)                 # one for each cause drawn
+        else stop("cause.names must have one name for each cause (", max(causes), ")", call. = FALSE)
+  if (anyDuplicated(cn)) stop("cause.names must differ from each other", call. = FALSE)
   d$cause_label <- factor(cn[match(d$cause, causes)], levels = cn)
-  cap <- if (inherits(subtitle, "sx_auto")) attr(d, "description") else subtitle
-  if (engine == "ggplot2") return(.cif_ggplot(d, keys, layout, conf.int, band, percent, col, xlab, ylab, main, cap, xlim, ylim, lwd, cex, note = note, legend = legend))
+  cap <- if (!inherits(subtitle, "sx_auto")) subtitle else if (S7::S7_inherits(x, AJFit)) .aj_subtitle(x, layout, conf.int, level, "band_lower" %in% names(d))
+         else if (is.null(attr(d, "description"))) paste0("Aalen-Johansen estimate of the cumulative incidence", .limits_text(d, conf.int, level), .bands_text(x, d, layout))
+         else paste0(attr(d, "description"), .limits_text(d, conf.int, level), .bands_text(x, d, layout))
+  if (engine == "ggplot2") return(.cif_ggplot(d, keys, layout, conf.int, band, percent, col, xlab, ylab, main, cap, xlim, ylim, lwd, cex, lty = lty, note = note, legend = legend, marked = mk))
+  attr(d, "marked") <- mk
+  attr(d, "rest") <- .rest_text(causes, max(ref0@status))
   .cif_base(d, keys, causes, cn, layout, conf.int, risk.table, legend, mark.times, percent, grid, col, lty, lwd,
             xlab, ylab, main, cap, xlim, ylim, cex = cex, note = note, ...)
+  attr(d, "rest") <- attr(d, "marked") <- NULL
   invisible(d)
 }
+
+# the method, the intervals and the simultaneous band of the figure of an aj() estimate, as in the figure of km()
+.aj_subtitle <- function(x, layout, conf.int, level, band) {
+  paste0("Aalen-Johansen estimate of the cumulative incidence", if (isTRUE(conf.int)) paste0(", ", format(.sx_pct(level)), "% pointwise intervals"),
+         if (band && layout != "stacked") .band_text(attr(x@curves, "band")))
+}
+.band_text <- function(b) paste0("; dotted: ", format(.sx_pct(b$level)), "% simultaneous band (", if (b$type == "ep") "equal precision" else "Hall-Wellner", ")")
+# the words of the figure for the intervals that are drawn
+.limits_text <- function(d, conf.int, level) if (isTRUE(conf.int) && any(is.finite(d$lower))) paste0(", ", format(.sx_pct(level)), "% pointwise intervals")
+.bands_text <- function(x, d, layout) {
+  if (layout == "stacked" || !"band_lower" %in% names(d)) return("")
+  b <- lapply(if (S7::S7_inherits(x)) list(x) else x, function(m) if (S7::S7_inherits(m, AJFit)) attr(m@curves, "band"))
+  txt <- unique(vapply(b[lengths(b) > 0L], .band_text, ""))
+  if (length(txt) > 1L) "; dotted: simultaneous bands" else txt
+}
+# the area above the stacked incidences: no event of any cause, or none of the causes that are drawn
+.rest_text <- function(causes, K) if (length(causes) == K) "no event yet" else "no event of these causes"
 
 .step_poly <- function(t, lo, hi) {
   ok <- is.finite(lo) & is.finite(hi)
@@ -808,10 +916,12 @@ cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
 .cif_base <- function(d, keys, causes, cn, layout, conf.int, risk.table, legend, mark.times, percent, grid, col, lty, lwd,
                       xlab, ylab, main, cap, xlim, ylim, cex = 0.85, note = NULL, ...) {
   nk <- length(keys)
-  if (is.null(col)) col <- rep_len(.okabe_ito, nk)
-  col <- rep_len(col, nk)
-  lty <- rep_len(if (is.null(lty)) 1L else lty, nk)
-  rt <- attr(d, "risk_time")
+  # the curves differ by model and profile, or (overlay of one of them, stacked areas) by cause; with both, the colour is the curve
+  # and the line type the cause
+  pal <- rep_len(col %||% .okabe_ito, length(causes)); col <- rep_len(col %||% .okabe_ito, nk)
+  by_cause <- layout == "overlay" && length(causes) > 1L
+  lty <- .sx_lty(if (by_cause) length(causes) else nk, lty, skip = if (any(is.finite(d$band_lower))) 3L)
+  mk <- attr(d, "marked"); rt <- attr(d, "risk_time"); ent <- attr(d, "risk_entry")
   groups <- attr(d, "groups")
   nrow_rt <- if (isTRUE(risk.table)) (if (!is.null(groups) && nlevels(groups) > 1L) nlevels(groups) else 1L) else 0L
   panels <- if (layout == "panels") lapply(causes, function(k) d[d$cause == k, , drop = FALSE])
@@ -829,10 +939,10 @@ cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
   # the legend is drawn once, below all panels (outer margin), so that it never covers a curve
   overlay_cause0 <- layout == "overlay" && length(causes) > 1L
   leg <- if (!isTRUE(legend)) NULL
-         else if (layout == "stacked") list(legend = c(rev(cn), "no event yet"), fill = c(rev(grDevices::adjustcolor(.okabe_ito[seq_along(causes)], alpha.f = 0.55)), "white"),
-                                            border = c(rev(.okabe_ito[seq_along(causes)]), "grey50"))
-         else if (overlay_cause0 && nk == 1L) list(legend = cn, col = .okabe_ito[seq_along(causes)], lty = 1, lwd = lwd)
-         else if (overlay_cause0) list(legend = c(keys, cn), col = c(col, rep("grey30", length(causes))), lty = c(rep(1, nk), seq_along(causes)), lwd = lwd)
+         else if (layout == "stacked") list(legend = c(rev(cn), attr(d, "rest")), fill = c(rev(grDevices::adjustcolor(pal, alpha.f = 0.55)), "white"),
+                                            border = c(rev(pal), "grey50"))
+         else if (overlay_cause0 && nk == 1L) list(legend = cn, col = pal, lty = lty, lwd = lwd)
+         else if (overlay_cause0) list(legend = c(keys, cn), col = c(col, rep("grey30", length(causes))), lty = .sx_lty_c(rep(1L, nk), lty), lwd = lwd)
          else if (nk > 1L) list(legend = keys, col = col, lty = lty, lwd = lwd)
          else NULL
   leg_plan <- if (is.null(leg)) list(ncol = 1L, lines = 0) else .sx_legend_plan(leg$legend, 0.85)
@@ -845,7 +955,7 @@ cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
   for (j in seq_len(np)) {
     s <- panels[[j]]
     if (layout == "stacked") {
-      .stacked_panel(s, causes, cn, xr, percent, grid, xlab, ylab, titles[j], FALSE, ...)
+      .stacked_panel(s, causes, cn, xr, percent, grid, xlab, ylab, titles[j], FALSE, pal, ...)
     } else {
       top <- max(c(s$cif, if (conf.int) s$upper, s$band_upper), na.rm = TRUE)
       yr <- if (is.null(ylim)) c(0, min(1, max(0.05, 1.06 * top))) else ylim
@@ -857,29 +967,29 @@ cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
       for (q in seq_len(nk)) for (k in causes) {
         c_ <- s[s$curve == keys[q] & s$cause == k, , drop = FALSE]
         if (!nrow(c_)) next
-        cc <- if (overlay_cause && nk == 1L) .okabe_ito[match(k, causes)] else col[q]
-        ll <- if (overlay_cause && nk > 1L) match(k, causes) else lty[q]
+        cc <- if (overlay_cause && nk == 1L) pal[match(k, causes)] else col[q]
+        ll <- if (overlay_cause) lty[match(k, causes)] else lty[q]
         if (conf.int && any(is.finite(c_$lower))) {
           pg <- if (c_$step[1L]) .step_poly(c_$time, c_$lower, c_$upper)
                 else { ok <- is.finite(c_$lower) & is.finite(c_$upper); if (sum(ok) > 1L) list(x = c(c_$time[ok], rev(c_$time[ok])), y = c(c_$lower[ok], rev(c_$upper[ok]))) }
           if (!is.null(pg)) graphics::polygon(pg$x, pg$y, col = grDevices::adjustcolor(cc, alpha.f = 0.15), border = NA)
         }
-        if (!is.null(c_$band_lower) && any(is.finite(c_$band_lower))) {   # simultaneous band: dashed step limits
-          graphics::lines(c_$time, c_$band_lower, type = "s", col = cc, lty = 2L, lwd = 1)
-          graphics::lines(c_$time, c_$band_upper, type = "s", col = cc, lty = 2L, lwd = 1)
+        if (!is.null(c_$band_lower) && any(is.finite(c_$band_lower))) {   # simultaneous band: dotted step limits
+          graphics::lines(c_$time, c_$band_lower, type = "s", col = cc, lty = 3L, lwd = 1)
+          graphics::lines(c_$time, c_$band_upper, type = "s", col = cc, lty = 3L, lwd = 1)
         }
         graphics::lines(c_$time, c_$cif, type = if (c_$step[1L]) "s" else "l", col = cc, lty = ll, lwd = lwd)
         if (length(mark.times)) {
-          v <- .step_at(c_$time, c_$cif, mark.times, 0)
-          graphics::points(mark.times, v, pch = 19, cex = 0.6, col = cc)
+          own <- mk$curve == keys[q] & mk$cause == k; mt <- mk$time[own]; v <- mk$cif[own]
+          graphics::points(mt, v, pch = 19, cex = 0.6, col = cc)
           # with several curves the labels are stacked (one text line per curve) so that they do not overlap
-          graphics::text(mark.times, v, labels = if (percent) sprintf("%.1f%%", .sx_pct(v)) else sprintf("%.3f", v), pos = 3, cex = 0.7,
+          if (length(mt)) graphics::text(mt, v, labels = if (percent) sprintf("%.1f%%", .sx_pct(v)) else sprintf("%.3f", v), pos = 3, cex = 0.7,
                          col = cc, offset = 0.35 + 0.85 * (q - 1L))
         }
       }
       if (length(mark.times)) graphics::abline(v = mark.times, lty = 3, col = "grey65")
     }
-    if (nrow_rt) .risk_table(rt, groups, xr)
+    if (nrow_rt) .risk_table(rt, groups, xr, ent)
   }
   .outer_lines(main_l, cap_l, cex)
   for (i in seq_along(note_l)) graphics::mtext(note_l[i], side = 1, outer = TRUE, line = leg_plan$lines - 0.2 + 1.0 * (length(note_l) - i), adj = 0.02, cex = 0.8 * cex, col = "grey25")
@@ -921,21 +1031,22 @@ cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
   for (i in rev(seq_along(main_l))) { graphics::mtext(main_l[i], side = 3, outer = TRUE, line = ln, font = 2, cex = 1.1 * cex); ln <- ln + 1.25 }
 }
 
-.risk_table <- function(rt, groups, xr) {
+.risk_table <- function(rt, groups, xr, entry = NULL) {   # entry: delayed entry times; a subject counts after its entry, at time 0 when followed from 0 on
+  y <- function(i, at) if (is.null(entry)) .sx_n_at_risk(rt[i], at) else .sx_ew("sub", .sx_n_at_risk(rt[i], at), .sx_n_at_risk(entry[i], ifelse(at == 0, .Machine$double.xmin, at)))
   at <- graphics::axTicks(1L); at <- at[at >= xr[1L] & at <= xr[2L]]
   usr <- graphics::par("usr"); left <- usr[1L] - 0.02 * diff(usr[1:2])
   graphics::mtext("Number at risk", side = 1, line = 3.9, at = usr[1L], adj = 0, cex = 0.72, font = 2)
   if (!is.null(groups) && nlevels(groups) > 1L) {
     for (g in seq_len(nlevels(groups))) {
-      lev <- levels(groups)[g]; tt <- rt[groups == lev]
-      graphics::mtext(.sx_n_at_risk(tt, at), side = 1, line = 3.9 + 1.1 * g, at = at, cex = 0.72)
+      lev <- levels(groups)[g]
+      graphics::mtext(y(groups == lev, at), side = 1, line = 3.9 + 1.1 * g, at = at, cex = 0.72)
       graphics::mtext(.sx_fit_label(lev, graphics::par("mai")[2L] - 0.08, 0.72 / graphics::par("cex")), side = 1, line = 3.9 + 1.1 * g, at = left, adj = 1,
                       cex = 0.72)
     }
-  } else graphics::mtext(.sx_n_at_risk(rt, at), side = 1, line = 5.0, at = at, cex = 0.72)
+  } else graphics::mtext(y(rep(TRUE, length(rt)), at), side = 1, line = 5.0, at = at, cex = 0.72)
 }
 
-.stacked_panel <- function(s, causes, cn, xr, percent, grid, xlab, ylab, title, legend, ...) {
+.stacked_panel <- function(s, causes, cn, xr, percent, grid, xlab, ylab, title, legend, fills, ...) {
   tg <- sort(unique(s$time))
   M <- sapply(causes, function(k) { c_ <- s[s$cause == k, , drop = FALSE]; .step_at(c_$time, c_$cif, tg, 0) })
   if (is.null(dim(M))) M <- matrix(M, ncol = length(causes))
@@ -948,7 +1059,7 @@ cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
   .prob_axis(percent)
   stepped <- isTRUE(s$step[1L])
   sx <- function(v) if (stepped) list(x = c(rep(tg, each = 2L)[-1L], tg[length(tg)]), y = rep(v, each = 2L)) else list(x = tg, y = v)
-  low <- rep(0, length(tg)); fills <- .okabe_ito[seq_along(causes)]
+  low <- rep(0, length(tg))
   for (j in seq_along(causes)) {
     a <- sx(cum[, j]); b <- sx(low)
     graphics::polygon(c(a$x, rev(b$x)), c(a$y, rev(b$y)), col = grDevices::adjustcolor(fills[j], alpha.f = 0.55), border = fills[j])
@@ -957,15 +1068,20 @@ cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
   if (isTRUE(grid)) graphics::abline(h = graphics::axTicks(2L), col = "grey92", lwd = 0.8)
   # the note goes inside the plotting region, top right, so that it never collides with the title
   if (length(over)) graphics::mtext(sprintf("sum of the risks > 1 from t = %s", format(signif(tg[over[1L]], 3L))),
-                                    side = 3, line = -1.1, adj = 0.98, cex = 0.7, col = "#D55E00")
+                                    side = 3, line = -1.9, adj = 0.98, cex = 0.7, col = "black")
   if (isTRUE(legend)) graphics::legend("topleft", legend = c(rev(cn), "no event yet"), fill = c(rev(grDevices::adjustcolor(fills, alpha.f = 0.55)), "white"),
                                        border = c(rev(fills), "grey50"), bty = "n", cex = 0.85)
 }
 
-.cif_ggplot <- function(d, keys, layout, conf.int, band, percent, col, xlab, ylab, main, cap, xlim, ylim, lwd, cex = 0.85, note = NULL, legend = TRUE) {
+.cif_ggplot <- function(d, keys, layout, conf.int, band, percent, col, xlab, ylab, main, cap, xlim, ylim, lwd, cex = 0.85, lty = NULL, note = NULL, legend = TRUE, marked = NULL) {
   if (!requireNamespace("ggplot2", quietly = TRUE)) stop("engine = \"ggplot2\" needs the ggplot2 package", call. = FALSE)
   d$curve <- factor(d$curve, levels = keys)
-  pal <- if (is.null(col)) rep_len(.okabe_ito, length(keys)) else rep_len(col, length(keys))
+  # as the base figure: the colour is the curve, or the cause in an overlay of one curve; the line type is the curve, or the cause in an overlay
+  by_cause <- layout == "overlay" && nlevels(d$cause_label) > 1L
+  d$style <- if (by_cause) d$cause_label else d$curve
+  d$tint <- if (by_cause && length(keys) == 1L) d$cause_label else d$curve
+  pal <- rep_len(col %||% .okabe_ito, if (layout == "stacked") nlevels(d$cause_label) else nlevels(d$tint))
+  lty <- .sx_lty(nlevels(d$style), lty, skip = if (any(is.finite(d$band_lower))) 3L)
   yl <- if (is.null(ylab)) (if (layout == "stacked") "Probability" else "Cumulative incidence") else ylab
   if (layout == "stacked") {
     # the same stacking as the base engine: cause 1 at the bottom, the running sum capped at 1
@@ -986,7 +1102,7 @@ cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
     st$curve <- factor(st$curve, levels = levels(d$curve)); st$cause_label <- factor(st$cause_label, levels = levels(d$cause_label))
     p <- ggplot2::ggplot(st, ggplot2::aes(x = time, ymin = ymin, ymax = ymax, fill = cause_label)) +
       ggplot2::geom_ribbon(alpha = 0.7, colour = NA) +
-      ggplot2::facet_wrap(~ curve) + ggplot2::scale_fill_manual(values = .okabe_ito, name = NULL) +
+      ggplot2::facet_wrap(~ curve) + ggplot2::scale_fill_manual(values = pal, name = NULL) +
       ggplot2::coord_cartesian(ylim = c(0, 1))
     if (any(st$over)) {
       t1 <- tapply(st$time[st$over], st$curve[st$over], min)
@@ -995,23 +1111,34 @@ cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
       cap <- c(cap, over_note)
     }
   } else {
-    p <- ggplot2::ggplot(d, ggplot2::aes(x = time, y = cif, colour = curve, fill = curve, group = interaction(curve, cause_label)))
+    p <- ggplot2::ggplot(d, ggplot2::aes(x = time, y = cif, colour = tint, fill = tint, linetype = style, group = interaction(curve, cause_label)))
     if (conf.int) {
-      p <- p + ggplot2::geom_ribbon(data = d[is.finite(d$lower) & !d$step, , drop = FALSE], ggplot2::aes(ymin = lower, ymax = upper), alpha = 0.15, colour = NA)
+      p <- p + ggplot2::geom_ribbon(data = d[is.finite(d$lower) & !d$step, , drop = FALSE], ggplot2::aes(ymin = lower, ymax = upper), alpha = 0.15, colour = NA, show.legend = FALSE)
       ds <- d[is.finite(d$lower) & d$step, , drop = FALSE]
-      if (nrow(ds)) p <- p + ggplot2::geom_rect(data = transform(ds, xend = stats::ave(ds$time, ds$curve, ds$cause, FUN = function(v) c(v[-1L], v[length(v)]))),
-                                                ggplot2::aes(xmin = time, xmax = xend, ymin = lower, ymax = upper), alpha = 0.15, colour = NA)
+      # one ribbon with corners for a step curve: separate rectangles would leave visible seams at every step
+      if (nrow(ds)) p <- p + ggplot2::geom_ribbon(data = .sx_rbind(lapply(split(ds, list(ds$curve, ds$cause), drop = TRUE), function(q) {
+        i <- rep(seq_len(nrow(q)), each = 2L); o <- q[i[-length(i)], , drop = FALSE]; o$time <- q$time[i[-1L]]; o
+      })), ggplot2::aes(ymin = lower, ymax = upper), alpha = 0.15, colour = NA, show.legend = FALSE)
     }
     if (band && "band_lower" %in% names(d) && any(is.finite(d$band_lower))) {
       db <- d[is.finite(d$band_lower), , drop = FALSE]
-      p <- p + ggplot2::geom_step(data = db, ggplot2::aes(y = band_lower), linetype = 2L, linewidth = lwd / 6) +
-        ggplot2::geom_step(data = db, ggplot2::aes(y = band_upper), linetype = 2L, linewidth = lwd / 6)
+      p <- p + ggplot2::geom_step(data = db, ggplot2::aes(y = band_lower), linetype = 3L, show.legend = FALSE, linewidth = lwd / 6) +
+        ggplot2::geom_step(data = db, ggplot2::aes(y = band_upper), linetype = 3L, show.legend = FALSE, linewidth = lwd / 6)
     }
     p <- p + ggplot2::geom_line(data = d[!d$step, , drop = FALSE], linewidth = lwd / 3) +
       ggplot2::geom_step(data = d[d$step, , drop = FALSE], linewidth = lwd / 3) +
-      ggplot2::scale_colour_manual(values = pal, name = NULL) + ggplot2::scale_fill_manual(values = pal, name = NULL, guide = "none")
+      ggplot2::scale_colour_manual(values = pal, name = NULL) + ggplot2::scale_fill_manual(values = pal, name = NULL, guide = "none") +
+      ggplot2::scale_linetype_manual(values = lty, name = NULL)
+    if (!is.null(marked) && nrow(marked)) {
+      marked$curve <- factor(marked$curve, levels = keys); marked$cause_label <- d$cause_label[match(marked$cause, d$cause)]
+      marked$style <- if (by_cause) marked$cause_label else marked$curve
+      marked$tint <- if (by_cause && length(keys) == 1L) marked$cause_label else marked$curve
+      marked$text <- if (percent) sprintf("%.1f%%", .sx_pct(marked$cif)) else sprintf("%.3f", marked$cif)
+      p <- p + ggplot2::geom_vline(xintercept = unique(marked$time), linetype = 3L, colour = "grey65", linewidth = 0.3) +
+        ggplot2::geom_point(data = marked, size = 1.6 * cex, show.legend = FALSE) +
+        ggplot2::geom_text(data = marked, ggplot2::aes(label = text), hjust = 1.1, vjust = -0.5, size = 3.2 * cex, show.legend = FALSE)
+    }
     if (layout == "panels") p <- p + ggplot2::facet_wrap(~ cause_label, scales = "free_y")
-    else p <- p + ggplot2::aes(linetype = cause_label) + ggplot2::labs(linetype = NULL)
   }
   # ggplot2 does not wrap titles: wrap them here for a figure about 7 inches wide; the title and the
   # subtitle start at the left edge of the whole plot, not of the panel
@@ -1030,7 +1157,7 @@ cif_plot <- function(x, newdata = NULL, cause = NULL, type = c("profile", "margi
   }
   if (percent) p <- p + ggplot2::scale_y_continuous(labels = function(v) paste0(.sx_round(.sx_pct(v)), "%"))
   if (!is.null(xlim) || !is.null(ylim)) p <- p + ggplot2::coord_cartesian(xlim = xlim, ylim = ylim)
-  if ((length(keys) == 1L && layout != "stacked") || !isTRUE(legend)) p <- p + ggplot2::theme(legend.position = "none")
+  if ((length(keys) == 1L && layout != "stacked" && !by_cause) || !isTRUE(legend)) p <- p + ggplot2::theme(legend.position = "none")
   p
 }
 

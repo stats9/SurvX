@@ -1,3 +1,4 @@
+import sys
 import numpy as np
 import pytest
 
@@ -79,3 +80,11 @@ def pytest_terminal_summary(terminalreporter):
     out = Path(__file__).parent / "golden"
     if out.exists():
         (out / "agreement_report.txt").write_text("\n".join(lines) + "\n")
+
+
+@pytest.fixture(autouse=True)
+def no_figure_stays_open():
+    """A figure that a test leaves open would be counted by the next test of the same process."""
+    yield
+    if "matplotlib.pyplot" in sys.modules:
+        sys.modules["matplotlib.pyplot"].close("all")

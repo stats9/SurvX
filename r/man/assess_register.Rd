@@ -26,9 +26,9 @@ concordance index; without it the concordance index of this class uses the risk 
 \code{assess_register()} and \code{assess_unregister()} return the class names registered, invisibly; \code{assess_registered()} returns them.
 }
 \description{
-\code{assess()} takes models of this package, \code{\link{risk_input}} objects and models of the packages it knows (through
-\pkg{riskRegression}'s \code{predictRisk()}). For any other class of model, \code{predict = } can be given in each call; \code{assess_register()}
-stores that function once for the class, so that \code{assess(fit, ...)} works with an object of the class like with any other source.
+\code{assess()} takes models of this package, \code{\link{risk_input}} objects, models of the packages it knows (through
+\pkg{riskRegression}'s \code{predictRisk()}) and any class with a method \code{predict(object, newdata, times, cause)} that gives the risk. For any other class of model, \code{predict = } can be given in each call; \code{assess_register()}
+stores that function once for the class, so that \code{assess(fit, ...)}, \code{\link{compare_models}} and \code{\link{model_scan}} work with an object of the class like with any other source.
 \code{assess_unregister()} removes the entry and \code{assess_registered()} lists the classes registered.
 
 \strong{Use it when} models of a class that \code{\link{assess}} does not know (a model of another package or one written

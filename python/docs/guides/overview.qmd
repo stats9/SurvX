@@ -1,0 +1,114 @@
+---
+title: "0. What does SurvX do, and why?"
+order: 0
+---
+
+## The question
+
+A study follows people until something happens. Some are still event-free when it ends, some can no longer
+experience the event because something else happened first, and the questions differ: how long, how likely, for
+whom, because of what, and how reliably can it be predicted? These usually need several packages with different data
+formats. SurvX answers them with one way of writing the data and one set of methods for the results.
+
+## One way to write the data
+
+```{python}
+import numpy as np
+import pandas as pd
+import survx
+
+pd.set_option("display.width", 110, "display.max_columns", None)
+```
+
+```{python}
+d = pd.read_csv("../data/colon.csv")
+d = d[(d["etype"] == 2) & (d["rx"] != "Lev")].copy()
+d["rx"] = pd.Categorical(d["rx"], ["Obs", "Lev+5FU"])        # first level (Obs) is the reference
+d["years"] = d["time"] / 365.25
+```
+
+`Event(time, status)` is the response of every model. `status` is 0 for censoring and 1, 2, ... for the causes.
+Delayed entry is `Event(time, status, entry = )`, interval censoring is `Interval(left, right)`.
+
+## A fit, and what can be done with it
+
+```{python}
+fit = survx.cox("Event(years, status) ~ rx + age + node4", d)
+print(fit)
+```
+
+Every fitted object prints an interpretation with the estimates. The same questions are asked of every model with
+the same functions:
+
+```{python}
+print(fit.to_frame()[["term", "exp_estimate", "exp_lower", "exp_upper", "p"]])
+print(fit.predict(d.iloc[:2], times=[1, 5], type="survival"))
+```
+
+```{python}
+#| fig-cap: "Estimated effects with 95% intervals."
+fit.plot();
+```
+
+## What was run, and where it comes from
+
+```{python}
+print(survx.methods_used(fit))
+print(survx.sx_references(fit))
+```
+
+For the larger analyses (time-varying, adjusted and separable effects, model guide, scan and comparison, assessment of
+predictions, simulated data) `report()` writes one HTML file with the summary, the figures, the tables, the methods in
+words, the settings and the references. It is a draft to be read and edited, not a finished result.
+
+```{python}
+#| eval: false
+te = survx.time_effects(fit, times=[1, 3, 5])
+survx.report(te)                                   # a temporary file, opened in the browser
+survx.report(te, file="time-effects.html")         # kept
+```
+
+## Why this package?
+
+* **One computational core.** The numerical work is done by one C++ library, used by every function.
+* **Comparisons are recorded.** Results are compared with established Python and R packages and with Monte Carlo studies with a
+  known truth; the validation scripts are in the source repository, directory `validation/`.
+* **The same numbers in R.** The R package SurvX calls the same core with the same names of functions and arguments; it needs no R to be installed
+  here.
+* **Data with known truth.** `sim_surv()` draws data for which the true risks are known, so that a method can be
+  judged before it is trusted (documents 11 and 12).
+
+It does not replace judgement about the design of a study, the choice of confounders or the clinical meaning of an
+effect.
+
+## Where to go
+
+| Question | Document |
+|---|---|
+| Does a group or treatment change survival? | 1 |
+| What is the absolute risk when events compete? | 2 |
+| A smooth parametric incidence for every cause | 3 |
+| The adjusted effect of a treatment | 4 |
+| How good is the prediction for a new patient? | 5 |
+| How accurate is a marker? | 6 |
+| Incomplete data: entry, intervals, clusters | 7 |
+| Beyond the follow-up: parametric and cure models | 8 |
+| Many covariates and non-linear effects | 9 |
+| Designing a trial | 10 |
+| Data with known truth | 11 |
+| Evaluating a method by simulation | 12 |
+| Which model, and what does each variable add? | 13 |
+| When an effect changes over time | 14 |
+| Monitoring a trial and changing it on the way | 15 |
+| Coming from lifelines, scikit-survival or R | 16 |
+| Survival models in scikit-learn pipelines | 17 |
+| How was the package validated? | 18 |
+
+## References
+
+Moertel CG, Fleming TR, Macdonald JS, et al. (1990). Levamisole and fluorouracil for adjuvant therapy of resected
+colon carcinoma. *New England Journal of Medicine* 322:352-358.
+
+```{python}
+survx.show_versions();
+```

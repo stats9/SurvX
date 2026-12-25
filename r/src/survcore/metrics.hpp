@@ -22,6 +22,7 @@
 #include <numeric>
 #include <vector>
 #include "nonparametric.hpp"
+#include "sorting.hpp"
 
 namespace survcore {
 
@@ -29,28 +30,29 @@ namespace survcore {
 // weighted product-limit estimate (counts replaced by sums of weights; extension of Graf et al. 1999, project rule 10(c)). The returned
 // weight is the censoring weight alone (the case weight is applied by the measures).
 inline std::vector<double> ipcw_weights(const std::vector<double>& time, const std::vector<int>& cause, double t,
-                                        const std::vector<double>* v = nullptr) {
+                                        const std::vector<double>* v = nullptr, const std::vector<std::size_t>* by_time = nullptr) {
+  // by_time (null: found here): the subjects in order of time, for callers with several horizons
   const std::size_t n = time.size();
-  std::vector<std::size_t> ord(n);
-  std::iota(ord.begin(), ord.end(), 0);
-  std::stable_sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
+  std::vector<std::size_t> own;
+  if (!by_time) { own.resize(n); std::iota(own.begin(), own.end(), 0); stable_order(own, time); }
+  const std::vector<std::size_t>& ord = by_time ? *by_time : own;
   auto vw = [&](std::size_t k) { return v ? (*v)[k] : 1.0; };
   std::vector<double> w(n, 0.0);
-  double G = 1.0, Gt = 1.0, at_risk = 0.0;
-  for (std::size_t k = 0; k < n; ++k) at_risk += vw(k);
+  std::vector<double> after;
+  if (v) after = weight_after(ord, time, vw);
+  double G = 1.0, Gt = 1.0;
   bool passed = false;
   for (std::size_t i = 0; i < n;) {
     const double u = time[ord[i]];
     if (u > t && !passed) { Gt = G; passed = true; }
-    double ev = 0.0, cens = 0.0, leave = 0.0;
+    double cens = 0.0;
     std::size_t j = i;
-    for (; j < n && time[ord[j]] == u; ++j) { (cause[ord[j]] == 0 ? cens : ev) += vw(ord[j]); leave += vw(ord[j]); }
+    for (; j < n && time[ord[j]] == u; ++j) if (cause[ord[j]] == 0) cens += vw(ord[j]);
     for (std::size_t q = i; q < j; ++q) {
       const std::size_t k = ord[q];
       if (u <= t && cause[k] != 0) w[k] = 1.0 / G;                 // G(X_i-)
     }
-    if (cens > 0.0) G *= 1.0 - cens / (at_risk - ev);              // events leave before censorings
-    at_risk -= leave;
+    if (cens > 0.0) G *= 1.0 - cens / ((v ? after[i] : static_cast<double>(n - j)) + cens);      // events leave before censorings
     i = j;
   }
   if (!passed) Gt = G;                                             // G(t) with t beyond the last time
@@ -69,6 +71,37 @@ inline double aj_at(const std::vector<double>& time, const std::vector<int>& cau
   return F;
 }
 
+// aj_at() at several times (in any order) from one pass over the data; by_time: the subjects in order of time.
+inline std::vector<double> aj_at_times(const std::vector<double>& time, const std::vector<int>& cause, int interest, const double* times, std::size_t nt,
+                                       const std::vector<double>* v, const std::vector<std::size_t>& by_time) {
+  const std::size_t n = time.size();
+  auto vw = [&](std::size_t k) { return v ? (*v)[k] : 1.0; };
+  std::vector<double> after, out(nt, 0.0);
+  if (v) after = weight_after(by_time, time, vw);
+  std::vector<std::size_t> at(nt);
+  std::iota(at.begin(), at.end(), 0);
+  std::sort(at.begin(), at.end(), [&](std::size_t a, std::size_t b) { return times[a] < times[b]; });
+  std::size_t next = 0;
+  double F = 0.0, S = 1.0;
+  for (std::size_t i = 0; i < n && next < nt;) {
+    const double u = time[by_time[i]];
+    for (; next < nt && times[at[next]] < u; ++next) out[at[next]] = F;
+    double d = 0.0, dall = 0.0, leave = 0.0;
+    std::size_t j = i;
+    for (; j < n && time[by_time[j]] == u; ++j) {
+      const std::size_t k = by_time[j];
+      const double wk = vw(k);
+      leave += wk;
+      if (cause[k] != 0) { dall += wk; if (cause[k] == interest) d += wk; }
+    }
+    const double Y = v ? after[i] + leave : static_cast<double>(n - i);
+    if (dall > 0.0 && Y > 0.0) { F += S * d / Y; S *= 1.0 - dall / Y; }
+    i = j;
+  }
+  for (; next < nt; ++next) out[at[next]] = F;
+  return out;
+}
+
 struct BrierResult { double brier, brier_null, ipa; };
 
 // w (null: the marginal Kaplan-Meier weights above): the inverse probability of censoring weights of every subject at t, for example
@@ -76,10 +109,12 @@ struct BrierResult { double brier, brier_null, ipa; };
 // BS = sum cw_i w_i (y_i - pi_i)^2 / sum cw_i (extension, project rule 10(c); equal to the data set with row i repeated cw_i times).
 inline BrierResult brier_score(const std::vector<double>& time, const std::vector<int>& cause, int interest,
                                const std::vector<double>& pred, double t, const std::vector<double>* wext = nullptr,
-                               const std::vector<double>* cw = nullptr) {
+                               const std::vector<double>* cw = nullptr, const double* null_risk = nullptr) {
+  // null_risk (null: the Aalen-Johansen estimate at t, found here): the risk of the model without covariates, for callers with several models
   const std::size_t n = time.size();
-  const std::vector<double> w = wext ? *wext : ipcw_weights(time, cause, t, cw);
-  const double f0 = aj_at(time, cause, interest, t, cw);
+  const std::vector<double> w_own = wext ? std::vector<double>() : ipcw_weights(time, cause, t, cw);
+  const std::vector<double>& w = wext ? *wext : w_own;
+  const double f0 = null_risk ? *null_risk : aj_at(time, cause, interest, t, cw);
   double bs = 0.0, b0 = 0.0, V = 0.0;
   for (std::size_t i = 0; i < n; ++i) {
     const double y = (time[i] <= t && cause[i] == interest) ? 1.0 : 0.0;
@@ -98,13 +133,15 @@ inline BrierResult brier_score(const std::vector<double>& time, const std::vecto
 // Weighted probability that a case has a larger predicted risk than a control (ties count 1/2).
 inline double auc_t(const std::vector<double>& time, const std::vector<int>& cause, int interest,
                     const std::vector<double>& pred, double t, const std::vector<double>* wext = nullptr,
-                    const std::vector<double>* cw = nullptr) {
+                    const std::vector<double>* cw = nullptr, const std::vector<std::size_t>* by_pred = nullptr) {
+  // by_pred (null: found here): the subjects in order of the predicted risk
   const std::size_t n = time.size();
   std::vector<double> w = wext ? *wext : ipcw_weights(time, cause, t, cw);
   if (cw) for (std::size_t i = 0; i < n; ++i) w[i] *= (*cw)[i];     // case weight times censoring weight (extension, rule 10(c))
   std::vector<std::size_t> ord;
-  for (std::size_t i = 0; i < n; ++i) if (w[i] > 0.0) ord.push_back(i);
-  std::sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return pred[a] < pred[b]; });
+  ord.reserve(n);
+  for (std::size_t q = 0; q < n; ++q) { const std::size_t i = by_pred ? (*by_pred)[q] : q; if (w[i] > 0.0) ord.push_back(i); }
+  if (!by_pred) std::sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return pred[a] < pred[b]; });
   double wcase = 0.0, wctrl = 0.0, below = 0.0, num = 0.0;
   for (std::size_t i = 0; i < ord.size();) {
     std::size_t j = i;
@@ -137,7 +174,7 @@ inline CalibrationResult calibration(const std::vector<double>& time, const std:
   const std::size_t n = time.size();
   std::vector<std::size_t> ord(n);
   std::iota(ord.begin(), ord.end(), 0);
-  std::stable_sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return pred[a] < pred[b]; });
+  stable_order(ord, pred);
   double Wtot = 0.0;
   bool unit = true;
   for (std::size_t i = 0; i < n; ++i) { const double c = cw ? (*cw)[i] : 1.0; Wtot += c; unit = unit && c == 1.0; }
@@ -155,18 +192,51 @@ inline CalibrationResult calibration(const std::vector<double>& time, const std:
       before += c;
     }
   }
+  // the subjects are sorted by time once and dealt out to the groups in this order
+  std::vector<std::size_t> of(n), by_time, id(n);
+  for (std::size_t q = 0; q < n; ++q) of[ord[q]] = grp[q];
+  std::iota(id.begin(), id.end(), 0);
+  std::vector<std::vector<double>> tg(cw ? G : 0), wg(cw ? G : 0);
+  std::vector<std::vector<int>> cg(cw ? G : 0);
+  // The Aalen-Johansen estimate of a group as it stands after the times read so far: S(t-), F, the subjects at risk, and the events of the open time
+  struct Path {
+    double S = 1.0, F = 0.0, u = 0.0;
+    std::size_t at_risk = 0, here = 0, d = 0, dall = 0;
+    void close() {
+      if (dall > 0) { const double Y = static_cast<double>(at_risk); F += S * static_cast<double>(d) / Y; S *= 1.0 - static_cast<double>(dall) / Y; }
+      at_risk -= here; here = d = dall = 0;
+    }
+  };
+  std::vector<Path> path(G);
+  for (std::size_t g : of) ++path[g].at_risk;
+  if (cw) {
+    by_time = id;
+    stable_order(by_time, time);
+    for (std::size_t k : by_time) { const std::size_t g = of[k]; tg[g].push_back(time[k]); cg[g].push_back(cause[k]); wg[g].push_back((*cw)[k]); }
+  } else {                                                // the estimate at t needs the number of the later subjects only; one pass for all groups
+    by_time.reserve(n);
+    for (std::size_t i = 0; i < n; ++i) if (time[i] <= t) by_time.push_back(i);
+    stable_order(by_time, time);
+    for (std::size_t k : by_time) {
+      Path& a = path[of[k]];
+      if (time[k] != a.u) { a.close(); a.u = time[k]; }
+      ++a.here;
+      if (cause[k] != 0) { ++a.dall; if (cause[k] == interest) ++a.d; }
+    }
+    for (Path& a : path) a.close();
+  }
   CalibrationResult r;
   std::size_t q = 0;
   for (std::size_t g = 0; g < G; ++g) {
-    std::vector<double> tt, ww; std::vector<int> cc;
     double mp = 0.0, sw = 0.0;
-    for (; q < n && grp[q] == g; ++q) {
-      const double c = cw ? (*cw)[ord[q]] : 1.0;
-      tt.push_back(time[ord[q]]); cc.push_back(cause[ord[q]]); ww.push_back(c); mp += c * pred[ord[q]]; sw += c;
-    }
-    if (tt.empty() || !(sw > 0.0)) continue;
+    for (; q < n && grp[q] == g; ++q) { const double c = cw ? (*cw)[ord[q]] : 1.0; mp += c * pred[ord[q]]; sw += c; }
+    if (!(sw > 0.0)) continue;
     mp /= sw;
-    const double obs = aj_at(tt, cc, interest, t, cw ? &ww : nullptr);
+    double obs = path[g].F;
+    if (cw) {
+      const std::vector<std::size_t> own(id.begin(), id.begin() + static_cast<std::ptrdiff_t>(tg[g].size()));
+      obs = aj_at_times(tg[g], cg[g], interest, &t, 1, &wg[g], own)[0];
+    }
     r.mean_pred.push_back(mp); r.observed.push_back(obs); r.size.push_back(sw);
     r.error += sw / Wtot * std::fabs(mp - obs);
   }

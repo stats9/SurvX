@@ -99,6 +99,16 @@ def describe(v):
     return type(v).__name__
 
 
+def column_names(data):
+    """The names of the columns of the data: a data frame of pandas, a dict or the like has keys(), a data frame of polars has columns only."""
+    return list(data.keys() if hasattr(data, "keys") else data.columns)
+
+
+def is_data(v):
+    """A data frame of pandas or polars, or a dict of columns (or another object with keys())."""
+    return hasattr(v, "keys") or type(v).__module__.split(".")[0] == "polars" and hasattr(v, "get_columns")
+
+
 def as_column(name, raw):
     """A user's data column as a model-frame value: float64 array, Factor, Char, Matrix or an Event/Interval."""
     if isinstance(raw, (Outcome, Factor, Char, Matrix)):
@@ -108,6 +118,10 @@ def as_column(name, raw):
         cat = raw.cat if hasattr(raw, "cat") else raw
         codes = np.asarray(cat.codes, dtype=np.int32)
         return Factor(codes, [level_text(c) for c in cat.categories], bool(cat.ordered))
+    if type(dtype).__module__.split(".")[0] == "polars" and hasattr(dtype, "categories") and type(dtype).__name__ == "Enum":       # its categories are the levels, in their order
+        levels = [str(v) for v in dtype.categories]
+        place = {v: i for i, v in enumerate(levels)}
+        return Factor(np.array([-1 if v is None else place[v] for v in raw.to_list()], dtype=np.int32), levels, False)
     if hasattr(raw, "to_numpy") and not isinstance(raw, np.ndarray):
         raw = raw.to_numpy()
     if isinstance(raw, (str, bytes)):
@@ -153,7 +167,8 @@ def row_na(v):
     if isinstance(v, np.ndarray):
         return np.isnan(v)
     if isinstance(v, Outcome):
-        return np.isnan(np.asarray(v.values)).any(axis=1)
+        na = np.isnan(np.asarray(v.values))
+        return na.any(axis=1) if na.any() else np.zeros(len(na), dtype=bool)
     return v.is_na()
 
 
@@ -259,11 +274,14 @@ def _as_list(v):
 
 
 def droplevels(f):
-    used = sorted(set(int(c) for c in f.codes if c >= 0))
+    known = f.codes >= 0
+    if len(f.levels) == 1 and known.any():
+        return f
+    used = np.unique(f.codes[known])
     if len(used) == len(f.levels):
         return f
-    remap = {c: i for i, c in enumerate(used)}
-    return Factor([remap.get(int(c), -1) for c in f.codes], [f.levels[c] for c in used], f.ordered, f.logical)
+    codes = np.where(f.codes < 0, -1, np.searchsorted(used, f.codes))
+    return Factor(codes, [f.levels[c] for c in used], f.ordered, f.logical)
 
 
 def interaction(parts, drop=False, sep=".", lex_order=False):

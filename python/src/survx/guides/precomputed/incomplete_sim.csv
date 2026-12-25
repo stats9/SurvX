@@ -1,0 +1,7 @@
+"question","method","estimate","truth"
+"delayed entry: survival at time 3","entry ignored",0.76442307948516,0.594749338357888
+"delayed entry: survival at time 3","entry used",0.594443304067671,0.594749338357888
+"interval censoring: survival at time 3","midpoint imputed, Kaplan-Meier",0.448825,0.594749338357888
+"interval censoring: survival at time 3","interval-censored likelihood (Weibull)",0.594961100440524,0.594749338357888
+"clusters: coverage of the 95% interval","clustering ignored",0.64,0.95
+"clusters: coverage of the 95% interval","robust standard error, cluster()",0.942,0.95

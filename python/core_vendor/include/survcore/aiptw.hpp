@@ -14,6 +14,13 @@
 //     Ozenne, Scheike, Staerk & Gerds (2020), Biom J 62:751-763: the competing-risks cumulative incidence (riskRegression::ate).
 // Variance: the empirical variance of the influence function divided by n (the nuisance models are treated as known, as in
 // the efficient case of the sources; the bootstrap of adjusted_risk() accounts for their estimation).
+// Other target populations (balancing weights h / e, balancing.hpp): the augmented estimator of Mao, Li & Greene (2019), Stat Methods Med Res
+// 28:2439-2454, eq. (6), and of Zeng, Li, Hu & Li (2023), Stat Sin 33:2161-2184, eq. (3.7), with phi in place of the outcome:
+//   psi_a = sum_i h_i m_a(Z_i) / sum_i h_i + sum_i 1{A_i = a} w_i (phi_i - m_a(Z_i)) / sum_i 1{A_i = a} w_i.
+// One treatment group as the target: h_i = 1{A_i = f}, not its estimated probability, which gives the doubly robust score of Chernozhukov et al. (2018),
+// Econom J 21:C1-C68, eq. (5.4) (E[D (Y - m_0)] - E[e / (1 - e) (1 - D) (Y - m_0)]); with more than two groups the ratio is e_f / e_a (Li & Li 2019,
+// Table 1). Overlap and matching: h_i = h(e(Z_i)), which is not doubly robust (Mao, Li & Greene 2019, Theorem 1). The variance contains the estimation
+// of the treatment model (the equation system (8) there); that of the outcome model has no first-order effect when the treatment model is right.
 // The contrasts use the joint influence functions: difference psi_a - psi_ref and log ratio (delta method). All arithmetic of the
 // estimator is here (rule 1); the nuisance functions are supplied by the caller on a grid of times.
 #pragma once
@@ -21,6 +28,8 @@
 #include <cmath>
 #include <cstddef>
 #include <vector>
+
+#include "balancing.hpp"
 
 namespace survcore {
 
@@ -40,10 +49,14 @@ namespace survcore {
 // left limit S(t-), the value at the previous grid time (right for a step function whose jumps lie on the grid: Cox and
 // cause-specific Cox models; this is the convention of riskRegression::ate at tied times); s_left = 0: S(t) (continuous models).
 // Fa (n x K x nt row-major): F_k(tau_j | a, Z_i) for every treatment value a. e: P(A = A_i | Z_i). augment: 0 = IPCW only.
+// target, focal: the target population (balancing.hpp); for another one than all subjects w (the weights of balancing_weights(), possibly truncated)
+// replaces 1 / e, P (n x K) holds the probabilities of the treatment model and X (n x p, or null: probabilities treated as known) its design. cluster
+// (codes from 0, or null): the influences are added within clusters. P, w, X are not used for target all.
 // Returns 0 or a negative code (-1 dimensions, -2 invalid numbers).
 inline int aiptw_cif(int n, int K, int nt, int ng, const double* grid, const double* tau, const double* time, const int* status,
                      int cause, const int* arm, const double* e, const double* Fobs, const double* Sobs, const double* Gobs,
-                     const double* Fa, const double* dLam, int augment, int s_left, const double* cw, double* psi, double* se, double* diff,
+                     const double* Fa, const double* dLam, int augment, int s_left, const double* cw, int p, const double* X,
+                     const double* P, Target target, int focal, const double* w, const int* cluster, double* psi, double* se, double* diff,
                      double* diff_se, double* ratio, double* lratio_se) {
   if (n < 2 || K < 2 || nt < 1 || ng < 1) return -1;
   for (int g = 0; g < ng; ++g) if (!std::isfinite(grid[g]) || (g > 0 && !(grid[g] > grid[g - 1]))) return -2;
@@ -75,6 +88,9 @@ inline int aiptw_cif(int n, int K, int nt, int ng, const double* grid, const dou
   const std::size_t N = static_cast<std::size_t>(n), NG = static_cast<std::size_t>(ng), NT = static_cast<std::size_t>(nt),
                     KK = static_cast<std::size_t>(K);
   std::vector<double> corr(N * NT, 0.0), A1(NG), A2(NG);
+  // S is one minus the sum of the incidences: where it is 0, rounding leaves about 1e-17, which must not become a divisor. The quotient
+  // {F(tau) - F(t)} / S(t) has no correct digits below this value; the subject then has no remaining risk and the term is 0.
+  constexpr double kNoSurvival = 1e-10;
   for (int i = 0; i < n; ++i) {
     const double* F = Fobs + static_cast<std::size_t>(i) * NG;
     const double* S = Sobs + static_cast<std::size_t>(i) * NG;
@@ -88,7 +104,7 @@ inline int aiptw_cif(int n, int K, int nt, int ng, const double* grid, const dou
         const double dl = dLam ? dLam[static_cast<std::size_t>(i) * NG + g] : std::log(gprev / G[g]);
         if (!(dl >= -1e-12) || !std::isfinite(dl)) return -2;   // the censoring survival must not increase
         const double sg = s_left ? (g == 0 ? 1.0 : S[g - 1]) : S[g];
-        const double w = sg > 0.0 ? dl / (gprev * sg) : 0.0;   // gprev = G(t-)
+        const double w = sg > kNoSurvival ? dl / (gprev * sg) : 0.0;   // gprev = G(t-)
         s1 += w; s2 += w * F[g];
         A1[g] = s1; A2[g] = s2;
         gprev = G[g];
@@ -105,7 +121,7 @@ inline int aiptw_cif(int n, int K, int nt, int ng, const double* grid, const dou
         else if (status[i] == 0 && augment) {                // censored inside [0, tau]: the jump of N_C
           const double Ft = F[gt[j]];
           const double sg = s_left ? (g == 0 ? 1.0 : S[g - 1]) : S[g];
-          if (sg > 0.0) v += (Ft - F[g]) / (sg * gl);
+          if (sg > kNoSurvival) v += (Ft - F[g]) / (sg * gl);
         }
       }
       if (augment) {
@@ -116,43 +132,70 @@ inline int aiptw_cif(int n, int K, int nt, int ng, const double* grid, const dou
       corr[static_cast<std::size_t>(i) * NT + j] = v;
     }
   }
-  // influence function of every treatment value: psi_a(j) = mean_i IF_ia(j)
-  std::vector<double> IF(N * KK * NT);
-  const double nn = sumw;
-  for (int j = 0; j < nt; ++j) {
-    for (int a = 0; a < K; ++a) {
-      double s = 0.0;
-      for (int i = 0; i < n; ++i) {
-        const double m = Fa[(static_cast<std::size_t>(i) * KK + a) * NT + j];
-        if (!std::isfinite(m)) return -2;
-        const double v = m + (arm[i] == a ? (corr[static_cast<std::size_t>(i) * NT + j] - m) / e[i] : 0.0);
-        IF[(static_cast<std::size_t>(i) * KK + a) * NT + j] = v;
-        s += (cw ? cw[i] : 1.0) * v;
-      }
-      psi[a * nt + j] = s / nn;
+  // influences phi_ia(j) of the K estimates at every time: their sum with the case weights is zero
+  std::size_t C = 0;
+  if (cluster) for (int i = 0; i < n; ++i) C = std::max(C, static_cast<std::size_t>(cluster[i]) + 1);
+  const bool balanced = target != Target::all;
+  const std::size_t Q = KK - 1, f = static_cast<std::size_t>(focal);
+  std::vector<double> h, dh, dw;                       // tilting function and the derivatives of h and w
+  std::unique_ptr<TreatmentScore> score;
+  if (balanced) {
+    h.assign(N, 0.0); dh.assign(N * Q, 0.0); dw.assign(N * Q, 0.0);
+    std::vector<double> full;
+    balancing_weights(N, KK, P, arm, target, f, 0.0, full, cw);
+    for (std::size_t i = 0; i < N; ++i) {
+      const double* q = P + i * KK;
+      if (target == Target::group) h[i] = static_cast<std::size_t>(arm[i]) == f ? 1.0 : 0.0;
+      else { h[i] = tilting(KK, q, target, f); tilting_derivative(KK, q, target, h[i], dh.data() + i * Q); }
+      if (std::fabs(w[i] - full[i]) <= 1e-9 * full[i]) weight_derivative(KK, q, static_cast<std::size_t>(arm[i]), target, f, w[i], dh.data() + i * Q, dw.data() + i * Q);
     }
+    if (X) score = std::make_unique<TreatmentScore>(N, static_cast<std::size_t>(p), KK, X, P, arm, cw);
   }
-  auto F_ = [&](int i, int a, int j) { return IF[(static_cast<std::size_t>(i) * KK + a) * NT + j]; };
-  for (int j = 0; j < nt; ++j) {
-    for (int a = 0; a < K; ++a) {
-      double s = 0.0;
-      for (int i = 0; i < n; ++i) { const double d = F_(i, a, j) - psi[a * nt + j]; s += (cw ? cw[i] : 1.0) * d * d; }
-      se[a * nt + j] = std::sqrt(s) / nn;
-    }
-    for (int a = 1; a < K; ++a) {
-      const double p0 = psi[j], pa = psi[a * nt + j];
-      const int o = (a - 1) * nt + j;
-      diff[o] = pa - p0;
-      ratio[o] = pa / p0;
-      double sd = 0.0, sl = 0.0;
-      for (int i = 0; i < n; ++i) {
-        const double ci = cw ? cw[i] : 1.0;
-        const double d = (F_(i, a, j) - pa) - (F_(i, 0, j) - p0);
-        sd += ci * d * d;
-        if (pa > 0.0 && p0 > 0.0) { const double l = (F_(i, a, j) - pa) / pa - (F_(i, 0, j) - p0) / p0; sl += ci * l * l; }
+  std::vector<double> phi(N * KK), b(score ? score->size() : 0), work, ps(KK), s1(KK), sd(KK), sl(KK), deta(Q);
+  for (std::size_t j = 0; j < NT; ++j) {
+    for (std::size_t a = 0; a < KK; ++a) {
+      auto m = [&](std::size_t i) { return Fa[(i * KK + a) * NT + j]; };
+      if (!balanced) {
+        double s = 0.0;
+        for (std::size_t i = 0; i < N; ++i) {
+          if (!std::isfinite(m(i))) return -2;
+          const double v = m(i) + (static_cast<std::size_t>(arm[i]) == a ? (corr[i * NT + j] - m(i)) / e[i] : 0.0);
+          phi[i * KK + a] = v;
+          s += (cw ? cw[i] : 1.0) * v;
+        }
+        ps[a] = s / sumw;
+        for (std::size_t i = 0; i < N; ++i) phi[i * KK + a] = (phi[i * KK + a] - ps[a]) / sumw;
+        continue;
       }
-      diff_se[o] = std::sqrt(sd) / nn;
-      lratio_se[o] = (pa > 0.0 && p0 > 0.0) ? std::sqrt(sl) / nn : std::nan("");
+      double sh = 0.0, sm = 0.0, sw = 0.0, sr = 0.0;
+      for (std::size_t i = 0; i < N; ++i) {
+        const double c = cw ? cw[i] : 1.0;
+        if (!std::isfinite(m(i))) return -2;
+        sh += c * h[i]; sm += c * h[i] * m(i);
+        if (static_cast<std::size_t>(arm[i]) == a) { sw += c * w[i]; sr += c * w[i] * (corr[i * NT + j] - m(i)); }
+      }
+      if (!(sh > 0.0 && sw > 0.0)) return -3;
+      const double mean = sm / sh, rest = sr / sw;
+      ps[a] = mean + rest;
+      std::fill(b.begin(), b.end(), 0.0);
+      for (std::size_t i = 0; i < N; ++i) {
+        const bool in = static_cast<std::size_t>(arm[i]) == a;
+        const double u = (m(i) - mean) / sh, r = in ? (corr[i * NT + j] - m(i) - rest) / sw : 0.0;
+        phi[i * KK + a] = h[i] * u + w[i] * r;
+        if (score) {
+          for (std::size_t q = 0; q < Q; ++q) deta[q] = dh[i * Q + q] * u + (in ? dw[i * Q + q] * r : 0.0);
+          score->add(i, cw ? cw[i] : 1.0, deta.data(), b.data());
+        }
+      }
+      if (score) for (std::size_t i = 0; i < N; ++i) phi[i * KK + a] += score->correction(i, b.data());
+    }
+    influence_se(N, KK, phi.data(), ps.data(), cw, cluster, C, work, s1.data(), sd.data(), sl.data());
+    for (std::size_t a = 0; a < KK; ++a) {
+      psi[a * NT + j] = ps[a]; se[a * NT + j] = s1[a];
+      if (a == 0) continue;
+      const std::size_t o = (a - 1) * NT + j;
+      diff[o] = ps[a] - ps[0]; diff_se[o] = sd[a - 1];
+      ratio[o] = ps[a] / ps[0]; lratio_se[o] = sl[a - 1];
     }
   }
   return 0;

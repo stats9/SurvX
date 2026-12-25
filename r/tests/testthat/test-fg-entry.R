@@ -32,7 +32,8 @@ test_that("fg() with delayed entry agrees with survival::finegray + coxph", {
   expect_true(all(is.finite(p) & p >= 0 & p <= 1))
   expect_output(print(f), "Geskus")
   cd <- cif_data(f, B = 20)
-  expect_true(all(cd$cause == 1L))
+  expect_identical(unique(cd$cause), 1:2)                 # the model of the other cause has the same covariates and entry times
+  cd <- cd[cd$cause == 1L, ]
   expect_close(cd$cif, predict(f, SurvX:::.profile(f)$X |> as.data.frame(), times = cd$time)[1, ], 1e-8)
   with_null_device(expect_no_error(cif_plot(f, B = 10)))
 })

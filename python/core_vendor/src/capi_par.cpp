@@ -90,11 +90,12 @@ int sc_par_fit(int n, int p, int dist, int aft, int nk, const double* knots, con
     if (status[i]) ++events;
   }
   if (!events) return -3;
-  const ColumnScale cs = scale_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);   // scaling.hpp
+  const ColumnScale cs = condition_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);   // scaling.hpp
   ParData dat; dat.n = n; dat.entry = entry; dat.time = time; dat.status = status; dat.X = cs.data(X);
+  ParUnit unit; unit.set(sp, dat);
   ParModel m{sp, dat}; m.prepare();
   std::vector<double> start = init ? std::vector<double>(init, init + sp.npar()) : par_start(sp, dat);
-  if (init) coef_to_scaled(cs, 1, start.data());
+  if (init) { coef_to_scaled(cs, 1, start.data()); unit.theta_to(sp, start.size(), start.data()); }
   if (!init && sp.dist == PD_GENGAMMA) {
     // start from the Weibull AFT fit, which is the generalized gamma with Q = 1
     ParSpec w = sp; w.dist = PD_WEIBULL; w.knots.clear();
@@ -103,13 +104,17 @@ int sc_par_fit(int n, int p, int dist, int aft, int nk, const double* knots, con
     if (std::isfinite(rw.ll)) { start.assign(rw.beta.begin(), rw.beta.end()); start.push_back(1.0); }
   }
   FitResult r = par_newton(m, start, max_iter, tol);
+  flag_monotone(r, n, p, dat.X, 1);
+  flag_flat(r, sp, dat);
   const std::size_t P = sp.npar();
   for (std::size_t j = 0; j < P; ++j) theta[j] = r.beta[j];
   if (var) for (std::size_t j = 0; j < P * P; ++j) var[j] = r.var.n == P ? r.var.a[j] : kNaN;
+  unit.theta_from(sp, sp.npar(), theta);
   coef_from_scaled(cs, 1, theta);
+  unit.var_from(sp, P, P, var);
   var_from_scaled(cs, 1, P, var);
   if (info) {
-    info->loglik_init = r.ll_init; info->loglik = r.ll; info->grad_maxabs = r.grad_maxabs;
+    info->loglik_init = unit.loglik_from(dat, r.ll_init); info->loglik = unit.loglik_from(dat, r.ll); info->grad_maxabs = r.grad_maxabs;
     info->iterations = r.iterations; info->converged = r.converged; info->flags = r.flags; info->n_events = events;
   }
   return 0;
@@ -131,33 +136,38 @@ int sc_par_fit_ic(int n, int p, int dist, int aft, int nk, const double* knots, 
     if (ty) ++events;
   }
   if (!events) return -3;
-  const ColumnScale cs = scale_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);   // scaling.hpp
+  const ColumnScale cs = condition_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);   // scaling.hpp
   ParData dat; dat.n = n; dat.time = time; dat.status = type; dat.X = cs.data(X); dat.time2 = time2;
+  ParUnit unit; unit.set(sp, dat);
   ParModel m{sp, dat}; m.prepare();
   std::vector<double> start;
   if (init) {
     start.assign(init, init + sp.npar());
-    coef_to_scaled(cs, 1, start.data());
+    coef_to_scaled(cs, 1, start.data()); unit.theta_to(sp, start.size(), start.data());
   } else {
     // no start given: the closed-form start of the exact-time fit (exponential rate, covariate
     // coefficients 0) computed on the midpoints of the intervals; coefficients 0 need no scaling
     std::vector<double> mid(n); std::vector<int> ev(n);
     for (int i = 0; i < n; ++i) {
       const int ty = type[i];
-      mid[i] = ty == 2 ? 0.5 * (time[i] + time2[i]) : ty == 3 ? 0.5 * time2[i] : time[i];
+      mid[i] = ty == 2 ? 0.5 * (dat.time[i] + dat.time2[i]) : ty == 3 ? 0.5 * dat.time2[i] : dat.time[i];
       ev[i] = ty > 0;
     }
     ParData md; md.n = n; md.time = mid.data(); md.status = ev.data();
     start = par_start(sp, md);
   }
   FitResult r = par_newton(m, start, max_iter, tol);
+  flag_monotone(r, n, p, dat.X, 1);
+  flag_flat(r, sp, dat);
   const std::size_t P = sp.npar();
   for (std::size_t j = 0; j < P; ++j) theta[j] = r.beta[j];
   if (var) for (std::size_t j = 0; j < P * P; ++j) var[j] = r.var.n == P ? r.var.a[j] : kNaN;
+  unit.theta_from(sp, sp.npar(), theta);
   coef_from_scaled(cs, 1, theta);
+  unit.var_from(sp, P, P, var);
   var_from_scaled(cs, 1, P, var);
   if (info) {
-    info->loglik_init = r.ll_init; info->loglik = r.ll; info->grad_maxabs = r.grad_maxabs;
+    info->loglik_init = unit.loglik_from(dat, r.ll_init); info->loglik = unit.loglik_from(dat, r.ll); info->grad_maxabs = r.grad_maxabs;
     info->iterations = r.iterations; info->converged = r.converged; info->flags = r.flags; info->n_events = events;
   }
   return 0;
@@ -208,22 +218,23 @@ int sc_par_fit2(int n, int p, int dist, int aft, int rp_scale, int nk, const dou
     if (ty && (!weights || weights[i] > 0.0)) ++events;
   }
   if (!events) return -3;
-  const ColumnScale cs = scale_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);   // scaling.hpp
+  const ColumnScale cs = condition_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);   // scaling.hpp
   ParData dat; dat.n = n; dat.entry = entry; dat.time = time; dat.status = type; dat.X = cs.data(X);
   dat.time2 = time2; dat.weights = weights; dat.offset = offset; dat.nv = nv; dat.V = V; dat.vuse = ns > 0 ? vuse : nullptr;
+  ParUnit unit; unit.set(sp, dat);
   ParModel m{sp, dat}; m.prepare();
   const int P = m.npar();
   std::vector<double> start;
   if (init) {
     start.assign(init, init + P);
-    coef_to_scaled(cs, 1, start.data());
+    coef_to_scaled(cs, 1, start.data()); unit.theta_to(sp, start.size(), start.data());
   } else if (time2) {
     // the closed-form start of the exact-time fit on the midpoints of the intervals (as sc_par_fit_ic)
     std::vector<double> mid(n); std::vector<int> ev(n);
     for (int i = 0; i < n; ++i) {
       const int ty = type[i];
-      const double e = entry ? entry[i] : 0.0;
-      mid[i] = ty == 2 ? 0.5 * (time[i] + time2[i]) : ty == 3 ? 0.5 * (e + time2[i]) : time[i];
+      const double e = dat.entry ? dat.entry[i] : 0.0;
+      mid[i] = ty == 2 ? 0.5 * (dat.time[i] + dat.time2[i]) : ty == 3 ? 0.5 * (e + dat.time2[i]) : dat.time[i];
       ev[i] = ty > 0;
     }
     ParData md = dat; md.time = mid.data(); md.status = ev.data(); md.time2 = nullptr;
@@ -243,6 +254,8 @@ int sc_par_fit2(int n, int p, int dist, int aft, int rp_scale, int nk, const dou
     }
   }
   FitResult r = par_newton(m, start, max_iter, tol);
+  flag_monotone(r, n, p, dat.X, 1);
+  flag_flat(r, sp, dat);
   const std::size_t PP = static_cast<std::size_t>(P);
   const bool has_var = r.var.n == PP;
   // robust variance and cluster scores, in the scaled coordinates, then back
@@ -251,18 +264,23 @@ int sc_par_fit2(int n, int p, int dist, int aft, int rp_scale, int nk, const dou
     std::vector<double> S(static_cast<std::size_t>(n) * PP);
     m.scores(r.beta, S.data());
     cluster_sandwich(n, PP, S.data(), cluster, C, has_var ? r.var.a.data() : nullptr, var_robust, U);
-    if (var_robust && has_var) var_from_scaled(cs, 1, PP, var_robust);
+    if (var_robust && has_var) { unit.var_from(sp, PP, PP, var_robust); var_from_scaled(cs, 1, PP, var_robust); }
   }
   if (score) {
     for (std::size_t j = 0; j < U.size(); ++j) score[j] = U[j];
-    for (int c = 0; c < C; ++c) coef_to_scaled(cs, 1, score + static_cast<std::size_t>(c) * PP);   // d/d b = s * d/d b_scaled
+    for (int c = 0; c < C; ++c) {
+      double* u = score + static_cast<std::size_t>(c) * PP;
+      unit.score_from(sp, PP, u); score_from_scaled(cs, 1, u);
+    }
   }
   for (std::size_t j = 0; j < PP; ++j) theta[j] = r.beta[j];
   if (var_model) for (std::size_t j = 0; j < PP * PP; ++j) var_model[j] = has_var ? r.var.a[j] : kNaN;
+  unit.theta_from(sp, PP, theta);
   coef_from_scaled(cs, 1, theta);
+  unit.var_from(sp, PP, PP, var_model);
   var_from_scaled(cs, 1, PP, var_model);
   if (info) {
-    info->loglik_init = r.ll_init; info->loglik = r.ll; info->grad_maxabs = r.grad_maxabs;
+    info->loglik_init = unit.loglik_from(dat, r.ll_init); info->loglik = unit.loglik_from(dat, r.ll); info->grad_maxabs = r.grad_maxabs;
     info->iterations = r.iterations; info->converged = r.converged; info->flags = r.flags; info->n_events = events;
   }
   return 0;
@@ -285,8 +303,8 @@ int sc_par_predict2(int dist, int aft, int rp_scale, int nk, const double* knots
   int nz = 0;
   if (!vuse_ok(sp.nshape(), nv, vuse, nz)) return -1;
   const std::size_t P = static_cast<std::size_t>(sp.npar() + nz);
-  std::vector<double> th(theta, theta + P), V;
-  if (var) V.assign(var, var + P * P);
+  const std::vector<double> th(theta, theta + P);
+  const VarRoot V = var ? VarRoot(P, var) : VarRoot();
   for (int j = 0; j < nt; ++j) {
     auto value = [&](const std::vector<double>& t, int i) {
       std::vector<double> ti;
@@ -340,11 +358,11 @@ int sc_par_residuals2(int dist, int aft, int rp_scale, int nk, const double* kno
 // posterior of every cluster frailty.
 int sc_par_frailty(int n, int p, int dist, int aft, int nk, const double* knots, const double* time, const int* status,
                    const double* X, const int* cluster, int C, const double* init, int max_iter, double tol,
-                   double* theta, double* var, sc_fit_info* info, double* shape, double* rate) {
+                   double* theta, double* var, sc_fit_info* info, double* shape, double* rate) try {
   if (!init) return -1;
   return sc_par_frailty2(n, p, dist, aft, 0, nk, knots, nullptr, time, nullptr, status, X, nullptr, nullptr, 0, nullptr, nullptr,
                          cluster, C, init, max_iter, tol, theta, var, info, shape, rate);
-}
+} catch (...) { return -9; }
 
 // Shared gamma frailty, parametric baseline, with case weights, offset and covariates of the shape parameters
 // (docs/PARAM_DIRECT_SIGNATURES.md, sec. 3; ParFrailtyModel, survcore/frailty.hpp). Marginal likelihood of Klein (1992),
@@ -379,8 +397,10 @@ int sc_par_frailty2(int n, int p, int dist, int aft, int rp_scale, int nk, const
   }
   if (!events) return -3;
   (void)time2;
-  ParData dat; dat.n = n; dat.time = time; dat.status = type; dat.X = X;
+  const ColumnScale cs = condition_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);   // scaling.hpp
+  ParData dat; dat.n = n; dat.time = time; dat.status = type; dat.X = cs.data(X);
   dat.weights = weights; dat.offset = offset; dat.nv = nv; dat.V = V; dat.vuse = ns > 0 ? vuse : nullptr;
+  ParUnit unit; unit.set(sp, dat);
   ParFrailtyModel m{sp, dat, cluster, C};
   const std::size_t P = static_cast<std::size_t>(m.nfam()) + 1;
   std::vector<double> start;
@@ -395,11 +415,16 @@ int sc_par_frailty2(int n, int p, int dist, int aft, int rp_scale, int nk, const
     if (rc != 0) return rc;
     start[P - 1] = std::log(0.5);
   }
+  coef_to_scaled(cs, 1, start.data()); unit.theta_to(sp, P - 1, start.data());       // the last parameter is the frailty
   FitResult r = par_newton(m, start, max_iter, tol);
+  flag_monotone(r, n, p, dat.X, 1);
+  flag_flat(r, sp, dat);
   for (std::size_t j = 0; j < P; ++j) theta[j] = r.beta[j];
   if (var) for (std::size_t j = 0; j < P * P; ++j) var[j] = r.var.n == P ? r.var.a[j] : kNaN;
+  unit.theta_from(sp, P - 1, theta); coef_from_scaled(cs, 1, theta);
+  unit.var_from(sp, P - 1, P, var); var_from_scaled(cs, 1, P, var);
   if (info) {
-    info->loglik_init = r.ll_init; info->loglik = r.ll; info->grad_maxabs = r.grad_maxabs;
+    info->loglik_init = unit.loglik_from(dat, r.ll_init); info->loglik = unit.loglik_from(dat, r.ll); info->grad_maxabs = r.grad_maxabs;
     info->iterations = r.iterations; info->converged = r.converged; info->flags = r.flags; info->n_events = events;
   }
   if (shape && rate) {
@@ -414,10 +439,10 @@ int sc_par_frailty2(int n, int p, int dist, int aft, int rp_scale, int nk, const
 // event times and the baseline hazard jumps (K of them in *K_out)
 int sc_cox_frailty(int n, int p, const double* time, const int* status, const double* X, const double* offset, const int* cluster, int C,
                    const double* init, int max_iter, double tol, double* est, double* var, sc_fit_info* info,
-                   int* K_out, double* tk, double* hk, double* shape, double* rate) {
+                   int* K_out, double* tk, double* hk, double* shape, double* rate) try {
   return sc_cox_frailty_ext(n, p, nullptr, time, status, nullptr, X, offset, cluster, C, init, max_iter, tol, est, var, info, K_out, tk, hk,
                             shape, rate);
-}
+} catch (...) { return -9; }
 
 // start (null: none): rows are (start, time]; weight (null: all 1): row weights (an event row of weight w counts w events of its cluster)
 int sc_cox_frailty_ext(int n, int p, const double* start, const double* time, const int* status, const double* weight, const double* X,
@@ -428,23 +453,33 @@ int sc_cox_frailty_ext(int n, int p, const double* start, const double* time, co
   for (int i = 0; i < n; ++i) {
     if (!std::isfinite(time[i]) || !(time[i] > 0.0) || cluster[i] < 0 || cluster[i] >= C) return -2;
     for (int j = 0; j < p; ++j) if (!std::isfinite(X[static_cast<std::size_t>(i) * p + j])) return -2;
-    if (status[i]) ++events;
+    if (status[i] && (!weight || weight[i] > 0.0)) ++events;
     if (start && !(std::isfinite(start[i]) && start[i] >= 0.0 && start[i] < time[i])) return -6;
     if (weight && !(std::isfinite(weight[i]) && weight[i] >= 0.0)) return -2;
   }
   if (!events) return -3;
   if (offset) for (int i = 0; i < n; ++i) if (!std::isfinite(offset[i])) return -2;
-  const CoxFrailtyData d = cox_frailty_data(n, p, time, status, X, cluster, C, offset, start, weight);
-  CoxFrailtyResult r = cox_frailty_fit(d, std::vector<double>(init, init + p + 1), max_iter, tol);
+  const ColumnScale cs = condition_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X, 0.1);   // scaling.hpp
+  std::vector<double> b0(init, init + p + 1);
+  coef_to_scaled(cs, 0, b0.data());
+  const CoxFrailtyData d = cox_frailty_data(n, p, time, status, cs.data(X), cluster, C, offset, start, weight);
+  // log-likelihood without frailty (theta = 0) at the starting coefficients, as in sc_fg_frailty
+  CoxFrailtyState s0;
+  const double ll0 = cox_frailty_value(d, b0.data(), 0.0, s0, nullptr);
+  CoxFrailtyResult r = cox_frailty_fit(d, b0, max_iter, tol);
   const std::size_t P = p + 1;
   for (std::size_t j = 0; j < P; ++j) est[j] = r.est[j];
   if (var) for (std::size_t j = 0; j < P * P; ++j) var[j] = r.var.n == P ? r.var.a[j] : kNaN;
+  coef_from_scaled(cs, 0, est);
+  var_from_scaled(cs, 0, P, var);
+  double lc = 0.0;                                       // the baseline of the centred covariates, back to covariates zero
+  if (!cs.c.empty()) for (int j = 0; j < p; ++j) lc += cs.c[j] * est[j];
   if (info) {
-    info->loglik_init = kNaN; info->loglik = r.ll; info->grad_maxabs = kNaN;
+    info->loglik_init = ll0; info->loglik = r.ll; info->grad_maxabs = kNaN;
     info->iterations = r.iterations; info->converged = r.converged; info->flags = r.flags; info->n_events = events;
   }
   if (K_out) *K_out = d.K;
-  if (tk && hk) for (int k = 0; k < d.K; ++k) { tk[k] = d.tk[k]; hk[k] = r.state.h.size() == static_cast<std::size_t>(d.K) ? r.state.h[k] : kNaN; }
+  if (tk && hk) for (int k = 0; k < d.K; ++k) { tk[k] = d.tk[k]; hk[k] = r.state.h.size() == static_cast<std::size_t>(d.K) ? (lc == 0.0 ? r.state.h[k] : r.state.h[k] * std::exp(-lc)) : kNaN; }
   if (shape && rate) {
     const double th = std::exp(r.est[p]);
     for (int c = 0; c < C; ++c) { shape[c] = 1.0 / th + d.D[c]; rate[c] = 1.0 / th + r.state.Lam[c]; }
@@ -520,20 +555,27 @@ int sc_fg_frailty(int n, int p, const double* time, const int* code, int cause, 
     comp[i] = code[i] == 0 ? -1 : (code[i] == cause ? 0 : 1);
   }
   if (!events) return -3;
-  const CoxFrailtyData d = cox_frailty_data(n, p, time, st.data(), X, cluster, C, nullptr, nullptr, nullptr, comp.data());
+  const ColumnScale cs = condition_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X, 0.1);   // scaling.hpp
+  std::vector<double> b0(init, init + p + 1);
+  coef_to_scaled(cs, 0, b0.data());
+  const CoxFrailtyData d = cox_frailty_data(n, p, time, st.data(), cs.data(X), cluster, C, nullptr, nullptr, nullptr, comp.data());
   // log-likelihood without frailty (theta = 0) at the starting coefficients, which are the Fine-Gray estimate when the caller passes it
   CoxFrailtyState s0;
-  const double ll0 = cox_frailty_value(d, init, 0.0, s0, nullptr);
-  CoxFrailtyResult r = cox_frailty_fit(d, std::vector<double>(init, init + p + 1), max_iter, tol);
+  const double ll0 = cox_frailty_value(d, b0.data(), 0.0, s0, nullptr);
+  CoxFrailtyResult r = cox_frailty_fit(d, b0, max_iter, tol);
   const std::size_t P = p + 1;
   for (std::size_t j = 0; j < P; ++j) est[j] = r.est[j];
   if (var) for (std::size_t j = 0; j < P * P; ++j) var[j] = r.var.n == P ? r.var.a[j] : kNaN;
+  coef_from_scaled(cs, 0, est);
+  var_from_scaled(cs, 0, P, var);
+  double lc = 0.0;                                       // the baseline of the centred covariates, back to covariates zero
+  if (!cs.c.empty()) for (int j = 0; j < p; ++j) lc += cs.c[j] * est[j];
   if (info) {
     info->loglik_init = ll0; info->loglik = r.ll; info->grad_maxabs = kNaN;
     info->iterations = r.iterations; info->converged = r.converged; info->flags = r.flags; info->n_events = events;
   }
   if (K_out) *K_out = d.K;
-  if (tk && hk) for (int k = 0; k < d.K; ++k) { tk[k] = d.tk[k]; hk[k] = r.state.h.size() == static_cast<std::size_t>(d.K) ? r.state.h[k] : kNaN; }
+  if (tk && hk) for (int k = 0; k < d.K; ++k) { tk[k] = d.tk[k]; hk[k] = r.state.h.size() == static_cast<std::size_t>(d.K) ? (lc == 0.0 ? r.state.h[k] : r.state.h[k] * std::exp(-lc)) : kNaN; }
   if (shape && rate) {
     const double th = std::exp(r.est[p]);
     for (int c = 0; c < C; ++c) { shape[c] = 1.0 / th + d.D[c]; rate[c] = 1.0 / th + r.state.Lam[c]; }
@@ -569,8 +611,8 @@ int sc_par_predict(int dist, int aft, int nk, const double* knots, int p, const 
   ParSpec sp;
   if (!spec_of(dist, aft, p, nk, knots, sp) || n_new <= 0 || nt < 0 || type < 0 || type > 4) return -1;
   const std::size_t P = sp.npar();
-  std::vector<double> th(theta, theta + P), V;
-  if (var) V.assign(var, var + P * P);
+  const std::vector<double> th(theta, theta + P);
+  const VarRoot V = var ? VarRoot(P, var) : VarRoot();
   for (int j = 0; j < nt; ++j) {
     auto value = [&](const std::vector<double>& t, int i) { return par_quantity(sp, t, Xnew + static_cast<std::size_t>(i) * p, times[j], type); };
     if (average) {
@@ -592,10 +634,10 @@ int sc_par_predict(int dist, int aft, int nk, const double* knots, int p, const 
 // with no offset and no shape covariates.
 int sc_parcsc_predict(int K, const int* dist, const int* aft, const int* nk, const double* knots, int p,
                       const double* theta, const double* var, int k, int n_new, const double* Xnew, int nt,
-                      const double* times, double tmax, int average, double* out, double* out_se) {
+                      const double* times, double tmax, int average, double* out, double* out_se) try {
   return sc_parcsc_predict2(K, dist, aft, nk, knots, p, 0, nullptr, theta, var, k, n_new, Xnew, nullptr, nullptr, nt, times,
                             tmax, average, out, out_se, 1);
-}
+} catch (...) { return -9; }
 
 // K parametric cause-specific hazard models fitted by sc_par_fit2, each with its own offset and covariates of its shape
 // parameters (docs/PARAM_DIRECT_SIGNATURES.md sec. 3; ADR-026 addendum). CIF of cause k (1..K) or overall survival (k = 0),
@@ -628,7 +670,7 @@ int sc_parcsc_predict2(int K, const int* dist, const int* aft, const int* nk, co
     off[c + 1] = off[c] + static_cast<std::size_t>(sp[c].npar() + nz);
   }
   const std::size_t Pt = off[K];
-  std::vector<double> all(theta, theta + Pt);
+  const std::vector<double> all(theta, theta + Pt);
   std::vector<double> tm(times, times + nt);
   for (double& t : tm) if (t < 0) t = 0;
 
@@ -642,21 +684,28 @@ int sc_parcsc_predict2(int K, const int* dist, const int* aft, const int* nk, co
     // of the incidences and halves it where needed, so the accuracy does not rest on the panel length.
     const int nb = std::max(1, std::min(threads, n_new));
     std::vector<double> rows(static_cast<std::size_t>(n_new) * nt);
-    parallel_for(nb, nb, [&](int block) {
+    // The baseline at the nodes, when all hazards are proportional: evaluated for the first row and then only read, so that rows with
+    // the same covariates get the same bits (ties of the predictions) whatever the number of threads. At most about 64 MB.
+    ParCifCache cache;
+    cache.on = n_new > 1 && static_cast<double>(nt) * K < 2e5;
+    for (int c = 0; c < K; ++c) cache.on = cache.on && !vu[c] && ParCifCache::possible(sp[c]);
+    auto some = [&](int first, int last, int step) {
       std::vector<std::vector<double>> ti(K);
       std::vector<double> cif(static_cast<std::size_t>(nt) * K), surv(nt);
       std::vector<const double*> xr(K);
-      for (int i = block; i < n_new; i += nb) {
+      for (int i = first; i < last; i += step) {
         const double* vi = nv > 0 ? Vnew + static_cast<std::size_t>(i) * nv : nullptr;
         for (int c = 0; c < K; ++c) {
           xr[c] = Xnew ? Xnew + static_cast<std::size_t>(i) * p : nullptr;
           subject_theta(sp[c], nv, vu[c], th[c], offset_new ? offset_new[static_cast<std::size_t>(c) * n_new + i] : 0.0, vi, ti[c]);
         }
-        par_cif(K, sp.data(), ti.data(), xr.data(), nt, tm.data(), tmax, cif.data(), surv.data(), 0.0, nullptr, 10.0);
+        par_cif(K, sp.data(), ti.data(), xr.data(), nt, tm.data(), tmax, cif.data(), surv.data(), 0.0, nullptr, 10.0, &cache);
         for (int j = 0; j < nt; ++j)
           rows[static_cast<std::size_t>(i) * nt + j] = k == 0 ? surv[j] : cif[static_cast<std::size_t>(j) * K + (k - 1)];
       }
-    });
+    };
+    some(0, 1, 1);
+    parallel_for(nb, nb, [&](int block) { some(1 + block, n_new, nb); });
     if (!average) { res = rows; return; }
     for (int i = 0; i < n_new; ++i)
       for (int j = 0; j < nt; ++j) res[j] += rows[static_cast<std::size_t>(i) * nt + j] / n_new;
@@ -666,28 +715,23 @@ int sc_parcsc_predict2(int K, const int* dist, const int* aft, const int* nk, co
   std::copy(est.begin(), est.end(), out);
   if (out_se) {
     if (!var) { std::fill(out_se, out_se + est.size(), kNaN); return 0; }
-    // central-difference gradient of every output in every parameter; then g' V g per block
-    std::vector<std::vector<double>> G(Pt);
-    std::vector<double> up, dn;
-    for (std::size_t j = 0; j < Pt; ++j) {
-      const double h = 1e-5 * std::fmax(1.0, std::fabs(all[j])), keep = all[j];
-      all[j] = keep + h; curve(all, up);
-      all[j] = keep - h; curve(all, dn);
-      all[j] = keep;
-      G[j].resize(est.size());
-      for (std::size_t c = 0; c < est.size(); ++c) G[j][c] = (up[c] - dn[c]) / (2.0 * h);
-    }
+    // the delta method of delta_se() (parametric.hpp), cause by cause (the covariance is block diagonal), for all outputs at once
+    std::vector<double> up, dn, v2(est.size(), 0.0);
     std::size_t voff = 0;
-    std::vector<double> v2(est.size(), 0.0);
     for (int c = 0; c < K; ++c) {
       const std::size_t Pc = off[c + 1] - off[c];
-      for (std::size_t a = 0; a < Pc; ++a)
-        for (std::size_t b = 0; b < Pc; ++b) {
-          const double vab = var[voff + a * Pc + b];
-          const std::vector<double>& ga = G[off[c] + a]; const std::vector<double>& gb = G[off[c] + b];
-          for (std::size_t q = 0; q < est.size(); ++q) v2[q] += ga[q] * vab * gb[q];
-        }
+      const VarRoot root(Pc, var + voff);
       voff += Pc * Pc;
+      if (!root.ok) { std::fill(out_se, out_se + est.size(), kNaN); return 0; }
+      std::vector<double> moved = all;
+      for (std::size_t k = 0; k < root.rank(); ++k) {
+        const double* d = root.dir(k);
+        for (std::size_t j = 0; j < Pc; ++j) moved[off[c] + j] = all[off[c] + j] + kDeltaStep * d[j];
+        curve(moved, up);
+        for (std::size_t j = 0; j < Pc; ++j) moved[off[c] + j] = all[off[c] + j] - kDeltaStep * d[j];
+        curve(moved, dn);
+        for (std::size_t q = 0; q < est.size(); ++q) { const double g = (up[q] - dn[q]) / (2.0 * kDeltaStep); v2[q] += g * g; }
+      }
     }
     for (std::size_t q = 0; q < est.size(); ++q) out_se[q] = v2[q] >= 0 && std::isfinite(v2[q]) ? std::sqrt(v2[q]) : kNaN;
   }
@@ -710,10 +754,10 @@ int sc_kernel_hazard(int m, const double* et, const double* d, const double* Y, 
 // cure: intercept, pc coefficients on the logit of the cured fraction).
 int sc_cure_fit(int n, int pl, int pc, int dist, int aft, int nk, const double* knots, int mixture,
                 const double* entry, const double* time, const int* status, const double* Xl, const double* Xc,
-                const double* init, int max_iter, double tol, double* theta, double* var, sc_fit_info* info) {
+                const double* init, int max_iter, double tol, double* theta, double* var, sc_fit_info* info) try {
   return sc_cure_fit2(n, pl, pc, dist, aft, nk, knots, mixture, entry, time, status, Xl, Xc, nullptr, nullptr, 0, init, max_iter,
                       tol, theta, var, nullptr, nullptr, info);
-}
+} catch (...) { return -9; }
 
 // Cure model with case weights and clusters (docs/PARAM_DIRECT_SIGNATURES.md, Q2). weights null: 1 (each contribution is
 // multiplied by its weight; var_model is the inverse observed information of the weighted likelihood). cluster null: each
@@ -744,15 +788,21 @@ int sc_cure_fit2(int n, int pl, int pc, int dist, int aft, int nk, const double*
   if (!events) return -3;
   CureModel m;
   m.sp = sp; m.pc = pc; m.mixture = mixture != 0;
-  const ColumnScale csl = scale_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(pl), Xl);   // scaling.hpp
-  const ColumnScale csc = scale_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(pc), Xc);
+  const ColumnScale csl = condition_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(pl), Xl);   // scaling.hpp
+  const ColumnScale csc = condition_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(pc), Xc);
+  // Gompertz latency: the fit runs in a unit of time in which the times are of order one, as sc_par_fit2
+  ParData ud; ud.n = n; ud.entry = entry; ud.time = time; ud.status = status; ud.weights = weights;
+  ParUnit unit; unit.set(sp, ud);
+  entry = ud.entry; time = ud.time;
+  const std::size_t nl = static_cast<std::size_t>(sp.npar());      // parameters of the latency
   const double* XlS = csl.data(Xl);
   m.dat.n = n; m.dat.entry = entry; m.dat.time = time; m.dat.status = status; m.dat.Xl = XlS; m.dat.Xc = csc.data(Xc);
   m.dat.weights = weights;
+  m.prepare();
   const int P = m.npar();
   const std::size_t cure0 = static_cast<std::size_t>(sp.npar()) + 1;   // first cure coefficient
   std::vector<double> start(P, 0.0);
-  if (init) { start.assign(init, init + P); coef_to_scaled(csl, 1, start.data()); coef_to_scaled(csc, cure0, start.data()); }
+  if (init) { start.assign(init, init + P); coef_to_scaled(csl, 1, start.data()); coef_to_scaled(csc, cure0, start.data()); unit.theta_to(sp, nl, start.data()); }
   else {
     // latency: the parametric model fitted to the event times alone (the uncured fail), with their weights;
     // cure intercept: logit of the (weighted) Kaplan-Meier estimate at the last time, kept within [0.02, 0.9]
@@ -796,16 +846,26 @@ int sc_cure_fit2(int n, int pl, int pc, int dist, int aft, int nk, const double*
   // The likelihood of a cure model with covariates in the cured fraction can have several maxima (the cured fraction rising or falling with
   // a covariate). Without user starting values the fit is also started with the cure coefficients at -1 and at +1 (scaled units) and the
   // converged fit with the highest log-likelihood is kept (a multi-start; project rule 3, stability first). A fit that has not converged
-  // is replaced only by one that has.
+  // is replaced only by one that has. In a large sample the way from these distant values to a maximum is first searched in a subsample.
   if (!init && pc > 0) {
+    const CureSample sub(m, 2000);
+    FitResult near;                                      // the maximum of the subsample that belongs to the fit found first
+    if (sub.m.dat.n > 0 && r.converged) near = par_newton(sub.m, r.beta, max_iter, tol);
     for (const double sgn : {-1.0, 1.0}) {
       std::vector<double> alt = start;
       alt[cure0 - 1] = std::min(start[cure0 - 1], -6.0);
       for (int j = 0; j < pc; ++j) alt[cure0 + static_cast<std::size_t>(j)] = sgn;
-      FitResult q = par_newton(m, alt, max_iter, tol);
+      if (sub.m.dat.n > 0) {
+        const FitResult s = par_newton(sub.m, alt, max_iter, tol, &near);
+        if (s.converged || s.given_up) alt = s.beta;
+      }
+      const FitResult q = par_newton(m, alt, max_iter, tol, &r);
       if (std::isfinite(q.ll) && q.converged && (!r.converged || q.ll > r.ll + 1e-8)) r = q;
     }
   }
+  // a covariate effect, a shape parameter or the cured fraction (its logit) that still moves at convergence, as in sc_par_fit2
+  flag_monotone(r, n, pl, m.dat.Xl, 1);
+  flag_monotone(r, n, pc, m.dat.Xc, static_cast<int>(cure0));
   const std::size_t PP = static_cast<std::size_t>(P);
   const bool has_var = r.var.n == PP;
   std::vector<double> U;
@@ -813,21 +873,22 @@ int sc_cure_fit2(int n, int pl, int pc, int dist, int aft, int nk, const double*
     std::vector<double> Sc(static_cast<std::size_t>(n) * PP);
     m.scores(r.beta, Sc.data());
     cluster_sandwich(n, PP, Sc.data(), cluster, C, has_var ? r.var.a.data() : nullptr, var_robust, U);
-    if (var_robust && has_var) { var_from_scaled(csl, 1, PP, var_robust); var_from_scaled(csc, cure0, PP, var_robust); }
+    if (var_robust && has_var) { unit.var_from(sp, nl, PP, var_robust); var_from_scaled(csl, 1, PP, var_robust); var_from_scaled(csc, cure0, PP, var_robust); }
   }
   if (score) {
     for (std::size_t j = 0; j < U.size(); ++j) score[j] = U[j];
     for (int c = 0; c < C; ++c) {
-      double* sc = score + static_cast<std::size_t>(c) * PP;      // d/d b = s * d/d b_scaled
-      coef_to_scaled(csl, 1, sc); coef_to_scaled(csc, cure0, sc);
+      double* sc = score + static_cast<std::size_t>(c) * PP;
+      unit.score_from(sp, nl, sc); score_from_scaled(csl, 1, sc); score_from_scaled(csc, cure0, sc);
     }
   }
   for (int j = 0; j < P; ++j) theta[j] = r.beta[j];
   if (var_model) for (std::size_t j = 0; j < PP * PP; ++j) var_model[j] = has_var ? r.var.a[j] : kNaN;
+  unit.theta_from(sp, nl, theta); unit.var_from(sp, nl, PP, var_model);
   coef_from_scaled(csl, 1, theta); coef_from_scaled(csc, cure0, theta);
   var_from_scaled(csl, 1, PP, var_model); var_from_scaled(csc, cure0, PP, var_model);
   if (info) {
-    info->loglik_init = r.ll_init; info->loglik = r.ll; info->grad_maxabs = r.grad_maxabs;
+    info->loglik_init = unit.loglik_from(ud, r.ll_init); info->loglik = unit.loglik_from(ud, r.ll); info->grad_maxabs = r.grad_maxabs;
     info->iterations = r.iterations; info->converged = r.converged; info->flags = r.flags; info->n_events = events;
   }
   return 0;
@@ -842,8 +903,8 @@ int sc_cure_predict(int dist, int aft, int nk, const double* knots, int pl, int 
   if (!spec_of(dist, aft, pl, nk, knots, m.sp) || n_new <= 0 || nt <= 0 || type < 0 || type > 4) return -1;
   m.pc = pc; m.mixture = mixture != 0;
   const std::size_t P = m.npar();
-  std::vector<double> th(theta, theta + P), V;
-  if (var) V.assign(var, var + P * P);
+  const std::vector<double> th(theta, theta + P);
+  const VarRoot V = var ? VarRoot(P, var) : VarRoot();
   auto value = [&](const std::vector<double>& a, int i, double t) {
     const double* xl = Xl + static_cast<std::size_t>(i) * pl;
     const double* xc = Xc + static_cast<std::size_t>(i) * pc;

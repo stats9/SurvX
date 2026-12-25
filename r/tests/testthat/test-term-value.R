@@ -138,7 +138,7 @@ test_that("the prediction block is the paired difference of compare_models(): ch
 test_that("B > 0 gives a bootstrap interval of the change of the AIC, resumable by seed", {
   d <- .tv_data(150)
   fit <- cox(Event(time, status) ~ x + z + u, data = d)
-  a <- term_value(fit, folds = 0, B = 8, seed = 5); b <- term_value(fit, folds = 0, B = 8, seed = 5)
+  a <- term_value(fit, folds = 0, B = 20, seed = 5); b <- term_value(fit, folds = 0, B = 20, seed = 5)
   bt <- as.data.frame(a, what = "bootstrap")
   expect_equal(bt, as.data.frame(b, what = "bootstrap"))
   expect_equal(nrow(bt), 3L); expect_true(all(bt$aic_diff_lower <= bt$aic_diff_upper))
@@ -172,13 +172,48 @@ test_that("models that cannot be used are refused with the reason", {
   expect_error(term_value(cox(Event(time, status) ~ x, data = d), measures = "threshold"), "cutoffs")
   expect_error(term_value(cox(Event(time, status) ~ x, data = d), measures = "slope"), "not a measure")
   expect_error(term_value(cox(Event(time, status) ~ 1, data = d)), "at least one covariate")
-  g <- function(...) { dd <- d; cox(Event(time, status) ~ x, data = dd) }
-  expect_error(term_value(g()), "is not found")
+  expect_error(term_value(fg_path(Event(time, status) ~ x + z, d)), "a penalised model has no terms to remove")
+  fit <- cox(Event(time, status) ~ x + z, data = d)
+  for (a in list(c("u - x", "removes 'x'"), c("time", "part of the outcome"), c("nope", "not a column"), c("u + strata(g)", "element of its own"), c(".", "already"))) expect_error(term_value(fit, add = a[1L]), a[2L])
+  expect_error(term_value(fit, B = 5), "at least 20"); for (k in c(0, 1.5, -1, 3)) expect_error(print(term_value(fit, folds = 0), change = k), "change: one of")
+})
+
+test_that("the data of the model: found where the formula was written, changed data are refused, a dot is written out", {
+  d <- .tv_data(); g <- function() { dd <- d; cox(Event(time, status) ~ x + z, data = dd) }
+  want <- as.data.frame(term_value(cox(Event(time, status) ~ x + z, data = d), folds = 0), what = "fit")
+  expect_equal(as.data.frame(term_value(g(), folds = 0), what = "fit"), want)
+  s <- d[c("time", "status", "x", "z")]; dot <- cox(Event(time, status) ~ ., data = s)
+  expect_equal(as.data.frame(term_value(dot, folds = 0), what = "fit"), want)
+  expect_equal(coef(update(dot, . ~ . - z)), coef(cox(Event(time, status) ~ x, data = d)))
+  fit <- cox(Event(time, status) ~ x + z, data = s); s$x <- rev(s$x); expect_error(term_value(fit, folds = 0), "has changed since the fit")
+  # weights of the call for all rows, one of which has a missing value
+  m <- d; m$x[4] <- NA; a <- cox(Event(time, status) ~ x + z, data = m, weights = m$w)
+  expect_equal(term_value(a, folds = 0)@n, nrow(d) - 1L)
+})
+
+test_that("the last covariate: likelihood at beta = 0, risk of the Kaplan-Meier estimate", {
+  d <- .tv_data(); fit <- cox(Event(time, status) ~ x + strata(g), data = d)
+  f <- as.data.frame(term_value(fit, drop = "x", folds = 0), what = "fit"); s <- coxph(Surv(time, status) ~ x + strata(g), data = d)
+  expect_equal(f$chisq, 2 * diff(s$loglik), tolerance = 1e-8); expect_equal(f$npar_new, 0)
+  tv <- term_value(cox(Event(time, status) ~ x, data = d), folds = 3, seed = 1, rng = "core", times = 1); b <- tv@comparison[[1L]]@table
+  km1 <- summary(survfit(Surv(time, status) ~ 1, d), times = 1)$surv
+  expect_equal(b$brier[b$model == "drop x"], brier_score(d$time, d$status, rep(1 - km1, nrow(d)), 1)[["brier"]], tolerance = 1e-8)
+  r <- sim_cr(250, seed = 2); g <- as.data.frame(term_value(csc(Event(time, status) ~ x, data = r), folds = 3, seed = 1), what = "fit")
+  k <- lapply(1:2, function(j) coxph(Surv(time, status == j) ~ x, r)); expect_equal(g$chisq, sum(vapply(k, function(m) 2 * diff(m$loglik), 1)), tolerance = 1e-7)
+})
+
+test_that("robust variance, clusters given as an expression, and rng = core", {
+  d <- .tv_data(150); fit <- cox(Event(time, status) ~ x + z + cluster(id), data = d)
+  expect_match(as.data.frame(term_value(fit, drop = "x", folds = 0), what = "fit")$test, "robust")
+  b <- function(f) as.data.frame(term_value(cox(f, data = d), drop = "x", prediction = FALSE, B = 20, seed = 4), what = "bootstrap")
+  expect_equal(b(Event(time, status) ~ x + z + cluster(factor(id))), b(Event(time, status) ~ x + z + cluster(id)))
+  f <- cox(Event(time, status) ~ x + z, data = d); p <- function() as.data.frame(term_value(f, folds = 3, seed = 4, rng = "core"), what = "prediction")$difference
+  set.seed(1); a <- p(); u <- runif(1); set.seed(1); expect_equal(runif(1), u); expect_equal(p(), a)
 })
 
 test_that("plot() and autoplot() draw each measure, every layer can be switched off and the texts edited", {
   d <- .tv_data(150)
-  tv <- term_value(term_fit <- cox(Event(time, status) ~ x + z + u, data = d), folds = 3, seed = 1, B = 5)
+  tv <- term_value(term_fit <- cox(Event(time, status) ~ x + z + u, data = d), folds = 3, seed = 1, B = 20)
   for (m in c("brier", "auc", "aic", "bic")) expect_no_error(with_null_device(plot(tv, measure = m)))
   expect_no_error(with_null_device(plot(tv, interval = FALSE, reference = FALSE, title = NULL, subtitle = NULL, caption = NULL, xlab = "x", col = "red")))
   expect_error(plot(term_value(term_fit, folds = 3, seed = 1, measures = "brier"), measure = "auc"), "was not computed")
@@ -203,7 +238,7 @@ test_that("Table 3 has the Wald p-value of every coefficient of both models and 
   expect_true(is.na(i$estimate_new[i$coefficient == "z"]) && is.na(i$estimate_diff[i$coefficient == "z"]))   # the removed term: listed, no difference
   expect_equal(i$diff_over_se[i$coefficient == "x"], i$estimate_diff[i$coefficient == "x"] / i$se_base[i$coefficient == "x"], tolerance = 1e-10)
   expect_true(all(is.na(i$boot_p)))
-  b <- as.data.frame(term_value(fit, drop = "z", folds = 0, B = 12, seed = 3), what = "inference")
+  b <- as.data.frame(term_value(fit, drop = "z", folds = 0, B = 20, seed = 3), what = "inference")
   expect_true(all(is.finite(b$boot_p[b$coefficient != "z"])) && all(b$boot_lower[b$coefficient != "z"] <= b$boot_upper[b$coefficient != "z"]))
   expect_true(all(b$boot_p[b$coefficient != "z"] > 0 & b$boot_p[b$coefficient != "z"] <= 1))
 })

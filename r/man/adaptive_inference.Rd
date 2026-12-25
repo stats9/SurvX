@@ -20,18 +20,18 @@ adaptive_inference(
 \item{design}{an object from \code{\link{adaptive_design}} with the test \code{"inverse_normal"} or \code{"fisher"}.}
 
 \item{p1, p2}{the one-sided stage-wise p-values (in (0, 1)); \code{p2} is \code{NULL} (or \code{NA}) while the second stage is missing. Use these (alone) for the
-p-values; or use the estimates below. Vectors give one row per trial.}
+p-values; or use the estimates below. Vectors give one row per trial; every other argument has one value for all trials or one for each.}
 
 \item{est1, se1, est2, se2}{the stage-wise estimates of the effect (positive = benefit) and their standard errors. The stage-wise p-values are
 \eqn{1 - \Phi(est_k/se_k)}{1 - pnorm(est_k / se_k)} for the null value 0; with them the confidence bounds and the estimates are computed. Not together with \code{p1}, \code{p2}.}
 
 \item{level}{confidence level of the lower bounds; default \code{1 - alpha} of the design (so that a bound above 0 means that the test rejects); with \code{p} the level of the two-sided equal-tailed interval, default 0.95.}
 
-\item{w1}{first-stage weight of the adaptively weighted estimate; default the weight of the design (inverse normal test) or \code{sqrt(1/2)} (Fisher's test).}
+\item{w1}{first-stage weight of the adaptively weighted estimate; default the weight of the design (inverse normal test) or \code{sqrt(1/2)} (Fisher's test). With estimates only.}
 
-\item{rho}{first-stage weight of the fixed weighted estimate, fixed before the data; default \code{w1^2} (the planned information fraction).}
+\item{rho}{first-stage weight of the fixed weighted estimate, fixed before the data; default \code{w1^2} (the planned information fraction). With estimates only.}
 
-\item{p}{design with more than two stages (inverse normal test only): the stage-wise p-values observed up to the stopping stage (1 to \code{k} numbers in (0, 1)); the other data arguments are then not used. The result is one row: stage, combined z, boundary, decision, the overall p-value, maximum likelihood and median unbiased estimates and the confidence interval (as \code{\link{gs_monitor}}, on the scale of a statistic with information 1 at the last planned stage) at \code{level} (default 0.95).}
+\item{p}{design with more than two stages (inverse normal test only): the stage-wise p-values observed up to the stopping stage (1 to \code{k} numbers in (0, 1)); the arguments of a two-stage design are then refused, as \code{p} is for a two-stage design. The result is one row: stage, combined z, boundary, decision, the overall p-value, maximum likelihood and median unbiased estimates and the confidence interval (as \code{\link{gs_monitor}}, on the scale of a statistic with information 1 at the last planned stage) at \code{level} (default 0.95).}
 }
 \value{
 A data frame with one row per trial: \code{stage} (the stage at which the design decides: 1, 2, or \code{NA} while the second stage is missing),
@@ -99,6 +99,8 @@ that are independent of the stage-wise p-values (approximately true in large sam
 
 \section{Messages and common problems}{
 
+\code{belongs to a design with two stages} or \code{belongs to a design with more than two stages}: the data arguments of the other kind of design were given.
+\code{must have one value, or one for each}: the lengths of the arguments differ. \code{belong to the point estimates}: \code{w1} or \code{rho} was given with p-values.
 \code{is built for the inverse normal test only}: a multi-stage Fisher design has no stage-wise ordering in the source (sec. 8.4 of the book states the general case as open). \code{would have stopped with rejection at an earlier stage}: the p-values given contradict the stopping rule. \code{give the p-values ('p1', 'p2') or the estimates ...}: one of the two ways of giving the data. \code{the circular conditional error function ...}: the design has no
 combination function, so no overall p-value of this kind exists (it has a conditional error function only). \code{second-stage data are ignored}: the first stage already
 stopped the trial. \code{NA} in a bound: the family of designs has no member at that level (for example a very small confidence level with a binding futility rule).

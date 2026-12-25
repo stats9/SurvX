@@ -38,6 +38,7 @@
 #include "expand.hpp"
 #include "fg_cens_cox.hpp"
 #include "newton.hpp"
+#include "sorting.hpp"
 
 namespace survcore {
 
@@ -51,7 +52,7 @@ class BinReg {
          const double* X, const double* Z, const double* weights, const double* offset, const int* grp,
          const std::vector<double>& gamma)
       : n_(n), p_(p), pc_(pc), time_(time), X_(X), Z_(Z), link_(link), w_(n, 1.0), off_(n, 0.0), grp_(n, 0), Y_(n, 0.0),
-        ipw_(n, 0.0), theta_(n, 0.0), ex_(n, 1.0), ks_(n, 0), tau_(tau) {
+        ipw_(n, 0.0), theta_(n, 0.0), ex_(n, 1.0), ks_(n, 0), kl_(n, 0), jump_(n, 0), tau_(tau) {
     ng_ = 1;
     for (std::size_t i = 0; i < n; ++i) {
       if (weights) w_[i] = weights[i];
@@ -63,44 +64,53 @@ class BinReg {
       if (w_[i] > 0.0) act_.push_back(i);
     }
     std::vector<std::size_t> ord(act_);
-    std::stable_sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return time_[a] < time_[b]; });
+    stable_order(ord, time_);
     // ---- Breslow baseline of the censoring time, one per group (as FineGrayCensCox) ----
-    double cmax = -INFINITY;
-    for (std::size_t k : ord) {
-      double v = 0.0;
-      for (std::size_t a = 0; a < pc_; ++a) v += Z_[k * pc_ + a] * gamma[a];
-      theta_[k] = v;
-      cmax = std::fmax(cmax, v);
-    }
-    if (ord.empty()) cmax = 0.0;
+    double cmax = pc_ > 0 && !ord.empty() ? -INFINITY : 0.0;
+    if (pc_ > 0)
+      for (std::size_t k : ord) {
+        double v = 0.0;
+        for (std::size_t a = 0; a < pc_; ++a) v += Z_[k * pc_ + a] * gamma[a];
+        theta_[k] = v;
+        ex_[k] = std::exp(v);
+        cmax = std::fmax(cmax, v);
+      }
+    const double ecm = std::exp(-cmax);
     ju_.assign(ng_, {}); dl_.assign(ng_, {}); s0i_.assign(ng_, {}); cumL_.assign(ng_, {}); cumH_.assign(ng_, {});
     std::vector<std::vector<std::size_t>> gm(ng_);
-    for (std::size_t k : ord) { gm[grp_[k]].push_back(k); ex_[k] = std::exp(theta_[k]); }
+    for (std::size_t k : ord) gm[grp_[k]].push_back(k);
+    std::vector<double> s0, s1, tb, H(pc_);
     for (std::size_t g = 0; g < ng_; ++g) {
       const std::vector<std::size_t>& b = gm[g];
       const std::size_t sz = b.size();
-      std::vector<double> s0(sz + 1, 0.0), s1((sz + 1) * pc_, 0.0);
+      s0.assign(sz + 1, 0.0);
+      s1.assign((sz + 1) * pc_, 0.0);
+      tb.resize(sz);
       for (std::size_t i = sz; i-- > 0;) {
-        const double v = w_[b[i]] * std::exp(theta_[b[i]] - cmax);
+        const std::size_t k = b[i];
+        const double v = pc_ > 0 ? w_[k] * std::exp(theta_[k] - cmax) : w_[k];
+        tb[i] = time_[k];
         s0[i] = s0[i + 1] + v;
-        for (std::size_t a = 0; a < pc_; ++a) s1[i * pc_ + a] = s1[(i + 1) * pc_ + a] + v * Z_[b[i] * pc_ + a];
+        for (std::size_t a = 0; a < pc_; ++a) s1[i * pc_ + a] = s1[(i + 1) * pc_ + a] + v * Z_[k * pc_ + a];
       }
       cumL_[g].push_back(0.0);
       cumH_[g].assign(pc_, 0.0);
       double L = 0.0;
-      std::vector<double> H(pc_, 0.0);
+      std::fill(H.begin(), H.end(), 0.0);
       for (std::size_t i = 0; i < sz;) {
-        const double t = time_[b[i]];
+        const double t = tb[i];
+        const std::size_t before = ju_[g].size();                    // jumps before t
         double d = 0.0;
         std::size_t j = i;
-        for (; j < sz && time_[b[j]] == t; ++j) if (cens_[b[j]]) d += w_[b[j]];
+        for (; j < sz && tb[j] == t; ++j) if (cens_[b[j]]) d += w_[b[j]];
+        for (std::size_t l = i; l < j; ++l) { kl_[b[l]] = before; jump_[b[l]] = d > 0.0; }
         if (d > 0.0) {
-          const double dL = d * std::exp(-cmax) / s0[i];
+          const double dL = d * ecm / s0[i];
           L += dL;
           for (std::size_t a = 0; a < pc_; ++a) H[a] += (s1[i * pc_ + a] / s0[i]) * dL;
           ju_[g].push_back(t);
           dl_[g].push_back(dL);
-          s0i_[g].push_back(std::exp(-cmax) / s0[i]);
+          s0i_[g].push_back(ecm / s0[i]);
           cumL_[g].push_back(L);
           cumH_[g].insert(cumH_[g].end(), H.begin(), H.end());
         }
@@ -108,11 +118,13 @@ class BinReg {
       }
     }
     // ---- weights: K_i exp(ex_i Lambda_g(tau_i-)) ----
+    std::vector<std::size_t> ktau(ng_);
+    for (std::size_t g = 0; g < ng_; ++g) ktau[g] = count_lt(ju_[g], tau_);
     for (std::size_t k : act_) {
-      const double ti = std::min(time_[k], tau_);
       const bool known = (!cens_[k] && time_[k] <= tau_) || time_[k] >= tau_;
-      ks_[k] = count_lt(ju_[grp_[k]], ti);
-      ipw_[k] = known ? std::exp(ex_[k] * cumL_[grp_[k]][ks_[k]]) : 0.0;
+      ks_[k] = std::min(kl_[k], ktau[grp_[k]]);                      // jumps before min(X_k, tau)
+      if (known) ipw_[k] = std::exp(ex_[k] * cumL_[grp_[k]][ks_[k]]);
+      Y_[k] *= ipw_[k];
     }
   }
 
@@ -122,75 +134,46 @@ class BinReg {
   // pseudo log-likelihood with the weights fixed, its gradient U and the negative Hessian (observed when positive definite,
   // otherwise the expected information)
   void eval(const std::vector<double>& beta, Eval& out, bool need_hess) const {
-    const std::size_t p = p_;
-    out.ll = 0.0;
-    out.g.assign(p, 0.0);
-    if (out.H.n != p) out.H = Mat(p);
-    out.H.zero();
-    Mat Fi(p);
-    Fi.zero();
-    for (std::size_t k : act_) {
-      const double c = w_[k];
-      double sc, fi, gg, gv;
-      const double ll1 = point(beta, k, sc, fi, gg, gv);
-      out.ll += c * ll1;
-      const double* x = X_ + k * p;
-      for (std::size_t a = 0; a < p; ++a) out.g[a] += c * sc * x[a];
-      if (!need_hess) continue;
-      const double ob = fi - gg * (ipw_[k] * Y_[k] - mu(beta, k));
-      for (std::size_t a = 0; a < p; ++a)
-        for (std::size_t b = 0; b <= a; ++b) {
-          out.H(a, b) += c * ob * x[a] * x[b];
-          Fi(a, b) += c * fi * x[a] * x[b];
-        }
-    }
-    if (!need_hess) return;
-    for (std::size_t a = 0; a < p; ++a)
-      for (std::size_t b = a + 1; b < p; ++b) { out.H(a, b) = out.H(b, a); Fi(a, b) = Fi(b, a); }
+    if (out.H.n != p_) out.H = Mat(p_);
+    // the expected information differs from the observed one for the complementary log-log link only
+    const bool other = need_hess && link_ != BIN_LOGIT;
+    Mat Fi(other ? p_ : 0);
+    accumulate(beta, &out.ll, &out.g, need_hess ? &out.H : nullptr, other ? &Fi : nullptr, nullptr, nullptr);
+    if (!other) return;
     Mat L = out.H;
     if (!cholesky(L)) out.H = Fi;
   }
 
-  // -dU/dbeta at beta (the observed information of the estimating equation)
-  Mat observed_info(const std::vector<double>& beta) const {
-    Mat A(p_);
-    A.zero();
-    for (std::size_t k : act_) {
-      const double c = w_[k];
-      double sc, fi, gg, gv;
-      point(beta, k, sc, fi, gg, gv);
-      const double ob = fi - gg * (ipw_[k] * Y_[k] - mu(beta, k));
-      const double* x = X_ + k * p_;
-      for (std::size_t a = 0; a < p_; ++a)
-        for (std::size_t b = 0; b <= a; ++b) A(a, b) += c * ob * x[a] * x[b];
-    }
-    for (std::size_t a = 0; a < p_; ++a)
-      for (std::size_t b = a + 1; b < p_; ++b) A(a, b) = A(b, a);
-    return A;
+  // at beta: A = -dU/dbeta (the observed information of the estimating equation), and for every row sc = g (w Y - mu) and gv = g
+  void pieces(const std::vector<double>& beta, Mat& A, std::vector<double>& sc, std::vector<double>& gv) const {
+    A = Mat(p_);
+    sc.assign(n_, 0.0);
+    gv.assign(n_, 0.0);
+    accumulate(beta, nullptr, nullptr, &A, nullptr, sc.data(), gv.data());
   }
 
   // eta_i (weights known) and, when `itilde` (n x pc, the influence of gamma-hat; null with pc = 0) is given or pc = 0 and
   // `with_cens`, + psi_i: n x p, row-major
-  void score_residuals(const std::vector<double>& beta, bool with_cens, const std::vector<double>* itilde,
+  void score_residuals(const std::vector<double>& sc, const std::vector<double>& gv, bool with_cens, const std::vector<double>* itilde,
                        std::vector<double>& res) const {
     const std::size_t p = p_, pc = pc_;
     res.assign(n_ * p, 0.0);
     std::vector<double> hrow(with_cens ? n_ * p : 0, 0.0);          // omega g w Y exp(theta) x: dU / d(log weight) of each subject
     for (std::size_t k : act_) {
-      const double c = w_[k];
-      double sc, fi, gg, gv;
-      point(beta, k, sc, fi, gg, gv);
       const double* x = X_ + k * p;
-      for (std::size_t a = 0; a < p; ++a) res[k * p + a] = c * sc * x[a];
-      if (with_cens && ipw_[k] * Y_[k] > 0.0)
-        for (std::size_t a = 0; a < p; ++a) hrow[k * p + a] = ex_[k] * c * gv * ipw_[k] * Y_[k] * x[a];
+      const double u = w_[k] * sc[k];
+      for (std::size_t a = 0; a < p; ++a) res[k * p + a] = u * x[a];
+      if (with_cens && Y_[k] > 0.0) {
+        const double h = ex_[k] * w_[k] * gv[k] * Y_[k];
+        for (std::size_t a = 0; a < p; ++a) hrow[k * p + a] = h * x[a];
+      }
     }
     if (!with_cens) return;
     std::vector<double> Cmat(p * pc, 0.0);
     std::vector<std::vector<double>> Fd(ng_);
     for (std::size_t g = 0; g < ng_; ++g) Fd[g].assign((ju_[g].size() + 1) * p, 0.0);
     for (std::size_t k : act_) {
-      if (ipw_[k] * Y_[k] == 0.0) continue;
+      if (Y_[k] == 0.0) continue;
       const std::size_t g = grp_[k];
       const double Lk = cumL_[g][ks_[k]];
       for (std::size_t a = 0; a < p; ++a) {
@@ -214,53 +197,77 @@ class BinReg {
           CumA[g][(kk + 1) * p + a] = CumA[g][kk * p + a] + run[a] * dl_[g][kk] * s0i_[g][kk];
         }
     }
-    std::vector<double> eta(res);                                    // the weights-known rows, kept while res is updated
     for (std::size_t l : act_) {
-      const std::size_t g = grp_[l];
-      const std::size_t kl = count_lt(ju_[g], time_[l]);
-      const bool atjump = kl < ju_[g].size() && ju_[g][kl] == time_[l];
-      const std::size_t kc = kl + (atjump ? 1 : 0);                  // jumps with u <= X_l
+      const std::size_t g = grp_[l], kl = kl_[l];
+      const bool own = jump_[l] && cens_[l];
+      const double* cum = &CumA[g][(kl + (jump_[l] ? 1 : 0)) * p];   // jumps with u <= X_l
       for (std::size_t a = 0; a < p; ++a) {
         double v = 0.0;
         if (itilde) for (std::size_t b = 0; b < pc; ++b) v += Cmat[a * pc + b] * (*itilde)[l * pc + b];
-        double mpart = -ex_[l] * CumA[g][kc * p + a];
-        if (cens_[l] && atjump) mpart += Fg[g][kl * p + a] * s0i_[g][kl];
-        res[l * p + a] = eta[l * p + a] + v + w_[l] * mpart;
+        double mpart = -ex_[l] * cum[a];
+        if (own) mpart += Fg[g][kl * p + a] * s0i_[g][kl];
+        res[l * p + a] += v + w_[l] * mpart;
       }
     }
   }
 
  private:
-  double mu(const std::vector<double>& beta, std::size_t k) const {
-    double e = off_[k];
-    const double* x = X_ + k * p_;
-    for (std::size_t j = 0; j < p_; ++j) e += x[j] * beta[j];
-    if (link_ == BIN_LOGIT) return 1.0 / (1.0 + std::exp(-e));
-    return -std::expm1(-std::exp(e));
-  }
-  // per-row pieces with the response yw = w_k Y_k: returns the pseudo log-likelihood term; sc = g (yw - mu), fi = g mu'
-  // (expected information weight), gg = dg/deta, gv = g
-  double point(const std::vector<double>& beta, std::size_t k, double& sc, double& fi, double& gg, double& gv) const {
-    double e = off_[k];
-    const double* x = X_ + k * p_;
-    for (std::size_t j = 0; j < p_; ++j) e += x[j] * beta[j];
-    const double yw = ipw_[k] * Y_[k];
+  // per-row pieces with the response yw = w_k Y_k at the linear predictor e: returns the pseudo log-likelihood term; sc = g (yw - mu),
+  // fi = g mu' (expected information weight), gg = dg/deta, gv = g, mu = the probability. The logarithm is needed with ll only.
+  double point(double e, double yw, bool ll, double& sc, double& fi, double& gg, double& gv, double& mu) const {
     if (link_ == BIN_LOGIT) {
-      const double m = 1.0 / (1.0 + std::exp(-e));
-      sc = yw - m;
-      fi = m * (1.0 - m);
+      const double q = std::exp(-std::fabs(e)), r = 1.0 / (1.0 + q);
+      mu = e > 0.0 ? r : q * r;
+      sc = yw - mu;
+      fi = q * r * r;
       gg = 0.0;
       gv = 1.0;
-      return yw * e - (e > 0.0 ? e + std::log1p(std::exp(-e)) : std::log1p(std::exp(e)));
+      return ll ? yw * e - (e > 0.0 ? e : 0.0) - std::log1p(q) : 0.0;
     }
-    const double u = std::exp(e), em = std::expm1(u);              // mu = 1 - exp(-u)
-    const double mm = -std::expm1(-u);
+    const double u = std::max(std::exp(e), 1e-300);                  // mu = 1 - exp(-u); the bound avoids 0 / 0
+    const double mm = -std::expm1(-u), s = 1.0 - mm;
+    mu = mm;
     gv = u / mm;
     sc = yw * gv - u;
-    fi = u * u / em;
+    fi = s > 0.0 ? u * gv * s : 0.0;                                 // u^2 / (e^u - 1)
     const double q = mm * mm;
-    gg = q > 0.0 ? u * (mm - u * std::exp(-u)) / q : 0.0;
-    return (yw > 0.0 ? yw * std::log(em) : 0.0) - u;
+    gg = q > 0.0 ? u * (mm - (s > 0.0 ? u * s : 0.0)) / q : 0.0;
+    return ll ? (yw > 0.0 ? yw * (u + std::log(mm)) : 0.0) - u : 0.0;     // log(e^u - 1) = u + log(1 - e^-u)
+  }
+
+  // the sums over the rows (those asked for): ll, the gradient g, the observed (H) and the expected (F) information; sc, gv: the pieces of every row
+  void accumulate(const std::vector<double>& beta, double* ll, std::vector<double>* g, Mat* H, Mat* F, double* sc, double* gv) const {
+    const std::size_t p = p_;
+    double total = 0.0;
+    std::vector<double> G(p, 0.0), A(p * p, 0.0), B(F ? p * p : 0, 0.0);
+    for (std::size_t k : act_) {
+      const double c = w_[k];
+      const double* x = X_ + k * p;
+      double e = off_[k], s, fi, gg, v, m;
+      for (std::size_t j = 0; j < p; ++j) e += x[j] * beta[j];
+      total += c * point(e, Y_[k], ll != nullptr, s, fi, gg, v, m);
+      if (sc) { sc[k] = s; gv[k] = v; }
+      const double cs = c * s;
+      for (std::size_t a = 0; a < p; ++a) G[a] += cs * x[a];
+      if (!H) continue;
+      const double ob = c * (fi - gg * (Y_[k] - m));
+      for (std::size_t a = 0; a < p; ++a) {
+        const double oa = ob * x[a];
+        for (std::size_t b = 0; b <= a; ++b) A[a * p + b] += oa * x[b];
+      }
+      if (F)
+        for (std::size_t a = 0; a < p; ++a) {
+          const double fa = c * fi * x[a];
+          for (std::size_t b = 0; b <= a; ++b) B[a * p + b] += fa * x[b];
+        }
+    }
+    if (ll) *ll = total;
+    if (g) *g = G;
+    auto full = [p](Mat& M, const std::vector<double>& v) {
+      for (std::size_t a = 0; a < p; ++a) for (std::size_t b = 0; b <= a; ++b) M(a, b) = M(b, a) = v[a * p + b];
+    };
+    if (H) full(*H, A);
+    if (F) full(*F, B);
   }
 
   std::size_t n_, p_, pc_;
@@ -271,8 +278,9 @@ class BinReg {
   std::vector<double> w_, off_;
   std::vector<std::size_t> grp_;
   std::vector<char> cens_;
-  std::vector<double> Y_, ipw_, theta_, ex_;
-  std::vector<std::size_t> ks_;
+  std::vector<double> Y_, ipw_, theta_, ex_;      // Y_: the response w_i Y_i
+  std::vector<std::size_t> ks_, kl_;              // jumps of the group before min(X_i, tau) and before X_i
+  std::vector<char> jump_;                        // is X_i a censoring time of the group
   double tau_;
   std::size_t ng_ = 1, nev_ = 0;
   std::vector<std::size_t> act_;

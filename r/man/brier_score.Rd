@@ -42,7 +42,7 @@ calibration(
   band = 0L,
   seed = NULL,
   rng = c("R", "core"),
-  smoother = c("spline", "pseudo"),
+  smoother = c("spline", "pseudo", "none"),
   bandwidth = NULL
 )
 }
@@ -75,7 +75,8 @@ survival model.}
 
 \item{smoother}{(\code{calibration()}) the smooth calibration curve behind the ICI: \code{"spline"} (default), the regression model of
 Austin, Harrell and van Klaveren (2020), or \code{"pseudo"}, jackknife pseudo-values averaged over neighbourhoods of the predicted risk
-(Gerds, Andersen and Kattan 2014), which assumes no form of the calibration curve (see Details).}
+(Gerds, Andersen and Kattan 2014), which assumes no form of the calibration curve (see Details). \code{"none"} leaves the curve out:
+only the groups, the calibration error and the observed/expected ratio are computed, which takes a fraction of the time with large data.}
 
 \item{bandwidth}{(\code{calibration()} with \code{smoother = "pseudo"}) size of the neighbourhoods, a number in (0, 1] on the scale of the
 empirical distribution of the predicted risks: 0.1 takes the subjects within 10\% of the ordered predictions on either side.
@@ -92,7 +93,8 @@ empirical distribution of the predicted risks: 0.1 takes the subjects within 10\
   data frame of the predicted and calibrated risks, ordered by predicted risk (\code{NULL} when the
   calibration model cannot be fitted, for example when all predicted risks are equal). With
   \code{smoother = "pseudo"}, \code{"smooth"} has a column \code{pseudo} (the pseudo-values) and
-  there are two further attributes, \code{"smoother"} and \code{"bandwidth"} (the value used).
+  there are two further attributes, \code{"smoother"} and \code{"bandwidth"} (the value used). With \code{smoother = "none"},
+  \code{"smooth"} is \code{NULL}, \code{"ici"}, \code{"e50"} and \code{"e90"} are \code{NA}.
 }
 \description{
 Measures how good predicted risks are at a time horizon \eqn{t}, for one event type or one cause
@@ -203,6 +205,8 @@ external data for an honest assessment.
   \item{Warning \code{t = ... is beyond the last observed time}}{no subject is followed that long; the value has no meaning.}
   \item{A value \code{NaN}}{no subject has had the event by \code{t} (AUC, IPA), or nobody is left without it (AUC).}
   \item{\code{calibration: 'bandwidth' belongs to smoother = "pseudo"}}{remove \code{bandwidth} or choose that smoother.}
+  \item{\code{calibration: 'band' is the band of the smooth calibration curve}}{\code{smoother = "none"} has no curve; remove
+    \code{band} or choose another smoother.}
   \item{\code{calibration: smoother = "pseudo" is not defined for case weights}}{use \code{smoother = "spline"}.}
 }
 A risk that is high for the subjects without the event gives an AUC below 0.5: check that the survival probability was not

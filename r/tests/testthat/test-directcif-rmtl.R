@@ -105,7 +105,7 @@ test_that("invalid horizons and causes are refused with clear messages", {
   expect_error(predict(f, d[1, ], times = 1, cause = 3, type = "rmtl"), "cause must be between 1 and 2")
   fw <- directcif(Event(time, status) ~ x, d, estimation = "weighted")
   expect_error(predict(fw, d[1, ], times = 1, cause = 2, type = "rmtl"), "fitted for cause 1 only")
-  expect_error(predict(f, d[1, ], times = 1, type = "rmst"), "should be one of")
+  expect_error(predict(f, d[1, ], times = 1, type = "rmst"), "must be one of")
 })
 
 test_that("type = \"cif\" is unchanged by the new argument", {

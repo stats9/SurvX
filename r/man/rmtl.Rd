@@ -113,7 +113,7 @@ in arm A (difference -0.33 years, 95\% CI -0.58 to -0.08; restricted mean time l
 \section{Works with}{
 
 \describe{
-  \item{Generics}{\code{print}, \code{summary}, \code{as.data.frame}, \code{plot} (\code{interval}, \code{legend}, \code{col}, \code{lwd}; the five texts \code{title}, \code{subtitle},
+  \item{Generics}{\code{print}, \code{summary}, \code{as.data.frame}, \code{plot} (\code{interval}, \code{legend}, \code{col}, \code{lty}, \code{lwd}; the five texts \code{title}, \code{subtitle},
     \code{xlab}, \code{ylab}, \code{caption} are the package text, a string or \code{NULL}), \code{vcov} (block-diagonal covariance of
     the estimates), \code{\link{sx_references}(fit)}.}
   \item{Tests}{\code{\link{rmtl_test}} (two groups, one or several horizons).}

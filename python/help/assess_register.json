@@ -2,7 +2,7 @@
   "name": "assess_register",
   "title": "Register the predicted risks of a model class for assess()",
   "aliases": ["assess_register", "assess_unregister", "assess_registered"],
-  "description": "'assess()' takes models of this package, 'risk_input' objects and models of the\npackages it knows (through 'riskRegression''s 'predictRisk()'). For any other class\nof model, 'predict = ' can be given in each call; 'assess_register()' stores that\nfunction once for the class, so that 'assess(fit, ...)' works with an object of the\nclass like with any other source. 'assess_unregister()' removes the entry and\n'assess_registered()' lists the classes registered.\n\n*Use it when* models of a class that 'assess' does not know (a model of another\npackage or one written by the user) are to be evaluated repeatedly, so that the\nprediction function need not be given in every call. For a single evaluation, the\nargument 'predict' of 'assess' is simpler; for predictions already computed,\n'risk_input'.",
+  "description": "'assess()' takes models of this package, 'risk_input' objects, models of the\npackages it knows (through 'riskRegression''s 'predictRisk()') and any class with a\nmethod 'predict(object, newdata, times, cause)' that gives the risk. For any other\nclass of model, 'predict = ' can be given in each call; 'assess_register()' stores\nthat function once for the class, so that 'assess(fit, ...)', 'compare_models' and\n'model_scan' work with an object of the class like with any other source.\n'assess_unregister()' removes the entry and 'assess_registered()' lists the classes\nregistered.\n\n*Use it when* models of a class that 'assess' does not know (a model of another\npackage or one written by the user) are to be evaluated repeatedly, so that the\nprediction function need not be given in every call. For a single evaluation, the\nargument 'predict' of 'assess' is simpler; for predictions already computed,\n'risk_input'.",
   "usage": "assess_register(class, predict, score = NULL, replace = FALSE)\n\nassess_unregister(class)\n\nassess_registered()",
   "arguments": {
     "class": "a class name: the function is used for every object that inherits from it (the first\nclass of the object that is registered wins).",
@@ -14,5 +14,5 @@
   "value": "'assess_register()' and 'assess_unregister()' return the class names registered,\ninvisibly; 'assess_registered()' returns them.",
   "seealso": "'assess'",
   "examples": "# a model of a class that assess() does not know: a list with a function of the risk\ntoy <- structure(list(rate = 0.2), class = \"toy_model\")\nassess_register(\"toy_model\", function(object, newdata, times)\n  1 - exp(-outer(object$rate * exp(0.5 * newdata$x), times)))\nset.seed(1); d <- data.frame(x = rnorm(200))\ntt <- rexp(200, 0.2 * exp(0.5 * d$x)); cc <- runif(200, 0, 8)\nd$time <- pmin(tt, cc); d$status <- as.integer(tt <= cc)\nassess(toy, time = \"time\", status = \"status\", data = d, times = c(2, 4),\n       measures = c(\"brier\", \"auc\"))\nassess_unregister(\"toy_model\")",
-  "links": ["risk_input", "assess"]
+  "links": ["risk_input", "compare_models", "model_scan", "assess"]
 }

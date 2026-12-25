@@ -1,0 +1,7 @@
+"mechanism","method","brier"
+"linear effects","Cox, linear terms",0.178340220968741
+"linear effects","survival forest",0.188189241106851
+"U-shaped effect","Cox, linear terms",0.204701247364743
+"U-shaped effect","survival forest",0.18420903761076
+"interaction of two covariates","Cox, linear terms",0.238826404819625
+"interaction of two covariates","survival forest",0.219790899461061

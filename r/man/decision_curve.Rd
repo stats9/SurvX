@@ -2,6 +2,7 @@
 \alias{decision_curve}
 \alias{print.DecisionCurve}
 \alias{as.data.frame.DecisionCurve}
+\alias{summary.DecisionCurve}
 \alias{plot.DecisionCurve}
 \title{Decision curve analysis}
 \usage{
@@ -20,10 +21,13 @@ decision_curve(
 
 \method{as.data.frame}{DecisionCurve}(x, ...)
 
+\method{summary}{DecisionCurve}(object, ...)
+
 \method{plot}{DecisionCurve}(
   x,
   ylim = NULL,
   col = NULL,
+  lty = NULL,
   lwd = 2,
   legend = TRUE,
   reference = TRUE,
@@ -39,26 +43,27 @@ decision_curve(
 \arguments{
 \item{risks}{a named list of predicted risks of the cause by \code{t} (numeric vectors, one per
 subject), or of fitted models of the package (their predictions for \code{data} at \code{t}).
-A single numeric vector or model is allowed.}
+A single numeric vector or model is allowed. The names must differ; without names the sources are called "model 1", "model 2", ...}
 
 \item{time, status}{follow-up time and status (0 = censored, 1..K = cause: whole numbers, one for each time); with fitted models and
 \code{data} they may be omitted (taken from the formula of the first model).}
 
-\item{data}{data for the predictions of fitted models.}
+\item{data}{data for the predictions of fitted models. When \code{time} and \code{status} are omitted, the rows with a missing value in a
+variable of any of the models are left out for every source, so that all are compared on the same subjects.}
 
 \item{t}{the time horizon.}
 
 \item{cause}{cause of interest.}
 
-\item{thresholds}{risk thresholds \eqn{p} in \eqn{[0, 1)}.}
+\item{thresholds}{risk thresholds \eqn{p} in \eqn{[0, 1)}; they are put in increasing order and repeated values are used once.}
 
 \item{weights}{case weights, one per subject (a vector or a column of \code{data}): the Kaplan-Meier and Aalen-Johansen estimates and the share above each threshold are weighted.}
 
-\item{x}{the result of \code{decision_curve()}.}
+\item{x, object}{the result of \code{decision_curve()}.}
 
 \item{...}{further graphical parameters (\code{plot}); not used otherwise.}
 
-\item{ylim, col, lwd}{graphical parameters; \code{ylim} defaults to a range from a
+\item{ylim, col, lty, lwd}{graphical parameters (every model has a colour and a line type of its own when \code{col} and \code{lty} are not given); \code{ylim} defaults to a range from a
 little below 0 to the largest net benefit.}
 
 \item{legend}{draw the legend (below the panel).}
@@ -95,7 +100,8 @@ Treating the subjects whose predicted risk is at least \eqn{p} has net benefit
 above the threshold and \eqn{F_p(t)} the Kaplan-Meier (Aalen-Johansen) risk of the cause by
 \eqn{t} among them: true positives minus false positives per subject, the false ones weighted by
 the odds of the threshold. Treating everybody has \eqn{F(t) - \{1 - F(t)\} p/(1-p)}, treating
-nobody 0.
+nobody 0. When the follow-up of the few subjects above a high threshold ends before \eqn{t}, their estimate at the last time is used:
+read the curve only where enough subjects are above the threshold.
 }
 \section{Interpreting the result}{
 
@@ -111,6 +117,7 @@ with no false positives. Look only at the thresholds a decision maker would use.
     \code{status}.}
   \item{\code{the risks of ... must be probabilities in [0, 1], one per subject}}{a linear predictor or a percentage was
     passed, or the length differs from the number of subjects.}
+  \item{\code{the names of risks must differ}}{two sources with one name could not be told apart in the table and the figure.}
   \item{\code{thresholds must be in [0, 1)}}{thresholds are probabilities; at 1 the weight \eqn{p/(1-p)} is infinite.}
   \item{\code{t must be one positive finite time}}{one horizon per call.}
   \item{\code{... is an object of class '...', which predicts no risk for each subject}}{a curve or table (for example the
@@ -123,7 +130,7 @@ with no false positives. Look only at the thresholds a decision maker would use.
 
 \code{risks} takes numeric vectors or fitted models of the package (\code{\link{cox}}, \code{\link{fg}},
 \code{\link{csc}}, \code{\link{parsurv}}, \code{\link{directcif}} and others that predict a risk). The result has
-\code{print()}, \code{plot()}, \code{ggplot2::autoplot()}, \code{as.data.frame()} and \code{\link{sx_references}}. It is not
+\code{print()}, \code{summary()}, \code{plot()}, \code{ggplot2::autoplot()}, \code{as.data.frame()}, \code{nobs()} and \code{\link{sx_references}}. It is not
 a model: \code{predict()} and \code{coef()} are not defined. The same curve is computed by \code{\link{assess}} with
 \code{measures = "decision"}.
 }

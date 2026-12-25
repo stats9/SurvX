@@ -105,7 +105,7 @@ ph_test(fit)
 plot(ph_test(fit), var = "rxLev+5FU")
 ```
 
-No evidence that the treatment effect changes. The global test is small because of `node4`, a covariate and not the
+No evidence that the treatment effect changes (document 14 treats the case where one does). The global test is small because of `node4`, a covariate and not the
 treatment. `time_effects()` screens every term with Holm's adjustment and compares forms of change only for terms
 that fail the screen:
 

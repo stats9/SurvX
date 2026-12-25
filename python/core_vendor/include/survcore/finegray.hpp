@@ -25,6 +25,7 @@
 #include <numeric>
 #include <vector>
 #include "newton.hpp"
+#include "nonparametric.hpp"
 
 namespace survcore {
 
@@ -45,8 +46,9 @@ class FineGrayModel {
     for (std::size_t i = 0; i < n; ++i)
       kind_[i] = cause[i] == 0 ? 0 : (cause[i] == interest ? 1 : 2);
     // Left-continuous censoring Kaplan-Meier G(t-) and the distinct event times.
-    double G = 1.0, at_risk = 0.0;
-    for (std::size_t i = 0; i < n; ++i) at_risk += vw(i);
+    std::vector<double> after;
+    if (wt) after = weight_after(ord_, time_, [&](std::size_t k) { return wt[k]; });
+    double G = 1.0;
     for (std::size_t i = 0; i < n;) {
       const double t = time_[ord_[i]];
       double cens = 0.0, d = 0.0, leave = 0.0;
@@ -60,8 +62,7 @@ class FineGrayModel {
       }
       if (d > 0.0) { et_.push_back(t); ed_.push_back(d); eg_.push_back(G); }
       for (std::size_t q = i; q < j; ++q) jle_[ord_[q]] = et_.size();  // # event times <= X_i
-      if (cens > 0.0) G *= 1.0 - cens / at_risk;
-      at_risk -= leave;
+      if (cens > 0.0) G *= 1.0 - cens / (wt ? after[i] + leave : static_cast<double>(n - i));
       i = j;
     }
   }
@@ -69,7 +70,7 @@ class FineGrayModel {
   std::size_t n_events() const {
     double d = 0.0;
     for (double x : ed_) d += x;
-    return static_cast<std::size_t>(d);
+    return static_cast<std::size_t>(std::ceil(d));          // case weights with a small sum are events too
   }
   const std::vector<double>& event_times() const { return et_; }
 

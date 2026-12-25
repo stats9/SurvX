@@ -57,6 +57,30 @@ inline void chol_solve(const Mat& L, std::vector<double>& b) {
   }
 }
 
+// Cholesky factor of D A D with D = diag(A)^(-1/2): the test of positive definiteness does not depend on the units of the variables
+// (symmetric equilibration: Golub & Van Loan 2013, sec. 4.2.5 and 3.5.2). solve() returns A^-1 b.
+struct ScaledCholesky {
+  Mat L;
+  std::vector<double> d;
+  ScaledCholesky() : L(0) {}
+  bool factor(const Mat& A) {
+    const std::size_t n = A.n;
+    d.assign(n, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+      if (!(A(i, i) > 0.0) || !std::isfinite(A(i, i))) return false;
+      d[i] = 1.0 / std::sqrt(A(i, i));
+    }
+    L = A;
+    for (std::size_t i = 0; i < n; ++i) for (std::size_t j = 0; j < n; ++j) L(i, j) *= d[i] * d[j];
+    return cholesky(L);
+  }
+  void solve(std::vector<double>& b) const {
+    for (std::size_t i = 0; i < d.size(); ++i) b[i] *= d[i];
+    chol_solve(L, b);
+    for (std::size_t i = 0; i < d.size(); ++i) b[i] *= d[i];
+  }
+};
+
 // Inverse of the original matrix from its Cholesky factor.
 inline Mat chol_inverse(const Mat& L) {
   const std::size_t n = L.n;

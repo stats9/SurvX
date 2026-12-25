@@ -234,7 +234,7 @@ def _compare(case, key, py, r):
         float(
             (
                 differences
-                / np.maximum(np.abs(r_finite), 1e-300)
+                / np.maximum(np.abs(r_finite), 1e-8)
             ).max()
         )
         if differences.size

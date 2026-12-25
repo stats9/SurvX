@@ -64,3 +64,18 @@ test_that("landmark with delayed entry keeps subjects with entry <= s < time", {
   l <- landmark(Event(time, status, entry = entry) ~ 1, d, landmarks = s)
   expect_equal(unname(l@fits[[1]]@counts$n), sum(d$entry <= s & d$time > s))
 })
+test_that("landmarks of any size and closeness keep their own estimates", {
+  set.seed(5); n <- 200
+  d <- data.frame(time = round(rexp(n, 0.1), 3), status = rbinom(n, 2, 0.4), g = rbinom(n, 1, 0.5))
+  l <- landmark(Event(time, status) ~ g, d, landmarks = c(1, 10))
+  pdf(NULL); on.exit(dev.off())
+  expect_no_error(plot(l, which = c(1, 10)))
+  expect_error(plot(l, which = 3), "landmark times of the fit (1, 10)", fixed = TRUE)
+  close <- landmark(Event(time, status) ~ 1, d, landmarks = c(1, 1 + 1e-8, 10))
+  expect_length(close@fits, 3L)
+  one <- landmark(Event(time, status) ~ 1, d, landmarks = 10)
+  p <- predict(close, times = 5)
+  expect_equal(p$cif.1[p$landmark == 10], predict(one, times = 5)$cif.1, tolerance = 1e-14)
+  expect_error(landmark(Event(time, status) ~ strata(g), d, landmarks = 1), "strata() belongs to the regression models", fixed = TRUE)
+  expect_error(landmark(Event(time, status) ~ 1, d, landmarks = 1, horizon = 1e-9), "within the horizon")
+})

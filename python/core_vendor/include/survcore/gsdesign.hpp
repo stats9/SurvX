@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -25,11 +27,30 @@ inline double spend_value(int family, double par, double alpha, double t) {
   if (t <= 0.0) return 0.0;
   if (t >= 1.0) return alpha;
   switch (family) {
-    case 0: return 2.0 - 2.0 * pnorm_std(qnorm_p(1.0 - alpha / 2.0) / std::sqrt(t));
-    case 1: return alpha * std::log(1.0 + (std::exp(1.0) - 1.0) * t);
-    case 2: return std::fabs(par) < 1e-12 ? alpha * t : alpha * (1.0 - std::exp(-par * t)) / (1.0 - std::exp(-par));
+    case 0: return 2.0 * pnorm_up(qnorm_up(alpha / 2.0) / std::sqrt(t));
+    case 1: return alpha * std::log1p(std::expm1(1.0) * t);
+    case 2: return std::fabs(par) < 1e-12 ? alpha * t : alpha * std::expm1(-par * t) / std::expm1(-par);
     default: return alpha * std::pow(t, par);
   }
+}
+
+// exp(-x) for 0 <= x < 700 without a call of the library, for the inner loop of the recursion: x = n log 2 + s with the logarithm in two parts (Cody & Waite 1980,
+// Software Manual for the Elementary Functions, ch. 6), |s| <= log(2) / 2, the Taylor series of exp(-s) to s^13 (remainder 4e-18) and 2^-n by the exponent bits.
+// Largest relative difference from std::exp 4.5e-16, over 7e6 points of the range.
+inline double exp_neg(double x) {
+  const double shift = 6755399441055744.0;                // 1.5 * 2^52: adding it rounds to the nearest whole number
+  const double t = x * 1.4426950408889634 + shift, n = t - shift;
+  const double s = -((x - n * 6.93147180369123816490e-01) - n * 1.90821492927058770002e-10);
+  const double s2 = s * s, s4 = s2 * s2;
+  const double p0 = (1.0 + s) + s2 * (1.0 / 2.0 + s * (1.0 / 6.0));
+  const double p1 = (1.0 / 24.0 + s * (1.0 / 120.0)) + s2 * (1.0 / 720.0 + s * (1.0 / 5040.0));
+  const double p2 = (1.0 / 40320.0 + s * (1.0 / 362880.0)) + s2 * (1.0 / 3628800.0 + s * (1.0 / 39916800.0));
+  const double p3 = 1.0 / 479001600.0 + s * (1.0 / 6227020800.0);
+  const double p = p0 + s4 * (p1 + s4 * (p2 + s4 * p3));
+  const std::int64_t e = static_cast<std::int64_t>(1023 - static_cast<int>(n)) << 52;
+  double two;
+  std::memcpy(&two, &e, sizeof two);
+  return p * two;
 }
 
 // Grid of J&T (2025) sec. 31.2, eq. (31.10): 6r - 1 elements x_i around the mean mu of Z_j (unit variance) trimmed to the interval
@@ -103,8 +124,8 @@ struct Stepper {
   void exits(double Ik, double a, double b, double ia, double ib, double* up, double* lo, double* inner, int want = 7) const {
     const double sIk = std::sqrt(Ik);
     const bool wedge = std::isfinite(ia) && std::isfinite(ib);
-    if (z.empty()) {
-      *up = (want & 1) ? 1.0 - pnorm_std(b - theta * sIk) : 0.0;
+    if (Iprev <= 0.0) {                                 // the first analysis; an empty z afterwards means that nobody continues
+      *up = (want & 1) ? pnorm_up(b - theta * sIk) : 0.0;
       *lo = (want & 2) ? pnorm_std(a - theta * sIk) : 0.0;
       *inner = (wedge && (want & 4)) ? pnorm_std(ib - theta * sIk) - pnorm_std(ia - theta * sIk) : 0.0;
       return;
@@ -128,15 +149,18 @@ struct Stepper {
     if (wedge) { grid_append(theta * sIk, a, ia, r, g); grid_append(theta * sIk, ib, b, r, g); }
     else grid_append(theta * sIk, a, b, r, g);
     std::vector<double> hn(g.z.size());
-    if (z.empty()) {
+    if (Iprev <= 0.0) {                                 // the first analysis; an empty z afterwards means that nobody continues
       for (std::size_t i = 0; i < g.z.size(); ++i) { const double d = g.z[i] - theta * sIk; hn[i] = g.w[i] * inv_sqrt_2pi * std::exp(-0.5 * d * d); }
     } else {
       const double dI = Ik - Iprev, sd = std::sqrt(dI), sIp = std::sqrt(Iprev);
+      std::vector<double> c(z.size());                    // the points of the last analysis on the scale of the increment, increasing
+      for (std::size_t j = 0; j < z.size(); ++j) c[j] = z[j] * sIp / sd;
       for (std::size_t i = 0; i < g.z.size(); ++i) {
+        const double at = (g.z[i] * sIk - theta * dI) / sd;
         double s = 0.0;
         for (std::size_t j = 0; j < z.size(); ++j) {
-          const double d = (g.z[i] * sIk - z[j] * sIp - theta * dI) / sd;
-          s += h[j] * std::exp(-0.5 * d * d);
+          const double d = at - c[j], q = 0.5 * d * d;
+          if (q < 700.0) s += h[j] * exp_neg(q);          // exp(-700) = 1e-304
         }
         hn[i] = g.w[i] * s * inv_sqrt_2pi * sIk / sd;
       }
@@ -214,6 +238,28 @@ inline double root_refined(F f, double lo, double hi, int r, double rtol) {
   return root_decreasing([&](double x) { return f(x, r); }, lo, hi, rtol);
 }
 
+// The same root for a smooth f: the coarse grid gives the root x0 and the slope there, and the function of the full grid, which differs from the
+// coarse one by about 1e-3, is brought to zero by chord steps with that slope (each step reduces the error by that factor). Without convergence
+// the search with brackets of root_refined() is used.
+template <class F>
+inline double root_chord(F f, double lo, double hi, int r, double rtol) {
+  const int rc = r > 10 ? 8 : r;
+  const double tol = rtol * (1.0 + std::fabs(lo) + std::fabs(hi)), h = 1e-3 * (hi - lo);
+  double x = root_decreasing([&](double v) { return f(v, rc); }, lo, hi, 1e-7);
+  if (rc == r) return root_decreasing([&](double v) { return f(v, r); }, lo, hi, rtol);
+  if (x - h > lo && x + h < hi) {
+    const double slope = (f(x + h, rc) - f(x - h, rc)) / (2.0 * h);
+    double last = std::numeric_limits<double>::infinity();
+    for (int it = 0; it < 8 && slope < 0.0; ++it) {
+      const double step = -f(x, r) / slope;
+      if (!(std::fabs(step) < 0.5 * last) || std::fabs(step) > 0.05 * (hi - lo)) break;
+      x += step; last = std::fabs(step);
+      if (last <= tol) return x;
+    }
+  }
+  return root_refined(f, lo, hi, r, rtol);
+}
+
 // Boundaries from cumulative spending of the upper tail (J&T sec. 31.4.1, eq. after (31.13), one-sided): b_k solves
 // P(continue to k, Z_k >= b_k; theta = 0) = spend_k - spend_{k-1}. mode 0: lower limits -Inf (one-sided test, no futility); mode 1: two-sided
 // symmetric with a_k = -b_k and spend the per-tail spending. Output b[k] (and a[k]).
@@ -259,7 +305,7 @@ inline int bounds_const(std::size_t K, const double* info, int mode, const doubl
   double smin = std::numeric_limits<double>::infinity();
   bool anyfixed = false;
   for (std::size_t k = 0; k < K; ++k) { if (free_k[k]) smin = std::min(smin, shape[k]); else anyfixed = true; }
-  const double zlo = qnorm_p(1.0 - alpha_tail) / smin, zhi = anyfixed ? 40.0 : qnorm_p(1.0 - alpha_tail / static_cast<double>(K)) / smin;
+  const double zlo = qnorm_up(alpha_tail) / smin, zhi = anyfixed ? 40.0 : qnorm_up(alpha_tail / static_cast<double>(K)) / smin;
   const double c = root_decreasing([&](double x) { return f(x, r); }, std::max(0.0, zlo * (1.0 - 1e-9) - 1e-12), std::min(40.0, zhi * (1.0 + 1e-9) + 1e-12), 1e-10);
   set(c);
   for (std::size_t k = 0; k < K; ++k) { b[k] = bb[k]; a[k] = aa[k]; }
@@ -329,7 +375,7 @@ inline int bounds_beta(std::size_t K, const double* info, int mode, double theta
 // increases with I_max (a larger information needs a higher futility limit to spend the same Type II error at the last analysis). theta = the alternative at which the power 1 - cum_beta[K-1] is required. out_info = I_max.
 inline int imax_beta(std::size_t K, const double* frac, int mode, double theta, const double* cumA, const double* cumB, int r, double* out_info) {
   const double aT = mode == 2 ? 0.5 * cumA[K - 1] : cumA[K - 1];
-  const double If1 = std::pow((qnorm_p(1.0 - aT) + qnorm_p(1.0 - cumB[K - 1])) / theta, 2.0);   // fixed-sample information, J&T eq. (5.1)
+  const double If1 = std::pow((qnorm_up(aT) + qnorm_up(cumB[K - 1])) / theta, 2.0);   // fixed-sample information, J&T eq. (5.1)
   std::vector<double> info(K), b(K), a(K), bfix(K), junk(K);
   if (mode == 1) { std::vector<double> fr(frac, frac + K); bounds_spend(K, fr.data(), 0, cumA, r, bfix.data(), junk.data()); }
   auto g = [&](double imax) {                              // minus the gap a_K - b_K: decreasing in I_max
@@ -339,7 +385,8 @@ inline int imax_beta(std::size_t K, const double* frac, int mode, double theta, 
   };
   // I_max is not below the information of the fixed-sample test (a_K < b_K there); the upper end of the bracket grows until a_K > b_K
   // (an earlier analysis with a_k >= b_k, code 1 with gap > 0, also means that the information is too large for a last analysis).
-  const double lo = If1;
+  double lo = If1;
+  if (!(g(lo) > 0.0)) lo = 0.9 * If1;                    // earlier analyses that spend nothing: the root is If1 itself up to rounding
   if (!(g(lo) > 0.0)) return -3;
   double hi = lo;
   bool ok = false;
@@ -360,14 +407,17 @@ inline int imax_nofutility(std::size_t K, const double* frac, double theta, cons
   std::vector<double> a0(K);
   const int rc = bounds_spend(K, fr.data(), 0, cumA, r, b, a0.data());
   if (rc != 0) return rc;
-  const double If1 = std::pow((qnorm_p(1.0 - cumA[K - 1]) + qnorm_p(1.0 - beta)) / theta, 2.0);
+  const double If1 = std::pow((qnorm_up(cumA[K - 1]) + qnorm_up(beta)) / theta, 2.0);
   std::vector<double> info(K);
   auto g = [&](double imax) {
     for (std::size_t k = 0; k < K; ++k) info[k] = frac[k] * imax;
     return (1.0 - beta) - total_up(K, info.data(), a.data(), b, theta, r);          // decreasing in I_max
   };
-  const double lo = If1, hi = 6.0 * If1;
-  if (!(g(lo) > 0.0) || !(g(hi) < 0.0)) return -3;
+  double lo = If1, hi = 6.0 * If1;
+  if (!(g(lo) > 0.0)) lo = 0.9 * If1;                    // earlier analyses that spend nothing: the root is If1 itself up to rounding
+  if (!(g(lo) > 0.0)) return -3;
+  for (int it = 0; it < 30 && !(g(hi) < 0.0); ++it) hi *= 1.5;   // a power close to the type I error
+  if (!(g(hi) < 0.0)) return -3;
   *out_info = root_decreasing(g, lo, hi, 1e-10);
   return 0;
 }
@@ -385,7 +435,7 @@ inline int imax_fixed(std::size_t K, const double* frac, int mode, double theta,
   const int rc = bounds_const(K, frac, mode, shape, free_k, alpha_tail, r, b, a.data(), &c);
   if (rc != 0) return rc;
   for (std::size_t k = 0; k < K; ++k) aa[k] = mode == 1 ? -b[k] : -inf;
-  const double If1 = std::pow((qnorm_p(1.0 - alpha_tail) + qnorm_p(1.0 - beta)) / theta, 2.0);   // fixed-sample information, J&T eq. (5.1)
+  const double If1 = std::pow((qnorm_up(alpha_tail) + qnorm_up(beta)) / theta, 2.0);   // fixed-sample information, J&T eq. (5.1)
   auto g = [&](double imax, int rr) {
     for (std::size_t k = 0; k < K; ++k) info[k] = frac[k] * imax;
     return (1.0 - beta) - total_up(K, info.data(), aa.data(), b, theta, rr);          // decreasing in I_max
@@ -475,12 +525,12 @@ inline void stagewise_inference(std::size_t t, const double* info, const double*
   double pu0, pl0;
   stagewise_tails(t, info, a, b, 0.0, z, r, &pu0, &pl0);
   const double mle = z / std::sqrt(info[t - 1]), w = 12.0 / std::sqrt(info[0]), lo = mle - w, hi = mle + w, tail = 0.5 * (1.0 - level);
-  auto up_tail = [&](double th) { double u, l; stagewise_tails(t, info, a, b, th, z, r, &u, &l); return u; };
-  auto lo_tail = [&](double th) { double u, l; stagewise_tails(t, info, a, b, th, z, r, &u, &l); return l; };
+  auto up_tail = [&](double th, int g) { double u, l; stagewise_tails(t, info, a, b, th, z, g, &u, &l); return u; };
+  auto lo_tail = [&](double th, int g) { double u, l; stagewise_tails(t, info, a, b, th, z, g, &u, &l); return l; };
   out[0] = pu0; out[1] = pl0; out[2] = std::min(1.0, 2.0 * std::min(pu0, pl0)); out[3] = mle;
-  out[4] = root_decreasing([&](double th) { return 0.5 - up_tail(th); }, lo, hi, 1e-10);
-  out[5] = root_decreasing([&](double th) { return tail - up_tail(th); }, lo, hi, 1e-10);
-  out[6] = root_decreasing([&](double th) { return lo_tail(th) - tail; }, lo, hi, 1e-10);
+  out[4] = root_chord([&](double th, int g) { return 0.5 - up_tail(th, g); }, lo, hi, r, 1e-10);
+  out[5] = root_chord([&](double th, int g) { return tail - up_tail(th, g); }, lo, hi, r, 1e-10);
+  out[6] = root_chord([&](double th, int g) { return lo_tail(th, g) - tail; }, lo, hi, r, 1e-10);
 }
 
 // ---- Stage S8, repeated confidence intervals and repeated p-values (J&T 2025, ch. 10). The parent test is a two-sided group-sequential test

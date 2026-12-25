@@ -33,13 +33,14 @@
 #'   pseudo-observations that the sandwich leaves out; the derivatives of the Aalen-Johansen functional are exact (Taylor arithmetic),
 #'   tied times are allowed. Several times, case weights, clusters and the restricted means are extensions of the published single-time form
 #'   (checked by simulation); cost proportional to the square of the number of subjects times the number of times.
-#' @param max_iter,tol iteration limit and relative convergence tolerance of the iteratively reweighted least squares.
+#' @param max_iter,tol iteration limit and relative convergence tolerance of the iteratively reweighted least squares, which take Newton steps near the solution.
 #' @details
 #' The estimating equation is \eqn{\sum_i x_i\,\mu'(\eta_i)\,(\theta_i - \mu_i) = 0}{sum x_i mu'(eta_i) (theta_i - mu_i) = 0}
 #' with \eqn{\mu_i = g^{-1}(\eta_i)}{mu_i = g^-1(eta_i)}. The sandwich variance of Liang and Zeger is reported to be
 #' conservative for pseudo-observations (Overgaard et al., 2017, 2018); in the Monte Carlo studies of the package (moderate
 #' censoring, constant hazards) no conservative bias was seen. The leave-one-out
-#' estimates are computed exactly in the core (cost proportional to the square of the number of subjects), not approximated.
+#' estimates are computed exactly in the core (cost proportional to the number of subjects times the number of times), not approximated.
+#' A covariate far from 0 or on a very large or small scale is centred and scaled for the computation; the results are on the scale of the data.
 #' @section Interpreting the coefficients:
 #' The scale of a coefficient is set by \code{type} and \code{link}:
 #' \tabular{lll}{
@@ -71,6 +72,8 @@
 #'   \item{\code{times must be one or more positive numbers}}{give the times at which the measure is modelled.}
 #'   \item{\code{link = ... needs a measure in (0, 1)}}{\code{"logit"} and \code{"cloglog"} are for \code{"cuminc"} and
 #'     \code{"survival"}.}
+#'   \item{\code{no event of cause ... up to time ...}}{the measure does not vary up to the largest of \code{times}: choose later times, or
+#'     check \code{cause}.}
 #'   \item{\code{strata() is not available in pseudo_glm()}}{use a covariate.}
 #'   \item{\code{no valid fit was reached}}{the fitted mean left the range of the link (for example a log link with risks
 #'     near 1); use the identity link or fewer covariates.}
@@ -79,7 +82,7 @@
 #' @section Works with:
 #' \describe{
 #'   \item{Generics}{\code{print}, \code{summary}, \code{coef}, \code{vcov}, \code{confint}, \code{nobs}, \code{predict} (at the
-#'     fit times), \code{\link{estimates}}, \code{as.data.frame}, \code{plot} (forest plot; \code{interval}, \code{reference}, \code{col}, \code{lwd} and the five texts \code{title}, \code{subtitle},
+#'     fit times), \code{\link{estimates}}, \code{as.data.frame}, \code{plot} (forest plot; \code{interval}, \code{reference}, \code{col}, \code{lty}, \code{lwd} and the five texts \code{title}, \code{subtitle},
 #'     \code{xlab}, \code{ylab}, \code{caption} are arguments), \code{formula}, \code{model.matrix}.}
 #'   \item{Prediction performance}{\code{\link{assess}} with \code{times} equal to the fit times.}
 #'   \item{Sources}{\code{\link{sx_references}(fit)}.}
@@ -139,6 +142,7 @@ pseudo_glm <- function(formula, data, times, cause = 1L, type = c("cuminc", "sur
   cl <- match.call(); type <- match.arg(type); link <- match.arg(link); variance <- match.arg(variance)
   if (missing(times) || !is.numeric(times) || !length(times) || any(!is.finite(times)) || any(times <= 0))
     stop("times must be one or more positive numbers: the times at which the measure is modelled", call. = FALSE)
+  if (max_iter < 1) stop("max_iter must be a whole number, 1 or larger", call. = FALSE)
   times <- sort(unique(as.double(times)))
   if (link %in% c("cloglog", "logit") && !type %in% c("cuminc", "survival"))
     stop("link = \"", link, "\" needs a measure in (0, 1): use type = \"cuminc\" or \"survival\"", call. = FALSE)
@@ -147,6 +151,9 @@ pseudo_glm <- function(formula, data, times, cause = 1L, type = c("cuminc", "sur
   n <- length(f$time); cause <- as.integer(cause)
   if (n < 2L) stop("pseudo_glm() needs at least two subjects", call. = FALSE)
   weights <- .fg_weights(weights, f, n)
+  one <- type %in% c("cuminc", "rmtl")
+  if (!any((if (one) f$status == cause else f$status > 0L) & .sx_cmp("le", f$time, times[length(times)])))
+    stop("pseudo_glm: no event ", if (one) paste("of cause", cause, ""), "up to time ", format(times[length(times)]), call. = FALSE)
   K <- max(1L, f$status, cause)
   po <- .pseudo_obs_core(f$time, f$status, K, cause, type, times)
   nt <- length(times)
@@ -262,7 +269,8 @@ S7::method(estimates, PseudoGLMFit) <- function(object, level = 0.95, ...) {
   e <- estimates(x, level = level)
   ee <- e[e$role != "intercept", , drop = FALSE]
   lab <- switch(x@link, identity = "difference", log = "ratio", cloglog = "exp(b)", logit = "OR")
-  tab <- if (x@link == "identity") {
+  none <- !nrow(ee)
+  tab <- if (none) "No covariates: the estimates are given by estimates(fit) and predict(fit)." else if (x@link == "identity") {
     df <- data.frame(term = .pretty_terms(ee$term, x@xlevels), est = .num(ee$estimate, 3L),
                      ci = paste0("(", .num(ee$lower, 3L), ", ", .num(ee$upper, 3L), ")"), z = .num(ee$z, 2L), p = .pval(ee$p),
                      stringsAsFactors = FALSE)
@@ -278,8 +286,8 @@ S7::method(estimates, PseudoGLMFit) <- function(object, level = 0.95, ...) {
     paste0("  Standard errors: ", if (x@variance == "corrected") "corrected plug-in variance (Overgaard et al., 2017) over " else "robust sandwich over ",
            if (is.null(x@cluster)) "subjects" else "clusters",
            if (x@variance == "corrected") "" else " (conservative for pseudo-observations)"),
-    "", paste0("Effect of covariates: ", .pseudo_scale(x)), tab,
-    if (detail) c("", "One intercept per time; the covariate effects are common to all times.",
+    "", if (!none) paste0("Effect of covariates: ", .pseudo_scale(x)), tab,
+    if (detail && !none) c("", "One intercept per time; the covariate effects are common to all times.",
                   "Numeric covariates: effect of a one-unit increase; categorical covariates: level against the reference level.",
                   "Fitted values for a patient: predict(fit, newdata)."),
     .status_lines(x@converged, x@flags))
@@ -292,7 +300,7 @@ S7::method(residuals, PseudoGLMFit) <- function(object, ...)
   stop("residuals() are not defined for pseudo_glm(); the pseudo-observations are in fit@theta", call. = FALSE)
 
 # plot(): effects as a forest plot (ratios on a logarithmic axis, differences on a linear axis)
-S7::method(plot, PseudoGLMFit) <- function(x, level = 0.95, col = "#0072B2", lwd = 2, interval = TRUE, reference = TRUE,
+S7::method(plot, PseudoGLMFit) <- function(x, level = 0.95, col = "#0072B2", lty = 1, lwd = 2, interval = TRUE, reference = TRUE,
                                            title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, main = NULL, cex = 0.85, ...) {
   .sx_check_args()
   .sx_method_cause(list(...), x, "plot()")
@@ -306,16 +314,6 @@ S7::method(plot, PseudoGLMFit) <- function(x, level = 0.95, col = "#0072B2", lwd
   est <- if (ratio) e$exp_estimate else e$estimate
   lo <- if (ratio) e$exp_lower else e$lower
   hi <- if (ratio) e$exp_upper else e$upper
-  k <- nrow(e); y <- rev(seq_len(k))
-  op <- graphics::par(mgp = c(2.6, 0.7, 0), cex = cex); on.exit(graphics::par(op))
-  .sx_base_margins(lb, left = max(6, 0.55 * max(nchar(e$term))), bottom = 4.2)
-  ref <- if (ratio) 1 else 0
-  .sx_canvas(list(...), NA, xlim = range(c(if (interval) c(lo, hi) else est, ref), finite = TRUE), ylim = c(0.5, k + 0.5), log = if (ratio) "x" else "", yaxt = "n",
-                 xlab = if (is.null(lb$xlab)) "" else lb$xlab, ylab = if (is.null(lb$ylab)) "" else lb$ylab, bty = "l")
-  if (reference) graphics::abline(v = ref, lty = 3, col = "grey55")
-  if (interval) graphics::segments(lo, y, hi, y, col = col, lwd = lwd)
-  graphics::points(est, y, pch = 19, col = col)
-  graphics::axis(2L, at = y, labels = e$term, las = 1, tick = FALSE)
-  .sx_decorate(lb, bottom = 4.2)
+  .effects_base(.pretty_terms(e$term, x@xlevels), est, lo, hi, if (ratio) 1 else 0, ratio, lb, col, lty, lwd, interval, reference, cex, list(...))
   invisible(x)
 }

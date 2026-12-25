@@ -6,12 +6,12 @@
 # description of a figure
 # ----------------------------------------------------------------------------------------------
 # one layer: type, a data frame (x, y, lo, hi, xend, yend, lo_x, hi_x, fill, label, group, panel) and its name in `hide`
-.fl <- function(type, data, name = NULL, colour = NULL, alpha = 1, lty = 1, size = 1) {
+.fl <- function(type, data, name = NULL, colour = NULL, alpha = 1, lty = 1, size = 1, pch = NULL) {
   if (is.null(data$panel)) data$panel <- rep("", nrow(data))
   # a point without a standard error has no interval: it is left out of the interval layer, not drawn with zero width
   if (!is.null(data[["lo"]]) && !is.null(data[["hi"]])) data <- data[!is.na(data[["lo"]]) & !is.na(data[["hi"]]), , drop = FALSE]
   if (type == "hbar") data <- data[!is.na(data[["lo_x"]]) & !is.na(data[["hi_x"]]), , drop = FALSE]
-  list(type = type, data = data, name = name, colour = colour, alpha = alpha, lty = lty, size = size)
+  list(type = type, data = data, name = name, colour = colour, alpha = alpha, lty = lty, size = size, pch = pch)
 }
 # predictions for a figure: the warning about missing standard errors becomes a sentence of the note under the figure
 .rf_quiet <- function(expr) {
@@ -41,8 +41,11 @@
   .sx_ew("div", .sx_ew("sub", v, r[1L]), .sx_ew("sub", r[2L], r[1L]))
 }
 
+# the main colour of a figure without groups is the first one that the user gives
+.rf_accent <- function(colour, first) if (identical(colour, .okabe_ito[1L])) first else colour
+
 # colours of a filled layer: sequential, or diverging around zero
-.rf_fill <- function(diverging) if (diverging) grDevices::hcl.colors(101L, "Blue-Red 3") else grDevices::hcl.colors(101L, "viridis")
+.rf_fill <- function(diverging, colors = NULL) if (!is.null(colors)) grDevices::colorRampPalette(colors)(101L) else if (diverging) grDevices::hcl.colors(101L, "Blue-Red 3") else grDevices::hcl.colors(101L, "viridis")
 .rf_fill_range <- function(v, diverging) {
   r <- .rf_range(v)
   if (!diverging) return(r)
@@ -81,17 +84,20 @@
   top <- (if (!is.null(fig$lb$title) && nzchar(fig$lb$title)) 2L else 0L) + length(head)
   if (!is.null(fig$yat)) fig$yat$labels <- .sx_wrap_label(fig$yat$labels, 28L)
   left <- if (!is.null(fig$yat)) min(16, 2 + max(nchar(unlist(strsplit(as.character(fig$yat$labels), "\n", fixed = TRUE)))) * 0.5) else 4.2
+  if (isTRUE(fig$yat_title)) left <- 4.2
   noaxes <- isFALSE(fig$axes)
   if (noaxes) left <- 0.8
-  op <- graphics::par(mfrow = grDevices::n2mfrow(npan), mar = c(if (noaxes) 0.8 else 4, left, if (npan > 1L) 2 else 0.8, if (filled) (if (noaxes) 9 else 6) else 1),
+  op <- graphics::par(mfrow = if (isTRUE(fig$row) && npan <= 3L) c(1L, npan) else grDevices::n2mfrow(npan), mar = c(if (noaxes) 0.8 else 4, left, if (npan > 1L) 2 else 0.8, if (filled) (if (noaxes) 9 else 6) else 1),
                       oma = c(bottom + 0.3, 0, top + 0.3, 0), mgp = c(2.6, 0.7, 0))
   on.exit(graphics::par(op))
+  row <- isTRUE(fig$row) && npan > 1L && npan <= 3L          # panels side by side with one vertical axis and one title of the horizontal axis
+  if (row) graphics::par(cex = 0.9, mar = c(2.4, 0.5, 2.6, 0.5), oma = c(bottom + 1.8, left, top + 0.3, 0.5))
   all <- function(panel, cols) unlist(lapply(fig$layers, function(l) {
     d <- l$data[l$data$panel == panel, , drop = FALSE]
     unlist(d[intersect(cols, names(d))])
   }), use.names = FALSE)
   fr <- if (filled) fig$fill_limits %||% .rf_fill_range(unlist(lapply(fig$layers, function(l) if (l$type == "tile") l$data$fill)), fig$diverging)
-  ramp <- .rf_fill(fig$diverging)
+  ramp <- .rf_fill(fig$diverging, colors)
   for (pn in panels) {
     pp <- if (fig$common) panels else pn
     xlim <- .rf_range(unlist(lapply(pp, all, c("x", "xend", "lo_x", "hi_x")))); ylim <- .rf_range(unlist(lapply(pp, all, c("y", "lo", "hi", "yend"))))
@@ -99,13 +105,14 @@
     if (!is.null(fig$yat)) ylim <- .sx_ew("add", .rf_range(fig$yat$at), c(-0.5, 0.5))
     if (!is.null(fig$xlim)) xlim <- fig$xlim
     if (!is.null(fig$ylim)) ylim <- fig$ylim
-    .sx_canvas(list(...), NA, xlim = xlim, ylim = ylim, xlab = fig$lb$xlab %||% "", ylab = if (is.null(fig$yat)) fig$lb$ylab %||% "" else "",
+    .sx_canvas(list(...), NA, xlim = xlim, ylim = ylim, xlab = if (row) "" else fig$lb$xlab %||% "", ylab = if (row) "" else if (is.null(fig$yat) || isTRUE(fig$yat_title)) fig$lb$ylab %||% "" else "",
                    xaxt = if (is.null(fig$xat) && !noaxes) "s" else "n", yaxt = if (is.null(fig$yat) && !noaxes) "s" else "n",
                    log = if (fig$logx) "x" else "", bty = if (noaxes) "n" else "l", xaxs = if (filled || noaxes) "i" else "r",
                    yaxs = if (filled || noaxes) "i" else "r")
     if (!is.null(fig$xat)) graphics::axis(1, at = fig$xat$at, labels = fig$xat$labels)
-    if (!is.null(fig$yat)) graphics::axis(2, at = fig$yat$at, labels = fig$yat$labels, las = 1, cex.axis = 0.85)
-    if (npan > 1L && nzchar(pn)) graphics::title(main = pn, font.main = 1, cex.main = 1, line = 0.6)
+    if (row && pn != panels[1L]) graphics::axis(2, at = fig$yat$at, labels = FALSE)
+    else if (!is.null(fig$yat)) graphics::axis(2, xpd = NA, at = fig$yat$at, labels = fig$yat$labels, las = 1, cex.axis = fig$yat$cex %||% 0.85, gap.axis = if (is.null(fig$yat$cex)) NA else -1)
+    if (npan > 1L && nzchar(pn)) graphics::title(main = if (row) paste(strwrap(pn, 60L %/% npan), collapse = "\n") else pn, font.main = 1, cex.main = 1, line = 0.6)
     for (l in fig$layers) {
       d <- l$data[l$data$panel == pn, , drop = FALSE]
       if (!nrow(d)) next
@@ -113,7 +120,7 @@
       for (k in unique(g)) {
         e <- d[g == k, , drop = FALSE]
         i <- match(k, groups)
-        cc <- l$colour %||% if (is.na(i)) col[1L] else col[i]
+        cc <- .rf_accent(l$colour, col[[1L]]) %||% if (is.na(i)) col[1L] else col[i]
         tt <- if (is.na(i)) l$lty else lty[i]
         ac <- grDevices::adjustcolor(cc, alpha.f = l$alpha)
         switch(l$type,
@@ -121,7 +128,7 @@
                      graphics::polygon(c(e$x[ok], rev(e$x[ok])), c(e$lo[ok], rev(e$hi[ok])), col = ac, border = NA) },
           line = graphics::lines(e$x, e$y, col = ac, lty = tt, lwd = linewidth * l$size),
           step = graphics::lines(e$x, e$y, type = "s", col = ac, lty = tt, lwd = linewidth * l$size),
-          point = graphics::points(e$x, e$y, col = ac, pch = if (is.na(i)) 16L else c(16L, 17L, 15L, 18L, 4L, 8L)[(i - 1L) %% 6L + 1L],
+          point = graphics::points(e$x, e$y, col = ac, pch = l$pch %||% if (is.na(i)) 16L else c(16L, 17L, 15L, 18L, 4L, 8L)[(i - 1L) %% 6L + 1L],
                                    cex = l$size),
           vbar = graphics::segments(e$x, e$lo, e$x, e$hi, col = ac, lwd = linewidth * l$size),
           hbar = graphics::segments(e$lo_x, e$y, e$hi_x, e$y, col = ac, lwd = linewidth * l$size),
@@ -145,9 +152,13 @@
       graphics::text(x0, u[4L], fig$fill_lab, adj = c(0, -0.8), cex = 0.7, xpd = NA)
     }
   }
+  if (row) {
+    .sx_mtext(fig$lb$xlab, side = 1, outer = TRUE, line = 0.3, cex = 0.9)
+    if (isTRUE(fig$yat_title)) .sx_mtext(fig$lb$ylab, side = 2, outer = TRUE, line = 2.4, cex = 0.9)
+  }
   .sx_mtext(fig$lb$title, side = 3, outer = TRUE, line = length(head) + 0.3, font = 2, cex = 1.05)
   for (i in seq_along(head)) graphics::mtext(head[i], side = 3, outer = TRUE, line = length(head) - i, cex = 0.75)
-  for (i in seq_along(foot)) graphics::mtext(foot[i], side = 1, outer = TRUE, line = bottom - length(foot) + i - 1, cex = 0.7, col = "grey30")
+  for (i in seq_along(foot)) graphics::mtext(foot[i], side = 1, outer = TRUE, line = bottom - length(foot) + i - (if (row) -0.5 else 1), cex = 0.7, col = "grey30")
   if (legend) {
     graphics::par(fig = c(0, 1, 0, 1), oma = c(length(foot) + 0.2, 0, 0, 0), mar = c(0, 0, 0, 0), mfrow = c(1L, 1L), new = TRUE)
     graphics::plot.new()
@@ -172,6 +183,7 @@
   g <- ggplot2::ggplot()
   used_colour <- used_linetype <- FALSE
   for (l in fig$layers) {
+    l$colour <- .rf_accent(l$colour, col[[1L]])
     d <- l$data
     if (!nrow(d)) next
     d$panel <- factor(d$panel, fig$panels)
@@ -195,7 +207,7 @@
                  add(ggplot2::geom_ribbon, m) },
       line = add(ggplot2::geom_line, c(xy, map, if (by_group) list(linetype = v("group"))), c(list(linewidth = size), lt)),
       step = add(ggplot2::geom_step, c(xy, map, if (by_group) list(linetype = v("group"))), c(list(linewidth = size), lt)),
-      point = add(ggplot2::geom_point, c(xy, map, if (by_group) list(shape = v("group"))), list(size = .sx_ew("mul", l$size, 2))),
+      point = add(ggplot2::geom_point, c(xy, map, if (by_group) list(shape = v("group"))), c(list(size = .sx_ew("mul", l$size, 2)), if (!is.null(l$pch)) list(shape = l$pch))),
       vbar = add(ggplot2::geom_linerange, c(list(x = v("x"), ymin = v("lo"), ymax = v("hi")), map), list(linewidth = size)),
       hbar = add(ggplot2::geom_segment, c(list(x = v("lo_x"), xend = v("hi_x"), y = v("y"), yend = v("y")), map), list(linewidth = size)),
       seg = add(ggplot2::geom_segment, c(xy, list(xend = v("xend"), yend = v("yend")), map), list(linewidth = size)),
@@ -204,9 +216,9 @@
       identity = ggplot2::geom_abline(slope = 1, intercept = 0, colour = l$colour, linetype = l$lty),
       rug = add(ggplot2::geom_rug, list(x = v("x")), list(sides = "b")),
       text = if (is.null(d$pos)) add(ggplot2::geom_text, c(xy, list(label = v("label")), map), list(size = .sx_ew("mul", l$size, 2.8), hjust = -0.1, vjust = -0.4))
-             else { d$hjust <- c(0.5, 1, 0.5, 0)[d$pos]; d$vjust <- c(1.2, 0.5, -0.2, 0.5)[d$pos]
+             else { d$hjust <- c(0.5, 1, 0.5, 0)[d$pos]; d$vjust <- c(1.7, 0.5, -0.7, 0.5)[d$pos]
                     add(ggplot2::geom_text, c(xy, list(label = v("label"), hjust = v("hjust"), vjust = v("vjust")), map),
-                        list(size = .sx_ew("mul", l$size, 2.8), lineheight = 0.9)) },
+                        list(size = .sx_ew("mul", l$size, 2.8), lineheight = 0.9, show.legend = FALSE)) },
       rect = ggplot2::geom_rect(aes(xmin = .data$lo_x, xmax = .data$hi_x, ymin = .data$lo, ymax = .data$hi), data = d, inherit.aes = FALSE,
                                 fill = l$colour %||% col[[1L]], colour = "white"),
       tile = ggplot2::geom_rect(aes(xmin = .data$lo_x, xmax = .data$hi_x, ymin = .data$lo, ymax = .data$hi, fill = .data$fill),
@@ -214,7 +226,7 @@
   }
   if (any(vapply(fig$layers, function(l) l$type == "tile", logical(1)))) {
     fr <- fig$fill_limits %||% .rf_fill_range(unlist(lapply(fig$layers, function(l) if (l$type == "tile") l$data$fill)), fig$diverging)
-    g <- g + ggplot2::scale_fill_gradientn(colours = .rf_fill(fig$diverging), limits = fr, name = fig$fill_lab)
+    g <- g + ggplot2::scale_fill_gradientn(colours = .rf_fill(fig$diverging, colors), limits = fr, name = fig$fill_lab)
   } else if (length(groups)) g <- g + ggplot2::scale_fill_manual(values = col, guide = "none")
   if (used_colour) g <- g + ggplot2::scale_colour_manual(values = col)
   if (used_linetype) g <- g + ggplot2::scale_linetype_manual(values = lty)
@@ -306,7 +318,7 @@
   d <- data.frame(x = rep(e$ntree, length(labs)), y = as.double(e$error), panel = rep(labs, each = length(e$ntree)))
   last <- data.frame(y = e$error[nrow(e$error), ], panel = labs)
   .fig(list(.fl("hline", last, "reference", colour = "grey50", lty = 3), .fl("line", d, colour = .okabe_ito[1L])),
-       "Out-of-bag error", paste0(.rf_family_names[[f@family]], " of ", f@ntree, " trees, ", f@settings$splitrule, " splits"),
+       "Out-of-bag error", paste0(.rf_family_names[[f@family]], " of ", f@ntree, " trees, ", f@splitrule, " splits"),
        "number of trees", "out-of-bag error",
        "Each row is predicted only by the trees that did not use it. A curve that is still falling calls for more trees; the dotted line is the error of the whole forest.",
        panels = labs)
@@ -634,10 +646,11 @@
 
 # proximities, rows ordered by the out-of-bag prediction
 .rf_fig_proximity <- function(f, nmax = 400L) {
+  if (!f@family %in% c("unsupervised", "classification", "ordinal")) .rf_need_oob(f, "proximity")
   P <- proximity(f)
   n <- nrow(P)
   if (f@family == "unsupervised") {
-    o <- stats::hclust(stats::as.dist(.sx_ew("complement", P)), method = "average")$order
+    o <- .rf_C("SX_rf_linkage_order", n, .sx_ew("complement", as.double(P)), out = integer(n))$out + 1L
     how <- "rows ordered by average-linkage clustering of the proximities"
   } else {
     key <- if (f@family %in% c("survival", "competing")) .rf_oob_risk(f, .rf_time(f, NULL), 1L)[, 1L]
@@ -651,7 +664,7 @@
   d <- data.frame(lo_x = i - 0.5, hi_x = i + 0.5, lo = j - 0.5, hi = j + 0.5, fill = as.double(P[o, o]))
   d$x <- d$lo_x; d$xend <- d$hi_x; d$y <- d$lo; d$yend <- d$hi
   .fig(list(.fl("tile", d)), "Proximity of the rows", how, "row", "row",
-       "Bright blocks are rows that the trees often put in the same terminal node.", fill_lab = "proximity")
+       "Blocks of high proximity are rows that the trees often put in the same terminal node.", fill_lab = "proximity")
 }
 
 # ----------------------------------------------------------------------------------------------

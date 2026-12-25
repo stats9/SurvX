@@ -102,10 +102,19 @@ inline void psh_sums(const FGRows& r, std::size_t n, std::size_t p, const double
     for (std::size_t k : b) if (r.status[k] == 1) evr.push_back(k);
     std::sort(evr.begin(), evr.end(), [&](std::size_t u, std::size_t v) { return r.stop[u] > r.stop[v]; });
     std::size_t ie = 0;
+    double peak = 0.0;
     for (std::size_t j = ts.size(); j-- > 0;) {
       const double t = ts[j];
       while (ia < bstop.size() && r.stop[bstop[ia]] >= t) upd(bstop[ia++], 1.0);
+      peak = std::fmax(peak, S0);
       while (ir < bstart.size() && r.start[bstart[ir]] >= t) upd(bstart[ir++], -1.0);
+      if (S0 < 1e-3 * peak) {                              // much of the sum has left: formed anew, without its rounding error (as phtest.hpp)
+        S0 = 0.0;
+        std::fill(S1.begin(), S1.end(), 0.0);
+        std::fill(S2.begin(), S2.end(), 0.0);
+        for (std::size_t q = 0; q < ia; ++q) if (r.start[bstop[q]] < t) upd(bstop[q], 1.0);
+        peak = S0;
+      }
       for (std::size_t a = 0; a < p; ++a) xb[a] = S1[a] / S0;
       const std::size_t slot = static_cast<std::size_t>(std::lower_bound(out.et.begin(), out.et.end(), t) - out.et.begin());
       const double g = gpool[slot];
@@ -139,7 +148,7 @@ inline void psh_sums(const FGRows& r, std::size_t n, std::size_t p, const double
       out.info[(p + a) * q + bb] = out.info[bb * q + p + a] = v1;
       out.info[a * q + p + bb] = out.info[(p + bb) * q + a] = v1;
     }
-  std::stable_sort(evs.begin(), evs.end(), [](const Ev& u, const Ev& v) { return u.t < v.t; });
+  std::stable_sort(evs.begin(), evs.end(), [&](const Ev& u, const Ev& v) { return u.t != v.t ? u.t < v.t : r.id[u.row] < r.id[v.row]; });
   out.ev_id.clear(); out.ev_time.clear(); out.ev_res.clear(); out.ev_slot.clear();
   for (const Ev& ev : evs) {
     out.ev_id.push_back(r.id[ev.row]);

@@ -61,7 +61,7 @@ test_that("assess takes models of other packages directly, or through predict =,
   a1 <- assess(rin, time = d$time, status = d$ev, score = as.double(stats::predict(cx, d, type = "lp")))
   expect_true("cindex" %in% a1@measures)
   expect_close(a1@concordance$concordance, ac@concordance$concordance, 1e-12)
-  expect_error(assess(rin, time = d$time, status = d$ev, score = 1:5, measures = "cindex"), "values but there are")
+  expect_error(assess(rin, time = d$time, status = d$ev, score = 1:5, measures = "cindex"), "one value for each of the")
 })
 
 test_that("assess says what is wrong when the predictions or the model cannot be used", {
@@ -148,6 +148,6 @@ test_that("covariate-dependent censoring weights equal riskRegression::Score(cen
   expect_error(assess(risk_input(R, times = tms), time = d$time, status = d$status, censoring = ~ x1), "needs data")
   expect_error(assess(risk_input(R, times = tms), time = d$time, status = d$status, censoring = W[-1, ]), "subjects")
   expect_error(assess(risk_input(R, times = tms), time = d$time, status = d$status, censoring = -W), "not negative")
-  expect_error(assess(risk_input(R, times = tms), time = d$time, status = d$status, data = d, censoring = ~ x1 + I(2 * x1)), "collinear")
+  expect_error(assess(risk_input(R, times = tms), time = d$time, status = d$status, data = d, censoring = ~ x1 + I(2 * x1)), "linear combination")
   expect_error(assess(risk_input(R, times = tms), time = d$time, status = d$status, censoring = 3), "censoring must be")
 })

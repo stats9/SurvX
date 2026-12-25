@@ -19,8 +19,29 @@
 #include <cmath>
 #include <numeric>
 #include <vector>
+#include "sorting.hpp"
 
 namespace survcore {
+
+// Total weight of the subjects that come after each block of tied times (at the place of the first subject of the block; ord: the subjects in
+// order of time, w(k): the weight of subject k), summed from the end. The weight at risk at a block is this value plus the weight of the
+// block, so that it equals the weight of the events exactly when nobody is left; a number at risk that is reduced step by step keeps a
+// rounding error of the order 1e-16 there, and the estimate is not zero (summation order: numerical method, no other estimator).
+template <class T, class W>
+std::vector<double> weight_after(const std::vector<std::size_t>& ord, const T& time, W&& w) {
+  std::vector<double> out(ord.size(), 0.0);
+  double after = 0.0;
+  for (std::size_t e = ord.size(); e > 0;) {
+    std::size_t b = e - 1;
+    while (b > 0 && time[ord[b - 1]] == time[ord[e - 1]]) --b;
+    out[b] = after;
+    double s = 0.0;
+    for (std::size_t q = b; q < e; ++q) s += w(ord[q]);
+    after += s;
+    e = b;
+  }
+  return out;
+}
 
 struct KMResult {
   std::vector<double> time, n_risk, n_event, surv, std_err;  // at distinct event times
@@ -28,16 +49,16 @@ struct KMResult {
 };
 
 // status: 0 = censored, nonzero = event. weights may be empty (all 1).
-inline KMResult kaplan_meier(const std::vector<double>& time,
-                             const std::vector<int>& status,
-                             const std::vector<double>& weights) {
-  const std::size_t n = time.size();
+// The estimate at the distinct event times, written to arrays with room for n values; their number is returned. w (null: 1): case weights. se, H and H_se
+// may be null.
+inline std::size_t kaplan_meier_into(std::size_t n, const double* time, const int* status, const double* w, double* out_time, double* out_risk,
+                                     double* out_event, double* out_surv, double* out_se, double* H = nullptr, double* H_se = nullptr) {
   std::vector<std::size_t> ord(n);
   std::iota(ord.begin(), ord.end(), 0);
-  std::stable_sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
-  double at_risk = 0.0;
-  for (std::size_t i = 0; i < n; ++i) at_risk += weights.empty() ? 1.0 : weights[i];
-  KMResult r;
+  stable_order(ord, time);
+  std::vector<double> after;
+  if (w) after = weight_after(ord, time, [&](std::size_t k) { return w[k]; });
+  std::size_t m = 0;
   double s = 1.0, gw = 0.0;  // gw: Greenwood sum d / (Y (Y - d))
   double na = 0.0, nav = 0.0;
   for (std::size_t i = 0; i < n;) {
@@ -45,25 +66,35 @@ inline KMResult kaplan_meier(const std::vector<double>& time,
     double d = 0.0, leave = 0.0;
     std::size_t j = i;
     for (; j < n && time[ord[j]] == t; ++j) {
-      const double w = weights.empty() ? 1.0 : weights[ord[j]];
-      leave += w;
-      if (status[ord[j]] != 0) d += w;
+      const double v = w ? w[ord[j]] : 1.0;
+      leave += v;
+      if (status[ord[j]] != 0) d += v;
     }
+    const double at_risk = w ? after[i] + leave : static_cast<double>(n - i);
     if (d > 0.0) {
       s *= 1.0 - d / at_risk;
       gw += (at_risk > d) ? d / (at_risk * (at_risk - d)) : INFINITY;
-      r.time.push_back(t);
-      r.n_risk.push_back(at_risk);
-      r.n_event.push_back(d);
-      r.surv.push_back(s);
+      out_time[m] = t;
+      if (out_risk) out_risk[m] = at_risk;
+      if (out_event) out_event[m] = d;
+      out_surv[m] = s;
       // Greenwood's formula is undefined once S(t) = 0: report NaN rather than 0.
-      r.std_err.push_back(s > 0.0 ? s * std::sqrt(gw) : std::nan(""));
-      na += d / at_risk; nav += d / (at_risk * at_risk);
-      r.cumhaz.push_back(na); r.cumhaz_se.push_back(std::sqrt(nav));
+      if (out_se) out_se[m] = s > 0.0 ? s * std::sqrt(gw) : std::nan("");
+      if (H) { na += d / at_risk; nav += d / (at_risk * at_risk); H[m] = na; if (H_se) H_se[m] = std::sqrt(nav); }
+      ++m;
     }
-    at_risk -= leave;
     i = j;
   }
+  return m;
+}
+
+inline KMResult kaplan_meier(const std::vector<double>& time, const std::vector<int>& status, const std::vector<double>& weights) {
+  const std::size_t n = time.size();
+  KMResult r;
+  for (auto* v : {&r.time, &r.n_risk, &r.n_event, &r.surv, &r.std_err, &r.cumhaz, &r.cumhaz_se}) v->resize(n);
+  const std::size_t m = kaplan_meier_into(n, time.data(), status.data(), weights.empty() ? nullptr : weights.data(), r.time.data(), r.n_risk.data(), r.n_event.data(),
+                                          r.surv.data(), r.std_err.data(), r.cumhaz.data(), r.cumhaz_se.data());
+  for (auto* v : {&r.time, &r.n_risk, &r.n_event, &r.surv, &r.std_err, &r.cumhaz, &r.cumhaz_se}) v->resize(m);
   return r;
 }
 
@@ -107,26 +138,25 @@ struct AJResult {
 //   [dF_k(t) / d(dLambda_l(t_j))] dM_il(t_j) / Y(t_j), dM_il = dN_il - Y_i dLambda_l (the form of survival::survfit; Andersen et al.
 //   1993, sec. IV.4.2 for the martingale representation). Without entry it equals the Greenwood form identically, so that form
 //   is used (O(n log n)); with entry it is computed over subjects (O(n m)).
-inline AJResult aalen_johansen(const std::vector<double>& time,
-                               const std::vector<int>& cause, int K,
-                               const std::vector<double>* entry = nullptr, int variance_type = 0,
-                               const std::vector<double>* wts = nullptr) {
+//
+// The results are written to arrays with room for n times (cif and se: n x K values, by row) and the number of times is returned; surv and se may be null.
+inline std::size_t aalen_johansen_into(std::size_t n, const double* time, const int* cause, int K, const double* entry, int variance_type,
+                                       const double* wts, double* out_time, double* out_surv, double* out_cif, double* out_se) {
   // wts (null: 1; not with entry): case weights; counts at risk and of events are sums of weights (weighted Aalen-Johansen estimate,
   // extension, project rule 10(c)); the variances computed here are valid for wts = null only (see aj_influence in assess.hpp).
-  const std::size_t n = time.size();
-  auto vw = [&](std::size_t k) { return wts ? (*wts)[k] : 1.0; };
-  double wtot = 0.0;
-  for (std::size_t k = 0; k < n; ++k) wtot += vw(k);
+  auto vw = [&](std::size_t k) { return wts ? wts[k] : 1.0; };
   const bool ij = variance_type == 2 && entry;      // the subject-level form; Greenwood otherwise (identical without entry)
   std::vector<double> psiA, psiB, psiC;
   if (ij) { psiA.assign(n * static_cast<std::size_t>(K), 0.0); psiB.assign(n, 0.0); psiC.assign(n * static_cast<std::size_t>(K), 0.0); }
   std::vector<std::size_t> ord(n);
   std::iota(ord.begin(), ord.end(), 0);
-  std::stable_sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
+  stable_order(ord, time);
   std::vector<double> ent;                       // sorted entry times
-  if (entry) { ent = *entry; std::sort(ent.begin(), ent.end()); }
+  if (entry) { ent.assign(entry, entry + n); sort_values(ent); }
   std::size_t ne = 0;                            // number of entry times < t
-  AJResult r;
+  std::size_t m = 0;                             // number of times written
+  std::vector<double> after;
+  if (!entry && wts) after = weight_after(ord, time, vw);
   double left = 0.0, s = 1.0;                    // subjects with time < t, and S(t-)
   std::vector<double> F(K, 0.0), d(K);
   // running sums for the variance, per cause: B, C, D, E, Fq; A is common
@@ -145,9 +175,10 @@ inline AJResult aalen_johansen(const std::vector<double>& time,
     }
     double at_risk;
     if (entry) { while (ne < n && ent[ne] < t) ++ne; at_risk = static_cast<double>(ne) - left; }
-    else at_risk = wtot - left;
+    else at_risk = wts ? after[i] + lv : static_cast<double>(n - i);
     if (dall > 0.0 && at_risk > 0.0) {
-      for (int k = 0; k < K; ++k) F[k] += s * d[k] / at_risk;   // S(t-) dLambda_k(t)
+      for (int k = 0; k < K; ++k) if (d[k] > 0.0) F[k] += s * d[k] / at_risk;   // S(t-) dLambda_k(t)
+      double* se = out_se ? out_se + m * static_cast<std::size_t>(K) : nullptr;
       const double Y = at_risk;
       const bool full = !(Y > dall);              // every subject at risk fails: no later increments, R = 0
       double gj, ucoef;
@@ -159,7 +190,7 @@ inline AJResult aalen_johansen(const std::vector<double>& time,
         const double Gj = full ? 0.0 : Y / (Y - dall), Sj = s;
         const double hall = dall / Y;
         for (std::size_t q = 0; q < n; ++q) {
-          if (!((*entry)[q] < t && t <= time[q])) continue;
+          if (!(entry[q] < t && t <= time[q])) continue;
           const bool ev = (time[q] == t) && cause[q] >= 1 && cause[q] <= K;
           const double dMtot = (ev ? 1.0 : 0.0) - hall;
           for (int k = 0; k < K; ++k) {
@@ -172,27 +203,41 @@ inline AJResult aalen_johansen(const std::vector<double>& time,
         for (int k = 0; k < K; ++k) {
           double ss = 0.0;
           for (std::size_t q = 0; q < n; ++q) { const double v = psiA[q * K + k] - F[k] * psiB[q] + psiC[q * K + k]; ss += v * v; }
-          r.std_err.push_back(std::sqrt(ss));
+          if (se) se[k] = std::sqrt(ss);
         }
       }
-      for (int k = 0; k < K; ++k) {
-        const double u = s * d[k] * ucoef;                      // s is still S(t-)
+      if (se && !ij) for (int k = 0; k < K; ++k) {
         vB[k] += F[k] * gj;
         vC[k] += F[k] * F[k] * gj;
-        vD[k] += variance_type == 1 ? s * s * d[k] / (Y * Y) : s * s * d[k] * (Y - d[k]) / (Y * Y * Y);
-        vE[k] += u;
-        vF[k] += F[k] * u;
+        if (d[k] > 0.0) {                                       // the other causes add 0
+          const double u = s * d[k] * ucoef;                    // s is still S(t-)
+          vD[k] += variance_type == 1 ? s * s * d[k] / (Y * Y) : s * s * d[k] * (Y - d[k]) / (Y * Y * Y);
+          vE[k] += u;
+          vF[k] += F[k] * u;
+        }
         const double v = F[k] * F[k] * A - 2.0 * F[k] * vB[k] + vC[k] + vD[k] - 2.0 * F[k] * vE[k] + 2.0 * vF[k];
-        if (!ij) r.std_err.push_back(v > 0.0 ? std::sqrt(v) : 0.0);
+        se[k] = v > 0.0 ? std::sqrt(v) : 0.0;
       }
       s *= 1.0 - dall / at_risk;
-      r.time.push_back(t);
-      r.surv.push_back(s);
-      r.cif.insert(r.cif.end(), F.begin(), F.end());
+      out_time[m] = t;
+      if (out_surv) out_surv[m] = s;
+      std::copy(F.begin(), F.end(), out_cif + m * static_cast<std::size_t>(K));
+      ++m;
     }
     left += lv;
     i = j;
   }
+  return m;
+}
+
+inline AJResult aalen_johansen(const std::vector<double>& time, const std::vector<int>& cause, int K, const std::vector<double>* entry = nullptr,
+                               int variance_type = 0, const std::vector<double>* wts = nullptr) {
+  const std::size_t n = time.size(), nk = n * static_cast<std::size_t>(K);
+  AJResult r;
+  r.time.resize(n); r.surv.resize(n); r.cif.resize(nk); r.std_err.resize(nk);
+  const std::size_t m = aalen_johansen_into(n, time.data(), cause.data(), K, entry ? entry->data() : nullptr, variance_type, wts ? wts->data() : nullptr,
+                                            r.time.data(), r.surv.data(), r.cif.data(), r.std_err.data());
+  r.time.resize(m); r.surv.resize(m); r.cif.resize(m * static_cast<std::size_t>(K)); r.std_err.resize(m * static_cast<std::size_t>(K));
   return r;
 }
 

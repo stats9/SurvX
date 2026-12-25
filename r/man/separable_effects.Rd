@@ -29,7 +29,8 @@ for the event of interest and any other positive value for the competing event (
 are pooled into one competing event). The covariates \eqn{L} are measured at baseline and are
 the common causes of the two events (and of treatment and the events). Terms may contain the
 treatment and the interval index \code{k} (for example \code{trt:k}, a treatment effect that changes
-with time, as in the example of Stensrud et al. 2020, sec. 6.2).}
+with time, as in the example of Stensrud et al. 2020, sec. 6.2). A treatment that is a factor or text
+enters the models as the 0/1 variable \eqn{a}.}
 
 \item{data}{a data frame with one row per subject.}
 
@@ -64,7 +65,7 @@ neither the treatment nor \code{k}.}
 
 \item{time_terms}{a one-sided formula in \code{k}, the interval index: the time function of the
 pooled logistic hazards. Default \code{~ poly(k, 3)}, the cubic polynomial of the example of the
-source; \code{~ factor(k)} gives one intercept per interval.}
+source (at least 4 intervals); \code{~ factor(k)} gives one intercept per interval, \code{~ 1} a constant hazard.}
 
 \item{censoring}{the model of the censoring hazard of the weighted estimators (a one-sided formula, pooled
 logistic with \code{time_terms} added). Default: the terms of the hazard models. Not used when no
@@ -101,10 +102,10 @@ An S7 object of class \code{SurvXSeparable}: \code{x@estimates} (method, a_y, a_
 Methods:
 \tabular{ll}{
   \code{print(x)}, \code{summary(x)} \tab estimates, effects, assumptions \cr
-  \code{plot(x)}, \code{autoplot(x)} \tab cumulative incidence under the four combinations; \code{legend}, \code{col}, \code{lwd};
+  \code{plot(x)}, \code{autoplot(x)} \tab cumulative incidence under the four combinations with pointwise bands (\code{interval}), one panel for each \code{method}; \code{legend}, \code{col}, \code{lwd};
     the five texts \code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption} are the package text, a string or \code{NULL} \cr
   \code{as.data.frame(x, what)} \tab \code{"risk"}, \code{"effect"} or \code{"curve"} \cr
-  \code{report(x, file)} \tab a self-contained HTML report: tables, figure, methods, assumptions, references \cr
+  \code{report(x)}, \code{report(x, file)} \tab a self-contained HTML report, shown only or kept in \code{file}: tables, figure, methods, assumptions, references \cr
   \code{\link{sx_references}(x)} \tab the references of the methods \cr
 }
 }
@@ -234,6 +235,8 @@ percentage points (95\% bootstrap CI -7.0 to -1.3) and the indirect effect throu
     receive almost always one treatment; the weighted estimators are unstable there.}
   \item{\code{the largest weight of a weighted estimator is ...}}{very large weights; consider a coarser grid or a
     simpler censoring model, and compare with the g-formula.}
+  \item{\code{no subject with ... has the competing event within the grid}}{an arm without events of one kind: the hazard is
+    estimated as 0 there and the effects that rest on it mean nothing; \code{"ipw_y"} needs events of interest in both arms and stops.}
   \item{\code{no subject is followed in ...}}{intervals of the grid after the end of follow-up; shorten \code{breaks}.}
   \item{\code{with id, the rows of each subject must be contiguous intervals (start, stop]}}{counting-process data must
     start at 0 and have no gaps.}
@@ -244,7 +247,7 @@ percentage points (95\% bootstrap CI -7.0 to -1.3) and the indirect effect throu
 \section{Works with}{
 
 \describe{
-  \item{Generics}{\code{print}, \code{summary}, \code{as.data.frame(x, what)}, \code{plot}, \code{autoplot}, \code{report},
+  \item{Generics}{\code{print}, \code{summary}, \code{as.data.frame(x, what)}, \code{plot} and \code{autoplot} (\code{method}, \code{interval}, \code{col}, \code{lty}, \code{lwd}, \code{legend} and the texts), \code{report},
     \code{\link{sx_references}(x)}.}
   \item{Refused, with a message}{\code{coef}, \code{vcov}, \code{predict}, \code{residuals}, \code{\link{estimates}} and the
     prediction measures (\code{\link{assess}}): the result is a set of population-average cumulative incidences, not a

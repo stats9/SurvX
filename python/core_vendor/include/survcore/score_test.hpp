@@ -34,9 +34,10 @@ inline int wald_subset(std::size_t P, const double* theta, const double* V, cons
       if (!std::isfinite(A(a, c))) return -2;
     }
   }
-  if (!cholesky(A)) return -4;
+  ScaledCholesky F;
+  if (!F.factor(A)) return -4;
   b = d;
-  chol_solve(A, b);
+  F.solve(b);
   double s = 0.0;
   for (std::size_t a = 0; a < q; ++a) s += d[a] * b[a];
   stat = s;
@@ -66,11 +67,12 @@ inline int score_subset(std::size_t P, const std::vector<double>& U, const Mat& 
   if (r > 0) {
     Mat L(r);
     for (std::size_t a = 0; a < r; ++a) for (std::size_t c = 0; c < r; ++c) L(a, c) = H(rest[a], rest[c]);
-    if (!cholesky(L)) return -4;
+    ScaledCholesky F;
+    if (!F.factor(L)) return -4;
     std::vector<double> col(r);
     for (std::size_t j = 0; j < q; ++j) {
       for (std::size_t a = 0; a < r; ++a) col[a] = H(rest[a], idx[j]);
-      chol_solve(L, col);
+      F.solve(col);
       for (std::size_t a = 0; a < r; ++a) B[a * q + j] = col[a];
     }
   }
@@ -95,9 +97,10 @@ inline int score_subset(std::size_t P, const std::vector<double>& U, const Mat& 
       for (std::size_t a = 0; a < q; ++a) for (std::size_t b = 0; b < q; ++b) M(a, b) += rc[a] * rc[b];
     }
   }
-  if (!cholesky(M)) return -4;
+  ScaledCholesky FM;
+  if (!FM.factor(M)) return -4;
   std::vector<double> b = Uq;
-  chol_solve(M, b);
+  FM.solve(b);
   double s = 0.0;
   for (std::size_t a = 0; a < q; ++a) s += Uq[a] * b[a];
   stat = s;

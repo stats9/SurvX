@@ -7,7 +7,7 @@
   "arguments": {
     "x": "the data frame returned by 'adaptive_inference()' called with estimates and standard\nerrors ('est1', 'se1', ...), or by 'adaptive_logrank()'.",
     "engine": "'\"base\"' (default) or '\"ggplot2\"'; the ggplot2 engine returns an ordinary 'ggplot'\nobject that can be changed with '+'.",
-    "row": "for the p-value function: the row of 'x' (one trial) to draw; default 1.",
+    "row": "for the p-value function: the row of 'x' (one trial) to draw; default 1. No effect\nfor hazard ratios.",
     "title,subtitle,xlab,ylab": "texts of the figure: the default is the package text, a string replaces it, 'NULL'\nremoves it.",
     "caption": "a note under the figure (a string; 'NULL', the default, for none).",
     "legend,reference,interval,shade": "switch a layer of the figure off with 'FALSE': the legend, the reference lines, the\nerror bars and the shaded ranges (a switch has no effect where the figure has no\nsuch layer).",

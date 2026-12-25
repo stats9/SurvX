@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 import survx
-import survx._legacy as legacy
 from survx._bindings import SIGNATURES
 from survx._lib import lib
 
@@ -44,17 +43,26 @@ def test_boundary_rejects_wrong_dtype_and_layout():
 
 
 def test_errors_map_to_exceptions():
-    t = np.array([1.0, 2.0, np.nan])
-    with pytest.raises(survx.NonFiniteError):
-        legacy.KaplanMeier().fit(t, [1, 0, 1])
-    with pytest.raises(survx.InvalidInputError):
-        legacy.KaplanMeier().fit([1.0, 2.0], [1, 0, 1])
-    with pytest.raises(survx.NoEventsError):
-        legacy.CoxPH().fit(np.arange(5.0).reshape(-1, 1), np.arange(1.0, 6.0), np.zeros(5))
-    with pytest.raises(survx.SurvXError):
-        legacy.CoxPH().fit([[1.0], [2.0]], [1.0, np.inf], [1, 1])
+    d = {"time": np.arange(1.0, 7.0), "status": np.zeros(6, dtype=int), "x": np.arange(6.0), "bad": np.array([1.0, 2, 3, np.inf, 5, 6])}
+    for f in (survx.cox, survx.fg):
+        with pytest.raises(survx.SurvXError):
+            f("Event(time, status) ~ x", d)
+        with pytest.raises(survx.InvalidInputError):
+            f("Event(time, status) ~ missing", d)
+        with pytest.raises(survx.SurvXError):
+            f("Event(bad, status) ~ x", d)
 
 
-def test_references_exist():
-    for cls in (legacy.KaplanMeier, legacy.NelsonAalen, legacy.AalenJohansen, legacy.CoxPH, legacy.FineGray):
-        assert cls.references and all(isinstance(r, str) and len(r) > 20 for r in cls.references)
+@pytest.mark.parametrize("f", [survx.cox, survx.fg])
+def test_order_of_the_rows_and_units_of_a_covariate_do_not_matter(f):
+    r = np.random.default_rng(8)
+    n = 150
+    d = {"time": np.ceil(r.exponential(5, n) * 4) / 4, "status": r.integers(0, 3 if f is survx.fg else 2, n), "x": r.normal(size=n), "z": r.normal(size=n)}
+    a = f("Event(time, status) ~ x + z", d)
+    o = r.permutation(n)
+    b = f("Event(time, status) ~ x + z", {k: v[o] for k, v in d.items()})
+    np.testing.assert_allclose(b.coef(), a.coef(), rtol=1e-9)
+    np.testing.assert_allclose(b.vcov().values, a.vcov().values, rtol=1e-9)
+    c = f("Event(time, status) ~ x + z", {**d, "x": 1e4 * d["x"]})
+    np.testing.assert_allclose(np.asarray(c.coef()) * [1e4, 1], a.coef(), rtol=1e-7)
+    assert c.loglik == pytest.approx(a.loglik, abs=1e-8)

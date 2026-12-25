@@ -7,7 +7,7 @@
   "arguments": {
     "design": "an object from 'adaptive_design'.",
     "cp0": "conditional power threshold(s), in (0, 1).",
-    "hr,theta,info2,events2,ratio": "the effect size and the second-stage size, as in 'adaptive_analysis' (log-rank\nscale: 'hr', 'events2', 'ratio'; information scale: 'theta', 'info2')."
+    "hr,theta,info2,events2,ratio": "the effect size and the second-stage size, as in 'adaptive_analysis' (log-rank\nscale: 'hr', 'events2', 'ratio'; information scale: 'theta', 'info2'; 'ratio' then\nhas no effect)."
   },
   "details": "The conditional error A = pnorm(qnorm(cp0) - theta * sqrt(I2)) gives alpha0 =\nA^(-1)(A) through the conditional error function of the design (eq. 7.2 solved for\nA(alpha0); the inverse of the conditional error function is explicit for the three\ntests). The inverse of Fisher's product test and of the inverse normal test does not\ndepend on the futility level when the critical value is that of the test without\nearly rejection (the default of 'adaptive_design'); for the circular function it\ndepends on the first-stage level of the design, so the value belongs to the design\ngiven and the design has to be rebuilt with it.",
   "value": "A data frame with 'cp0', 'theta' (and 'hr'), 'information2' (and 'events2'), the\nconditional error 'conditional_error', the first-stage level 'p1' and its statistic\n'z1', and 'design_futility', the level of the design given.  'p1' is 'NA' when the\nconditional error function of the design has no such value (below the first-stage\nlevel, or above one half for the circular function).",

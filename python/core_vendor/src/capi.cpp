@@ -8,12 +8,15 @@
 #include <vector>
 #include "survcore/compare.hpp"
 #include "survcore/cox.hpp"
+#include "survcore/cox_tv.hpp"
 #include "survcore/directcif.hpp"
 #include "survcore/directcif_ext.hpp"
+#include "survcore/direct_centre.hpp"
 #include "survcore/direct_rmtl.hpp"
 #include "survcore/expand.hpp"
 #include "survcore/metrics.hpp"
 #include "survcore/finegray.hpp"
+#include "survcore/finegray_entry.hpp"
 #include "survcore/finegray_scan.hpp"
 #include "survcore/fg_cens_cox.hpp"
 #include "survcore/fg_cov_entry.hpp"
@@ -74,23 +77,6 @@ void export_fit(const FitResult& r, std::size_t p, int n_events, double* beta, d
     info->n_events = n_events;
   }
 }
-// Monotone likelihood (Heinze & Schemper 2001, Biometrics 57:114-119, Summary and sec. 1): the
-// log-likelihood converges while a coefficient keeps moving towards infinity.
-// Flag when the last Newton step still moved the linear predictor by more than
-// 0.05 per covariate standard deviation, or when the fitted effect is absurdly large.
-// The two thresholds are a detection rule of this package, not taken from that paper; the remedy
-// of the paper (Firth's penalised partial likelihood, sec. 2) is not implemented: the fit is flagged.
-void flag_monotone(FitResult& r, int n, int p, const double* X) {
-  for (int j = 0; j < p; ++j) {
-    double m = 0, s = 0;
-    for (int i = 0; i < n; ++i) m += X[static_cast<std::size_t>(i) * p + j];
-    m /= n;
-    for (int i = 0; i < n; ++i) { const double d = X[static_cast<std::size_t>(i) * p + j] - m; s += d * d; }
-    s = std::sqrt(s / n);
-    const double last = r.last_step.empty() ? 0.0 : std::fabs(r.last_step[j]);
-    if (last * s > 0.05 || std::fabs(r.beta[j]) * 2.0 * s > 30.0) r.flags |= FIT_POSSIBLE_MONOTONE;
-  }
-}
 void export_eval(const Eval& ev, std::size_t p, double* ll, double* g, double* H) {
   if (ll) *ll = ev.ll;
   if (g) for (std::size_t j = 0; j < p; ++j) g[j] = ev.g[j];
@@ -105,17 +91,7 @@ int sc_kaplan_meier(int n, const double* time, const int* status, const double* 
                     double* out_surv, double* out_se, int* m) try {
   if (n <= 0 || !time || !status || !out_time || !out_surv || !m) return -1;
   if (!nonneg_all(time, n) || (weights && !nonneg_all(weights, n))) return -2;
-  std::vector<double> t(time, time + n), w;
-  if (weights) w.assign(weights, weights + n);
-  std::vector<int> s(status, status + n);
-  KMResult r = kaplan_meier(t, s, w);
-  *m = static_cast<int>(r.time.size());
-  for (std::size_t i = 0; i < r.time.size(); ++i) {
-    out_time[i] = r.time[i]; out_surv[i] = r.surv[i];
-    if (out_nrisk) out_nrisk[i] = r.n_risk[i];
-    if (out_nevent) out_nevent[i] = r.n_event[i];
-    if (out_se) out_se[i] = r.std_err[i];
-  }
+  *m = static_cast<int>(kaplan_meier_into(static_cast<std::size_t>(n), time, status, weights, out_time, out_nrisk, out_nevent, out_surv, out_se));
   return 0;
 } catch (...) { return -9; }
 
@@ -148,17 +124,7 @@ int sc_aalen_johansen_ext(int n, const double* entry, const double* time, const 
     if (!nonneg_all(entry, n)) return -2;
     for (int i = 0; i < n; ++i) if (!(entry[i] < time[i])) return -6;
   }
-  std::vector<double> t(time, time + n);
-  std::vector<int> c(cause, cause + n);
-  std::vector<double> e;
-  if (entry) e.assign(entry, entry + n);
-  AJResult r = aalen_johansen(t, c, K, entry ? &e : nullptr, variance_type);
-  *m = static_cast<int>(r.time.size());
-  for (std::size_t i = 0; i < r.time.size(); ++i) {
-    out_time[i] = r.time[i];
-    if (out_surv) out_surv[i] = r.surv[i];
-  }
-  for (std::size_t i = 0; i < r.cif.size(); ++i) { out_cif[i] = r.cif[i]; if (out_se) out_se[i] = r.std_err[i]; }
+  *m = static_cast<int>(aalen_johansen_into(static_cast<std::size_t>(n), time, cause, K, entry, variance_type, nullptr, out_time, out_surv, out_cif, out_se));
   return 0;
 } catch (...) { return -9; }
 
@@ -188,12 +154,21 @@ int sc_rmtl(int n, const double* entry, const double* time, const int* cause, in
 
 int sc_aiptw_cif(int n, int K, int nt, int ng, const double* grid, const double* tau, const double* time, const int* status,
                  int cause, const int* arm, const double* e, const double* Fobs, const double* Sobs, const double* Gobs,
-                 const double* Fa, const double* dLam, int augment, int s_left, const double* cw, double* psi, double* se, double* diff,
+                 const double* Fa, const double* dLam, int augment, int s_left, const double* cw, int p, const double* X,
+                 const double* P, int target, int focal, const double* w, const int* cluster, double* psi, double* se, double* diff,
                  double* diff_se, double* ratio, double* lratio_se) try {
   if (n < 2 || K < 2 || nt < 1 || ng < 1 || cause < 1 || !grid || !tau || !time || !status || !arm || !e || !Fobs || !Sobs ||
       !Gobs || !Fa || !psi || !se || !diff || !diff_se || !ratio || !lratio_se) return -1;
   if ((augment != 0 && augment != 1) || (s_left != 0 && s_left != 1)) return -1;
-  return aiptw_cif(n, K, nt, ng, grid, tau, time, status, cause, arm, e, Fobs, Sobs, Gobs, Fa, dLam, augment, s_left, cw, psi, se, diff, diff_se,
+  if (target < 0 || target > 3 || (cluster && *std::min_element(cluster, cluster + n) < 0)) return -2;
+  if (target > 0) {
+    if (!P || !w || (X && p < 1)) return -1;
+    if (target == 1 && (focal < 0 || focal >= K)) return -2;
+    for (int i = 0; i < n; ++i) if (!(w[i] >= 0.0) || !std::isfinite(w[i])) return -2;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(n) * K; ++i) if (!(P[i] >= 0.0 && P[i] <= 1.0)) return -2;
+  }
+  return aiptw_cif(n, K, nt, ng, grid, tau, time, status, cause, arm, e, Fobs, Sobs, Gobs, Fa, dLam, augment, s_left, cw, p, X, P,
+                   static_cast<Target>(target), focal, w, cluster, psi, se, diff, diff_se,
                    ratio, lratio_se);
 } catch (...) { return -9; }
 
@@ -224,9 +199,9 @@ int sc_wald_quadratic(int p, const double* est, const double* cov, double* stat,
 } catch (...) { return -9; }
 
 int sc_aalen_johansen(int n, const double* time, const int* cause, int K,
-                      double* out_time, double* out_surv, double* out_cif, double* out_se, int* m) {
+                      double* out_time, double* out_surv, double* out_cif, double* out_se, int* m) try {
   return sc_aalen_johansen_ext(n, nullptr, time, cause, K, 0, out_time, out_surv, out_cif, out_se, m);
-}
+} catch (...) { return -9; }
 
 namespace {
 int check_ext(int n, const double* entry, const double* time, const int* strata, const double* weights,
@@ -248,7 +223,7 @@ int sc_coxph_ext(int n, int p, const double* entry, const double* time, const in
   if (int rc = check_common(n, p, time, X)) return rc;
   if (!status || !beta || p == 0) return -1;
   if (int rc = check_ext(n, entry, time, strata, weights, offset)) return rc;
-  const ColumnScale cs = scale_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);   // scaling.hpp
+  const ColumnScale cs = condition_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);   // scaling.hpp
   const double* Xs = cs.data(X);
   CoxModel m(n, p, time, status, Xs, weights, ties == 1 ? EFRON : BRESLOW, entry, strata, offset);
   if (m.n_events() == 0) return -3;
@@ -262,58 +237,104 @@ int sc_coxph_ext(int n, int p, const double* entry, const double* time, const in
   return 0;
 } catch (...) { return -9; }
 
+namespace {
+// the arguments that the three functions of time-varying effects have in common
+int check_tv(int n, int p, const double* entry, const double* time, const int* status, const int* strata, const double* X, const double* weights,
+             const double* offset, int m, const double* et, int nb, const double* B, int terms, const int* src, const int* bcol) {
+  if (int rc = check_common(n, p, time, X)) return rc;
+  if (p == 0 || !status || m <= 0 || !et || nb < 0 || (nb > 0 && !B) || terms < 0 || (terms > 0 && (!src || !bcol))) return -1;
+  if (int rc = check_ext(n, entry, time, strata, weights, offset)) return rc;
+  if (!finite_all(et, m) || (nb > 0 && !finite_all(B, static_cast<std::size_t>(m) * nb))) return -2;
+  for (int j = 1; j < m; ++j) if (!(et[j] > et[j - 1])) return -2;
+  for (int k = 0; k < terms; ++k) if (src[k] < 0 || src[k] >= p || bcol[k] < 0 || bcol[k] >= nb) return -1;
+  return 0;
+}
+}  // namespace
+
 int sc_coxph_tv_batch(int n, int p, const double* entry, const double* time, const int* status, const int* strata,
                       const double* X, const double* weights, const double* offset, int ties, int max_iter, double tol,
-                      int nb, const double* B, int nfit, const int* start, const int* src, const int* bcol, int threads,
-                      double* loglik, int* converged) try {
-  if (n <= 0 || p <= 0 || !time || !status || !X || nb <= 0 || !B || nfit <= 0 || !start || !src || !bcol || threads < 1 ||
-      !loglik || !converged || start[0] != 0)
-    return -1;
-  int qmax = 0;
+                      int m, const double* et, int nb, const double* B, int nfit, const int* start, const int* src, const int* bcol,
+                      int threads, double* loglik, int* converged, double* beta, double* var) try {
+  if (nfit <= 0 || !start || threads < 1 || !loglik || !converged || start[0] != 0) return -1;
+  for (int f = 0; f < nfit; ++f) if (start[f + 1] < start[f]) return -1;
+  if (int rc = check_tv(n, p, entry, time, status, strata, X, weights, offset, m, et, nb, B, start[nfit], src, bcol)) return rc;
+  std::vector<std::size_t> at(static_cast<std::size_t>(nfit) + 1, 0), at2(at);           // where the coefficients and variances of a fit start
   for (int f = 0; f < nfit; ++f) {
-    if (start[f + 1] < start[f]) return -1;
-    qmax = std::max(qmax, start[f + 1] - start[f]);
+    const std::size_t P = static_cast<std::size_t>(p + start[f + 1] - start[f]);
+    at[f + 1] = at[f] + P; at2[f + 1] = at2[f] + P * P;
   }
-  for (int k = 0; k < start[nfit]; ++k)
-    if (src[k] < 0 || src[k] >= p || bcol[k] < 0 || bcol[k] >= nb) return -1;
-  // at most about 2 GB of design copies at a time
-  const double per = static_cast<double>(n) * (p + qmax);
-  const int room = static_cast<int>(std::max(1.0, std::min(1024.0, 2.5e8 / per)));
   std::vector<int> rc(static_cast<std::size_t>(nfit), 0);
-  survcore::parallel_for(nfit, std::min(threads, room), [&](int f) {
+  survcore::parallel_for(nfit, threads, [&](int f) {
     try {
-      const int q = start[f + 1] - start[f], P = p + q;
-      std::vector<double> D(static_cast<std::size_t>(n) * P), beta(static_cast<std::size_t>(P), 0.0),
-          var(static_cast<std::size_t>(P) * P);
-      for (int i = 0; i < n; ++i) {
-        double* row = D.data() + static_cast<std::size_t>(i) * P;
-        const double* x = X + static_cast<std::size_t>(i) * p;
-        const double* b = B + static_cast<std::size_t>(i) * nb;
-        std::copy(x, x + p, row);
-        for (int k = 0; k < q; ++k) row[p + k] = x[src[start[f] + k]] * b[bcol[start[f] + k]];
+      const std::size_t q = static_cast<std::size_t>(start[f + 1] - start[f]), P = static_cast<std::size_t>(p) + q;
+      const double nan = std::numeric_limits<double>::quiet_NaN();
+      loglik[f] = nan; converged[f] = 0;
+      if (beta) std::fill(beta + at[f], beta + at[f + 1], nan);
+      if (var) std::fill(var + at2[f], var + at2[f + 1], nan);
+      survcore::CoxTimeVarying mod(static_cast<std::size_t>(n), static_cast<std::size_t>(p), entry, time, status, strata, X, weights, offset,
+                                   ties == 1 ? EFRON : BRESLOW, static_cast<std::size_t>(m), et, static_cast<std::size_t>(nb), B, q, src + start[f],
+                                   bcol + start[f]);
+      if (!mod.ok()) { rc[f] = -2; return; }
+      if (mod.n_events() == 0) { rc[f] = -3; return; }
+      mod.condition();
+      FitResult r = newton_fit(mod, std::vector<double>(P, 0.0), max_iter, tol);
+      mod.back(r.beta.data());
+      bool ok = r.converged && std::isfinite(r.ll) && r.var.n == P;
+      for (double v : r.beta) ok = ok && std::isfinite(v);
+      if (!ok) return;
+      loglik[f] = r.ll; converged[f] = 1;
+      if (beta) std::copy(r.beta.begin(), r.beta.end(), beta + at[f]);
+      if (var) {
+        mod.back_variance(r.var);
+        for (std::size_t a = 0; a < P; ++a) for (std::size_t b = 0; b < P; ++b) var[at2[f] + a * P + b] = r.var(a, b);
       }
-      sc_fit_info info = sc_fit_info();
-      rc[f] = sc_coxph_ext(n, P, entry, time, status, strata, D.data(), weights, offset, ties, max_iter, tol, beta.data(),
-                           var.data(), &info);
-      bool ok = rc[f] == 0 && info.converged && std::isfinite(info.loglik);
-      if (ok)
-        for (double v : beta) ok = ok && std::isfinite(v);
-      loglik[f] = ok ? info.loglik : std::numeric_limits<double>::quiet_NaN();
-      converged[f] = ok ? 1 : 0;
     } catch (...) {
       rc[f] = -9;
     }
   });
-  for (int f = 0; f < nfit; ++f)
-    if (rc[f] == -9) return -9;
+  for (int v : rc) if (v) return v;
+  return 0;
+} catch (...) { return -9; }
+
+int sc_coxph_tv_score(int n, int p, const double* entry, const double* time, const int* status, const int* strata, const double* X,
+                      const double* weights, const double* offset, int ties, int m, const double* et, int nb, const double* B, int q,
+                      const int* src, const int* bcol, const double* beta, double* U) try {
+  if (q < 0 || !beta || !U) return -1;
+  if (int rc = check_tv(n, p, entry, time, status, strata, X, weights, offset, m, et, nb, B, q, src, bcol)) return rc;
+  const survcore::CoxTimeVarying mod(static_cast<std::size_t>(n), static_cast<std::size_t>(p), entry, time, status, strata, X, weights, offset,
+                                     ties == 1 ? EFRON : BRESLOW, static_cast<std::size_t>(m), et, static_cast<std::size_t>(nb), B,
+                                     static_cast<std::size_t>(q), src, bcol);
+  if (!mod.ok()) return -2;
+  std::vector<double> u;
+  mod.score_residuals(std::vector<double>(beta, beta + p + q), u);
+  std::copy(u.begin(), u.end(), U);
+  return 0;
+} catch (...) { return -9; }
+
+int sc_coxph_tv_baseline(int n, int p, const double* entry, const double* time, const int* status, const int* strata, const double* X,
+                         const double* weights, const double* offset, int ties, int m, const double* et, int nb, const double* B, int q,
+                         const int* src, const int* bcol, const double* beta, double* out_time, double* out_cumhaz, int* out_strata, int* nout) try {
+  if (q < 0 || !beta || !out_time || !out_cumhaz || !out_strata || !nout) return -1;
+  if (int rc = check_tv(n, p, entry, time, status, strata, X, weights, offset, m, et, nb, B, q, src, bcol)) return rc;
+  const survcore::CoxTimeVarying mod(static_cast<std::size_t>(n), static_cast<std::size_t>(p), entry, time, status, strata, X, weights, offset,
+                                     ties == 1 ? EFRON : BRESLOW, static_cast<std::size_t>(m), et, static_cast<std::size_t>(nb), B,
+                                     static_cast<std::size_t>(q), src, bcol);
+  if (!mod.ok()) return -2;
+  std::vector<double> t, H;
+  std::vector<int> s;
+  mod.baseline(std::vector<double>(beta, beta + p + q), t, H, s);
+  *nout = static_cast<int>(t.size());
+  std::copy(t.begin(), t.end(), out_time);
+  std::copy(H.begin(), H.end(), out_cumhaz);
+  std::copy(s.begin(), s.end(), out_strata);
   return 0;
 } catch (...) { return -9; }
 
 int sc_coxph(int n, int p, const double* time, const int* status, const double* X,
              const double* weights, int ties, int max_iter, double tol,
-             double* beta, double* var, sc_fit_info* info) {
+             double* beta, double* var, sc_fit_info* info) try {
   return sc_coxph_ext(n, p, nullptr, time, status, nullptr, X, weights, nullptr, ties, max_iter, tol, beta, var, info);
-}
+} catch (...) { return -9; }
 
 int sc_dstat(int n, const double* time, const int* status, const double* pi, int ties, double level, double* out) try {
   if (n < 3 || !time || !status || !pi || !out || (ties != 0 && ties != 1) || !(level > 0.0) || !(level < 1.0)) return -1;
@@ -332,7 +353,7 @@ int sc_dstat(int n, const double* time, const int* status, const double* pi, int
   const double kappa = std::sqrt(8.0 / 3.14159265358979323846), s2 = 3.14159265358979323846 * 3.14159265358979323846 / 6.0;
   const double D = kappa * beta, se = kappa * std::sqrt(var), q = qnorm_p(0.5 + level / 2.0);
   const double lo = D - q * se, hi = D + q * se;
-  auto r2 = [&](double d) { return d * d / (d * d + s2); };
+  auto r2 = [&](double d) { const double v = d * d / (kappa * kappa); return v / (v + s2); };      // on the scale of the index (dstat.hpp)
   out[0] = D; out[1] = se; out[2] = lo; out[3] = hi; out[4] = r2(D);
   const bool crosses = lo <= 0.0 && hi >= 0.0;
   out[5] = crosses ? 0.0 : std::min(r2(lo), r2(hi));
@@ -440,7 +461,7 @@ int sc_finegray(int n, int p, const double* time, const int* cause, const double
                 double* beta, double* var_model, double* var_robust, sc_fit_info* info) try {
   if (int rc = check_common(n, p, time, X)) return rc;
   if (!cause || !beta || p == 0 || interest == 0) return -1;
-  const ColumnScale cs = scale_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);   // scaling.hpp
+  const ColumnScale cs = condition_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);   // scaling.hpp
   const double* Xs = cs.data(X);
   FineGrayModel m(n, p, time, cause, Xs, interest);
   if (m.n_events() == 0) return -3;
@@ -567,33 +588,93 @@ int sc_csc_cif(int n, int p, const double* time, const int* cause, const double*
   std::vector<int> order(nt);                       // requested times by their position on the grid
   for (int t = 0; t < nt; ++t) order[t] = t;
   std::sort(order.begin(), order.end(), [&](int a, int b) { return at[a] < at[b]; });
-  std::vector<double> rr(K), F(K);
-  for (int i = 0; i < n_new; ++i) {
-    for (int k = 0; k < K; ++k) {
-      double lp = (offset_new ? offset_new[i] : 0.0) + (offset_cause_new ? offset_cause_new[static_cast<std::size_t>(k) * n_new + i] : 0.0);
-      for (std::size_t j = 0; j < P; ++j) lp += (Xnew[static_cast<std::size_t>(i) * P + j] - zref[j]) * betas[k * P + j];
-      rr[k] = std::exp(lp);
-    }
-    double S = 1.0, all = 0.0;
+  const double largest = dH.empty() ? 0.0 : *std::max_element(dH.begin(), dH.end());
+  // blocks of rows, event time by event time: the arithmetic of a row does not depend on its block
+  constexpr int R = 64;
+  std::vector<double> rr(static_cast<std::size_t>(K) * R), F(static_cast<std::size_t>(K) * R);
+  for (int first = 0; first < n_new; first += R) {
+    const int nr = std::min(R, n_new - first);
+    double S[R], all[R], tot[R];
+    for (int r = 0; r < R; ++r) { S[r] = 1.0; all[r] = 0.0; }
     std::fill(F.begin(), F.end(), 0.0);
-    if (capped) capped[i] = 0;
+    std::fill(rr.begin(), rr.end(), 0.0);
+    for (int r = 0; r < nr; ++r) {
+      const std::size_t i = static_cast<std::size_t>(first + r);
+      if (capped) capped[i] = 0;
+      for (int k = 0; k < K; ++k) {
+        double lp = (offset_new ? offset_new[i] : 0.0) + (offset_cause_new ? offset_cause_new[static_cast<std::size_t>(k) * n_new + i] : 0.0);
+        for (std::size_t q = 0; q < P; ++q) lp += (Xnew[i * P + q] - zref[q]) * betas[k * P + q];
+        rr[static_cast<std::size_t>(k) * R + r] = lp;
+      }
+    }
+    bool wide = largest > 1e130;                     // products of increments and hazard ratios that could overflow: such blocks on the log scale
+    for (double lp : rr) wide = wide || lp > 300.0;
+    if (wide) {
+      std::vector<double> part_k(K);
+      for (int r = 0; r < nr; ++r) {
+        double St = 1.0, sum = 0.0;
+        std::vector<double> f(K, 0.0);
+        auto put = [&](std::size_t j) { for (int q = 0; q < nt; ++q) if (at[q] == j) for (int k = 0; k < K; ++k) out_cif[(static_cast<std::size_t>(first + r) * nt + q) * K + k] = f[k]; };
+        put(0);
+        for (std::size_t j = 0; j < last; ++j) {
+          double t = 0.0;
+          for (int k = 0; k < K; ++k) part_k[k] = std::log(dH[j * K + k]) + rr[static_cast<std::size_t>(k) * R + r];      // -Inf without an event of the cause
+          survcore::limit_predictors(static_cast<std::size_t>(K), part_k.data());
+          for (int k = 0; k < K; ++k) t += part_k[k] = std::exp(part_k[k]);
+          double part = 1.0;
+          if (sum + St * t > 1.0 + 1e-12) { part = std::fmax(1.0 - sum, 0.0) / (St * t); if (capped) capped[first + r] = 1; }
+          for (int k = 0; k < K; ++k) f[k] += St * part_k[k] * part;
+          sum += St * t * part;
+          St *= product_limit ? (1.0 - t > 0.0 ? 1.0 - t : 0.0) : std::exp(-t);
+          if (nt == 0) for (int k = 0; k < K; ++k) out_cif[(static_cast<std::size_t>(first + r) * M + j) * K + k] = f[k];
+          else put(j + 1);
+        }
+      }
+      continue;
+    }
+    for (double& v : rr) v = std::exp(v);
     int next = 0;                                   // next requested time to be filled
-    for (; next < nt && at[order[next]] == 0; ++next)
-      for (int k = 0; k < K; ++k) out_cif[(static_cast<std::size_t>(i) * nt + order[next]) * K + k] = 0.0;
+    auto fill = [&](std::size_t j) {
+      for (; next < nt && at[order[next]] == j; ++next)
+        for (int r = 0; r < nr; ++r)
+          for (int k = 0; k < K; ++k)
+            out_cif[(static_cast<std::size_t>(first + r) * nt + order[next]) * K + k] = F[static_cast<std::size_t>(k) * R + r];
+    };
+    fill(0);
     for (std::size_t j = 0; j < last; ++j) {
-      double tot = 0.0;
-      for (int k = 0; k < K; ++k) tot += dH[j * K + k] * rr[k];
+      for (int r = 0; r < R; ++r) tot[r] = 0.0;
+      for (int k = 0; k < K; ++k) {
+        const double h = dH[j * K + k], *e = rr.data() + static_cast<std::size_t>(k) * R;
+        for (int r = 0; r < R; ++r) tot[r] += h * e[r];
+      }
       // the causes together cannot have more than probability 1: an increment past it is cut to the rest (extension)
-      double part = 1.0;
-      if (all + S * tot > 1.0 + 1e-12) { part = std::fmax(1.0 - all, 0.0) / (S * tot); if (capped) capped[i] = 1; }
-      for (int k = 0; k < K; ++k) F[k] += S * (dH[j * K + k] * rr[k]) * part;
-      all += S * tot * part;
-      S *= product_limit ? std::fmax(0.0, 1.0 - tot) : std::exp(-tot);
-      if (nt == 0)
-        for (int k = 0; k < K; ++k) out_cif[(static_cast<std::size_t>(i) * M + j) * K + k] = F[k];
+      bool over = false;
+      for (int r = 0; r < nr; ++r) over = over || all[r] + S[r] * tot[r] > 1.0 + 1e-12;
+      if (over) {
+        for (int r = 0; r < nr; ++r) {
+          double part = 1.0;
+          if (all[r] + S[r] * tot[r] > 1.0 + 1e-12) { part = std::fmax(1.0 - all[r], 0.0) / (S[r] * tot[r]); if (capped) capped[first + r] = 1; }
+          for (int k = 0; k < K; ++k) F[static_cast<std::size_t>(k) * R + r] += S[r] * (dH[j * K + k] * rr[static_cast<std::size_t>(k) * R + r]) * part;
+          all[r] += S[r] * tot[r] * part;
+        }
+      } else {
+        for (int k = 0; k < K; ++k) {
+          const double h = dH[j * K + k], *e = rr.data() + static_cast<std::size_t>(k) * R;
+          double* f = F.data() + static_cast<std::size_t>(k) * R;
+          if (h != 0.0) for (int r = 0; r < R; ++r) f[r] += S[r] * (h * e[r]);
+        }
+        for (int r = 0; r < R; ++r) all[r] += S[r] * tot[r];
+      }
+      if (product_limit) for (int r = 0; r < nr; ++r) { const double q = 1.0 - tot[r]; S[r] *= q > 0.0 ? q : 0.0; }
       else
-        for (; next < nt && at[order[next]] == j + 1; ++next)
-          for (int k = 0; k < K; ++k) out_cif[(static_cast<std::size_t>(i) * nt + order[next]) * K + k] = F[k];
+        for (int r = 0; r < nr; ++r) {
+          const double x = -tot[r];                 // small steps by the series of exp, whose remainder x^7 / 7! is below 1e-17 for |x| < 0.01
+          S[r] *= x > -0.01 ? 1.0 + x * (1.0 + x / 2.0 * (1.0 + x / 3.0 * (1.0 + x / 4.0 * (1.0 + x / 5.0 * (1.0 + x / 6.0))))) : std::exp(x);
+        }
+      if (nt == 0) {
+        for (int r = 0; r < nr; ++r)
+          for (int k = 0; k < K; ++k) out_cif[(static_cast<std::size_t>(first + r) * M + j) * K + k] = F[static_cast<std::size_t>(k) * R + r];
+      } else fill(j + 1);
     }
   }
   return 0;
@@ -892,11 +973,11 @@ int weighted_build(int n, int p, int K, int interest, const double* entry, const
   if (cens_model == 1) {
     const std::size_t PC = static_cast<std::size_t>(p_cens), PT = static_cast<std::size_t>(p_trunc);
     if (!finite_all(Z_cens, N * PC) || (PT > 0 && !finite_all(Z_trunc, N * PT))) return -2;
-    const ColumnScale cz = scale_columns(N, PC, Z_cens);
+    const ColumnScale cz = centre_columns(N, PC, Z_cens);
     if (entry) {
       if (cens_group) return -8;                                      // as sc_fg_fit
       ColumnScale ctr;
-      if (PT > 0) ctr = scale_columns(N, PT, Z_trunc);
+      if (PT > 0) ctr = centre_columns(N, PT, Z_trunc);
       FineGrayCovEntry ce(N, 0, PC, PT, time, cause, entry, nullptr, cz.data(Z_cens), PT > 0 ? ctr.data(Z_trunc) : nullptr, interest,
                           weights, nullptr, max_iter, tol);
       if (ce.error()) return ce.error();
@@ -953,6 +1034,15 @@ int weighted_build(int n, int p, int K, int interest, const double* entry, const
   return 0;
 }
 
+// estimates and variances of a fit with centred covariates, expressed for the covariates themselves (direct_centre.hpp)
+void uncentre(DirectCentre& dc, std::size_t P, double* theta, double* v1, double* v2, double* v3) {
+  if (!dc.any() || !finite_all(theta, P)) return;
+  std::vector<double> th(theta, theta + P);
+  dc.from_centred(th);
+  for (std::size_t j = 0; j < P; ++j) theta[j] = th[j];
+  dc.variance(v1); dc.variance(v2); dc.variance(v3);
+}
+
 int directcif_fit2_weighted(int n, int p, int K, int interest, const double* entry, const double* time, const double* time2,
                                    const int* cause, const double* X, const double* weights, const double* offset, int nv,
                                    const double* V, const int* vuse, const int* alpha_free, const double* alpha_value,
@@ -974,9 +1064,11 @@ int directcif_fit2_weighted(int n, int p, int K, int interest, const double* ent
   const SubdistMods& md = wb.md;
   const int ne = wb.ne, C = wb.C;
   const std::size_t P = wb.P;
-  SubdistCIFModel m(n, time, c12.data(), X, s, 1, grid, md);
+  DirectCentre dc(s, static_cast<std::size_t>(n), X, nv > 0 ? V : nullptr);       // covariates far from zero (direct_centre.hpp)
+  if (nv > 0) wb.md.V = dc.V();
+  SubdistCIFModel m(n, time, c12.data(), dc.X(), s, 1, grid, md);
   std::vector<double> st;
-  if (init) { if (!finite_all(init, P)) return -2; st.assign(init, init + P); }
+  if (init) { if (!finite_all(init, P)) return -2; st.assign(init, init + P); dc.to_centred(st); }
   const SubdistFit f = subdist_fit(m, n, time, c12.data(), init ? &st : nullptr, max_iter, tol, false);
   export_fit(f.fit, P, ne, theta, nullptr, info);
   const bool has_var = f.var_model.n == P && !(f.fit.flags & FIT_NONFINITE);
@@ -994,7 +1086,7 @@ int directcif_fit2_weighted(int n, int p, int K, int interest, const double* ent
     bool ok = false;
     if (has_var && grid == 0) ok = m.ipcw_scores(f.fit.beta, S.data());
     else if (has_var) {                                                 // the variance on the exact weights (ADR-028 Q5)
-      const SubdistCIFModel m0(n, time, c12.data(), X, s, 1, 0, md);
+      const SubdistCIFModel m0(n, time, c12.data(), dc.X(), s, 1, 0, md);
       ok = m0.ipcw_scores(f.fit.beta, S.data());
     }
     std::vector<double> va(P * P, nan);
@@ -1008,6 +1100,8 @@ int directcif_fit2_weighted(int n, int p, int K, int interest, const double* ent
           infl[static_cast<std::size_t>(c) * P + a] = ok ? v : nan;
         }
   }
+  uncentre(dc, P, theta, var_model, var_robust, var_analytic);
+  if (infl) dc.rows(infl, static_cast<std::size_t>(C));
   if (diag) {
     if (f.fit.flags & FIT_NONFINITE) { for (int j = 0; j < 5; ++j) diag[j] = nan; }
     else {
@@ -1049,6 +1143,15 @@ int wc_context(int n, int p, int K, int interest, const double* entry, const dou
   c.S.assign(c.N * c.P, 0.0);
   if (!c.m->ipcw_scores(c.th, c.S.data())) return -5;
   return 0;
+}
+// flags of the covariate effects among the parameters of a direct model
+std::vector<char> effect_flags(const DirectSpec& s) {
+  std::vector<char> e(s.nparam(), 0);
+  for (int k = 0; k < s.K; ++k) {
+    const std::size_t b = s.offset(k) + s.nbase(k) + (s.alpha_free[k] ? 1 : 0);
+    for (std::size_t j = 0; j < s.p; ++j) e[b + j] = 1;
+  }
+  return e;
 }
 // distinct values thinned to at most mx quantile-spaced points
 std::vector<double> wc_thin(std::vector<double> v, int mx) {
@@ -1138,11 +1241,12 @@ int sc_directcif_fit2(int n, int p, int K, int estimation, int interest,
     return rc;
   const int C = cluster ? n_cluster : n;
   const std::size_t P = s.nparam();
-  DirectCIFModel m(n, time, cause, X, s);
+  DirectCentre dc(s, static_cast<std::size_t>(n), X, V);       // covariates far from zero (direct_centre.hpp)
+  DirectCIFModel m(n, time, cause, dc.X(), s);
   if (time2) m.set_time2(time2);
-  if (entry || weights || offset || nv > 0) m.set_modifiers(entry, weights, offset, nv > 0 ? V : nullptr);
+  if (entry || weights || offset || nv > 0) m.set_modifiers(entry, weights, offset, nv > 0 ? dc.V() : nullptr);
   std::vector<double> st;
-  if (init) { if (!finite_all(init, P)) return -2; st.assign(init, init + P); }
+  if (init) { if (!finite_all(init, P)) return -2; st.assign(init, init + P); dc.to_centred(st); }
   const DirectFit f = direct_fit(m, n, tst, cause, init ? &st : nullptr, constraint != 0, max_iter, tol);
   export_fit(f.fit, P, ne, theta, var_model, info);
   const bool has_var = f.fit.var.n == P && !(f.fit.flags & FIT_NONFINITE);
@@ -1158,6 +1262,8 @@ int sc_directcif_fit2(int n, int p, int K, int estimation, int interest,
           infl[static_cast<std::size_t>(c) * P + a] = has_var ? v : std::numeric_limits<double>::quiet_NaN();
         }
   }
+  uncentre(dc, P, theta, has_var ? var_model : nullptr, has_var ? var_robust : nullptr, nullptr);
+  if (infl && has_var) dc.rows(infl, static_cast<std::size_t>(C));
   if (var_analytic) for (std::size_t j = 0; j < P * P; ++j) var_analytic[j] = std::numeric_limits<double>::quiet_NaN();
   if (diag) {
     diag[0] = f.diag.n_exceed_range; diag[1] = f.diag.max_sum_range; diag[2] = f.diag.n_exceed_inf;
@@ -1213,10 +1319,20 @@ int sc_directcif_score_test(int n, int p, int K, const double* entry, const doub
     q[a] = static_cast<std::size_t>(idx[a]);
   }
   if (!finite_all(theta, P)) return -2;
+  std::vector<double> th(theta, theta + P);
+  // tests of link parameters are the same for every origin of the covariates: evaluated with centred covariates (direct_centre.hpp)
+  bool links = true;
+  for (std::size_t a : q) { bool l = false; for (int k = 0; k < K; ++k) l = l || (s.alpha_free[k] && a == s.offset(k) + s.nbase(k)); links = links && l; }
+  std::unique_ptr<DirectCentre> dc;
+  if (links) {
+    dc.reset(new DirectCentre(s, static_cast<std::size_t>(n), X, nv > 0 ? V : nullptr));
+    dc->to_centred(th);
+    X = dc->X();
+    if (nv > 0) V = dc->V();
+  }
   DirectCIFModel m(n, time, cause, X, s);
   if (time2) m.set_time2(time2);
   if (entry || weights || offset || nv > 0) m.set_modifiers(entry, weights, offset, nv > 0 ? V : nullptr);
-  const std::vector<double> th(theta, theta + P);
   Eval ev;
   m.eval(th, ev, true);
   if (loglik) *loglik = ev.ll;
@@ -1262,7 +1378,11 @@ int sc_directcif_cumres_time(int n, int p, int K, const double* entry, const dou
   const std::size_t P = s.nparam(), N = static_cast<std::size_t>(n);
   if (!finite_all(theta, P)) return -2;
   for (std::size_t a = 0; a < P; ++a) if (group && group[a] >= G) return -1;
-  const std::vector<double> th(theta, theta + P);
+  std::vector<double> th(theta, theta + P);
+  DirectCentre dc(s, N, X, nv > 0 ? V : nullptr);                                    // covariates far from zero (direct_centre.hpp)
+  dc.to_centred(th);
+  X = dc.X();
+  if (nv > 0) V = dc.V();
   // information and scores of the fit
   DirectCIFModel m0(n, time, cause, X, s);
   if (entry || weights || offset || nv > 0) m0.set_modifiers(entry, weights, offset, nv > 0 ? V : nullptr);
@@ -1283,6 +1403,10 @@ int sc_directcif_cumres_time(int n, int p, int K, const double* entry, const dou
   else for (int g = 0; g < max_grid; ++g) grid.push_back(et[static_cast<std::size_t>(std::llround(static_cast<double>(g) * static_cast<double>(et.size() - 1) / (max_grid - 1)))]);
   std::vector<double> tt(N), ww(N);
   std::vector<int> cc(N);
+  // a subject whose follow-up has ended keeps its score and information at the later times (the grid is increasing)
+  std::vector<char> over(N, 0);
+  std::vector<double> Aover(N * P);
+  Mat Jover(P);
   auto at = [&](double t, std::vector<double>& A, std::vector<double>& Aiid, Mat& J) -> bool {
     (void)Aiid;
     for (std::size_t i = 0; i < N; ++i) {
@@ -1299,17 +1423,25 @@ int sc_directcif_cumres_time(int n, int p, int K, const double* entry, const dou
     Eval e;
     J = Mat(P);
     for (std::size_t i = 0; i < N; ++i) {
+      if (over[i]) { for (std::size_t a = 0; a < P; ++a) A[i * P + a] = Aover[i * P + a]; continue; }
       mt.eval_range(th, e, true, i, i + 1);
       if (!std::isfinite(e.ll)) return false;
+      const bool ends = time[i] <= t;
+      Mat& to = ends ? Jover : J;
       for (std::size_t a = 0; a < P; ++a) {
         A[i * P + a] = e.g[a];
-        for (std::size_t b = 0; b < P; ++b) J(a, b) += e.H(a, b);
+        if (ends) Aover[i * P + a] = e.g[a];
+        for (std::size_t b = 0; b < P; ++b) to(a, b) += e.H(a, b);
       }
+      over[i] = ends;
     }
+    for (std::size_t a = 0; a < P * P; ++a) J.a[a] += Jover.a[a];
     return true;
   };
   CumresTime r;
-  const int rc = cumres_time(N, P, grid, at, S, ev.H, cluster, cluster ? n_cluster : n, group, G, B, multiplier, seed, nkeep, r);
+  std::vector<double> back = th;
+  dc.from_centred(back);
+  const int rc = cumres_time(N, P, grid, at, S, ev.H, cluster, cluster ? n_cluster : n, group, G, B, multiplier, seed, nkeep, r, effect_flags(s), dc.any() ? &dc.jacobian() : nullptr);
   if (rc) return rc;
   *m = static_cast<int>(grid.size());
   std::copy(grid.begin(), grid.end(), out_grid);
@@ -1352,7 +1484,12 @@ int sc_directcif_cumres_resid(int n, int p, int K, const double* entry, const do
   const std::size_t P = s.nparam(), N = static_cast<std::size_t>(n);
   const int k = kcause - 1;
   if (!finite_all(theta, P)) return -2;
-  const std::vector<double> th(theta, theta + P);
+  std::vector<double> th(theta, theta + P);
+  const double* X0 = X;                                                              // the covariates as given
+  DirectCentre dc(s, N, X, nv > 0 ? V : nullptr);                                    // covariates far from zero (direct_centre.hpp)
+  dc.to_centred(th);
+  X = dc.X();
+  if (nv > 0) V = dc.V();
   DirectCIFModel m0(n, time, cause, X, s);
   if (entry || weights || offset || nv > 0) m0.set_modifiers(entry, weights, offset, nv > 0 ? V : nullptr);
   Eval ev;
@@ -1363,12 +1500,15 @@ int sc_directcif_cumres_resid(int n, int p, int K, const double* entry, const do
   // ordering variable x_i
   std::vector<double> xv(N);
   const std::size_t bpos = s.offset(k) + s.nbase(k) + (s.alpha_free[k] ? 1 : 0);
+  // the linear predictor of the centred covariates orders the subjects; the constant gives it back in the units of the fit
+  double shift = 0.0;
+  if (dc.any()) for (int j = 0; j < p; ++j) shift += X0[j] * theta[bpos + static_cast<std::size_t>(j)] - X[j] * th[bpos + static_cast<std::size_t>(j)];
   for (std::size_t i = 0; i < N; ++i) {
-    if (xtype == 0) xv[i] = X[i * static_cast<std::size_t>(p) + static_cast<std::size_t>(xcol)];
+    if (xtype == 0) xv[i] = X0[i * static_cast<std::size_t>(p) + static_cast<std::size_t>(xcol)];
     else {
       double e = offset ? offset[i * static_cast<std::size_t>(K) + static_cast<std::size_t>(k)] : 0.0;
       for (int j = 0; j < p; ++j) e += X[i * static_cast<std::size_t>(p) + static_cast<std::size_t>(j)] * th[bpos + static_cast<std::size_t>(j)];
-      xv[i] = e;
+      xv[i] = e + shift;
     }
     if (!std::isfinite(xv[i])) return -2;
   }
@@ -1459,6 +1599,16 @@ int sc_directcif_cumres_time_w(int n, int p, int K, int interest, const double* 
     if (n_cluster < 1) return -1;
     for (int i = 0; i < n; ++i) if (cluster[i] < 0 || cluster[i] >= n_cluster) return -1;
   }
+  if (n < 1 || p < 1 || K != 1 || !X || !theta || nv < 0 || (nv > 0 && (!V || !vuse))) return -1;
+  DirectSpec sp;
+  if (make_spec(p, K, alpha_free, alpha_value, baseline, n_knots, knots, sp) || (nv > 0 && set_vspec(sp, nv, vuse))) return -1;
+  DirectCentre dc(sp, static_cast<std::size_t>(n), X, nv > 0 ? V : nullptr);         // covariates far from zero (direct_centre.hpp)
+  std::vector<double> thc(theta, theta + sp.nparam());
+  if (!finite_all(theta, sp.nparam())) return -2;
+  dc.to_centred(thc);
+  X = dc.X();
+  if (nv > 0) V = dc.V();
+  theta = thc.data();
   WCtx c;
   if (int rc = wc_context(n, p, K, interest, entry, time, cause, X, weights, offset, nv, V, vuse, alpha_free, alpha_value, baseline,
                           n_knots, knots, cens_group, cens_model, p_cens, Z_cens, p_trunc, Z_trunc, entry_weights, max_iter, tol, theta, c))
@@ -1505,6 +1655,8 @@ int sc_directcif_cumres_time_w(int n, int p, int K, int interest, const double* 
   }
   std::size_t cur = 0;
   CumresTime r;
+  std::vector<double> back = c.th;
+  dc.from_centred(back);
   auto at = [&](double, std::vector<double>& Aout, std::vector<double>& Aiid, Mat& Jout) -> bool {
     const std::size_t a = cur++;
     for (std::size_t i = 0; i < N * P; ++i) Aout[i] = A[a * N * P + i];
@@ -1513,7 +1665,7 @@ int sc_directcif_cumres_time_w(int n, int p, int K, int interest, const double* 
     Jout = J[a];
     return true;
   };
-  const int rc = cumres_time(N, P, grid, at, c.S, c.ev.H, cluster, cluster ? n_cluster : n, group, G, B, multiplier, seed, nkeep, r);
+  const int rc = cumres_time(N, P, grid, at, c.S, c.ev.H, cluster, cluster ? n_cluster : n, group, G, B, multiplier, seed, nkeep, r, effect_flags(sp), dc.any() ? &dc.jacobian() : nullptr);
   if (rc) return rc;
   *mgrid = static_cast<int>(mt);
   std::copy(grid.begin(), grid.end(), out_grid);
@@ -1546,6 +1698,18 @@ int sc_directcif_cumres_resid_w(int n, int p, int K, int interest, const double*
     if (n_cluster < 1) return -1;
     for (int i = 0; i < n; ++i) if (cluster[i] < 0 || cluster[i] >= n_cluster) return -1;
   }
+  if (n < 1 || p < 1 || K != 1 || !X || !theta || nv < 0 || (nv > 0 && (!V || !vuse))) return -1;
+  DirectSpec sp;
+  if (make_spec(p, K, alpha_free, alpha_value, baseline, n_knots, knots, sp) || (nv > 0 && set_vspec(sp, nv, vuse))) return -1;
+  DirectCentre dc(sp, static_cast<std::size_t>(n), X, nv > 0 ? V : nullptr);         // covariates far from zero (direct_centre.hpp)
+  std::vector<double> thc(theta, theta + sp.nparam());
+  if (!finite_all(theta, sp.nparam())) return -2;
+  dc.to_centred(thc);
+  const double* X0 = X;                                                              // the covariates as given
+  const double* theta0 = theta;
+  X = dc.X();
+  if (nv > 0) V = dc.V();
+  theta = thc.data();
   WCtx c;
   if (int rc = wc_context(n, p, K, interest, entry, time, cause, X, weights, offset, nv, V, vuse, alpha_free, alpha_value, baseline,
                           n_knots, knots, cens_group, cens_model, p_cens, Z_cens, p_trunc, Z_trunc, entry_weights, max_iter, tol, theta, c))
@@ -1553,12 +1717,14 @@ int sc_directcif_cumres_resid_w(int n, int p, int K, int interest, const double*
   const std::size_t P = c.P, N = c.N;
   std::vector<double> xv(N);
   const std::size_t bpos = c.wb.s.offset(0) + c.wb.s.nbase(0) + (c.wb.s.alpha_free[0] ? 1 : 0);
+  double shift = 0.0;                                      // see sc_directcif_cumres_resid
+  if (dc.any()) for (int j = 0; j < p; ++j) shift += X0[j] * theta0[bpos + static_cast<std::size_t>(j)] - X[j] * c.th[bpos + static_cast<std::size_t>(j)];
   for (std::size_t i = 0; i < N; ++i) {
-    if (xtype == 0) xv[i] = X[i * static_cast<std::size_t>(p) + static_cast<std::size_t>(xcol)];
+    if (xtype == 0) xv[i] = X0[i * static_cast<std::size_t>(p) + static_cast<std::size_t>(xcol)];
     else {
       double e = offset ? offset[i] : 0.0;
       for (int j = 0; j < p; ++j) e += X[i * static_cast<std::size_t>(p) + static_cast<std::size_t>(j)] * c.th[bpos + static_cast<std::size_t>(j)];
-      xv[i] = e;
+      xv[i] = e + shift;
     }
     if (!std::isfinite(xv[i])) return -2;
   }
@@ -1616,24 +1782,24 @@ int sc_directcif_fit(int n, int p, int K, const double* time, const int* cause, 
                      const int* alpha_free, const double* alpha_value, const int* baseline,
                      const int* n_knots, const double* knots, int constraint,
                      const double* init, int max_iter, double tol,
-                     double* theta, double* var, sc_fit_info* info, double* diag) {
+                     double* theta, double* var, sc_fit_info* info, double* diag) try {
   return sc_directcif_fit2(n, p, K, 0, 0, nullptr, time, nullptr, cause, X, nullptr, nullptr, 0, nullptr, nullptr,
                            alpha_free, alpha_value, baseline, n_knots, knots, constraint, nullptr, 0, 0, nullptr, 0, nullptr, 0, 0,
                            nullptr, 0, init, max_iter, tol, theta, var, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
                            info, diag);
-}
+} catch (...) { return -9; }
 
 int sc_directcif_fit_ic(int n, int p, int K, const double* time, const double* time2, const int* cause, const double* X,
                         const int* alpha_free, const double* alpha_value, const int* baseline,
                         const int* n_knots, const double* knots, int constraint,
                         const double* init, int max_iter, double tol,
-                        double* theta, double* var, sc_fit_info* info, double* diag) {
+                        double* theta, double* var, sc_fit_info* info, double* diag) try {
   if (!time2) return -1;
   return sc_directcif_fit2(n, p, K, 0, 0, nullptr, time, time2, cause, X, nullptr, nullptr, 0, nullptr, nullptr,
                            alpha_free, alpha_value, baseline, n_knots, knots, constraint, nullptr, 0, 0, nullptr, 0, nullptr, 0, 0,
                            nullptr, 0, init, max_iter, tol, theta, var, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
                            info, diag);
-}
+} catch (...) { return -9; }
 
 int sc_directcif_eval_ic(int n, int p, int K, const double* time, const double* time2, const int* cause, const double* X,
                          const int* alpha_free, const double* alpha_value, const int* baseline,
@@ -1715,10 +1881,10 @@ int sc_directcif_predict2(int p, int K, const int* alpha_free, const double* alp
 int sc_directcif_predict(int p, int K, const int* alpha_free, const double* alpha_value, const int* baseline,
                          const int* n_knots, const double* knots,
                          const double* theta, const double* var, int k, int n_new, const double* Xnew,
-                         int nt, const double* times, double* out_cif, double* out_se) {
+                         int nt, const double* times, double* out_cif, double* out_se) try {
   return sc_directcif_predict2(p, K, alpha_free, alpha_value, baseline, n_knots, knots, 0, nullptr, theta, var, k, n_new, Xnew,
                                nullptr, nullptr, nt, times, 0, out_cif, out_se);
-}
+} catch (...) { return -9; }
 
 int sc_brier(int n, const double* time, const int* cause, int interest, const double* pred, double t,
              double* brier, double* brier_null, double* ipa) try {
@@ -1766,8 +1932,8 @@ int sc_cv_folds(int n, int folds, unsigned long long seed, int* out_fold) try {
 }  // extern "C"
 
 // ---- sc_fg_fit, sc_fg_fit_baseline (ADR-012, plan R4) --------------------------------------------------------------
-// R4 builds the estimator on the expanded counting-process data (sc_fg_expand_ext) and the weighted Cox engine; this serves
-// the entry path and, with entry NULL, the ordinary path (with weights, strata, cluster, offset and censoring groups). The
+// With delayed entry the estimator is that of the expanded counting-process data (sc_fg_expand_ext) and the weighted Cox model, computed on the
+// subjects themselves (finegray_entry.hpp); without entry by the scan of finegray_scan.hpp (weights, strata, cluster, offset, censoring groups). The
 // variance that includes the estimation of the weights (var_analytic, infl; R6) and the covariate-dependent censoring model
 // (cens_model 1, ADR-013) is built without entry. The Kawaguchi scan of sc_finegray stays the fast path without entry (R5).
 namespace {
@@ -1807,52 +1973,19 @@ void fg_cluster_var(std::size_t n, std::size_t p, const std::vector<double>& D, 
     for (std::size_t j = 0; j < p; ++j) S[c * p + j] += D[i * p + j];
   }
   if (infl) for (std::size_t k = 0; k < nc * p; ++k) infl[k] = S[k];
-  if (var_analytic)
-    for (std::size_t a = 0; a < p; ++a)
-      for (std::size_t b = 0; b < p; ++b) {
-        double t = 0.0;
-        for (std::size_t c = 0; c < nc; ++c) t += S[c * p + a] * S[c * p + b];
-        var_analytic[a * p + b] = t;
-      }
+  if (var_analytic) sum_outer(nc, p, S.data(), var_analytic);
 }
 void fg_nan(std::size_t p, std::size_t nc, double* var_analytic, double* infl) {
   const double q = std::numeric_limits<double>::quiet_NaN();
   if (var_analytic) for (std::size_t k = 0; k < p * p; ++k) var_analytic[k] = q;
   if (infl) for (std::size_t k = 0; k < nc * p; ++k) infl[k] = q;
 }
-
-// the expanded data of the fit: rows (id, start, stop, status, row weight) and the covariates, offset and strata of their subjects
-struct FgData {
-  survcore::FGRows r;
-  std::vector<double> X, off;
-  std::vector<int> strata;
-};
-FgData fg_data(int n, int p, const double* entry, const double* time, const int* status, int cause, const double* X,
-               const double* weights, const double* offset, const int* strata, const int* cens_group, int entry_weights) {
-  int ng = 1;
-  if (cens_group) { ng = 0; for (int i = 0; i < n; ++i) ng = std::max(ng, cens_group[i] + 1); }
-  FgData d;
-  // without entry the Geskus weights are the Fine & Gray (1999) weights; the entry weight kind only matters with entry
-  d.r = survcore::fg_expand_ext(static_cast<std::size_t>(n), time, status, entry, cause, weights, cens_group,
-                                static_cast<std::size_t>(ng), entry ? (entry_weights == 1 ? 1 : 0) : 1);
-  const std::size_t m = d.r.id.size(), P = static_cast<std::size_t>(p);
-  d.X.resize(m * P);
-  if (offset) d.off.resize(m);
-  if (strata) d.strata.resize(m);
-  for (std::size_t k = 0; k < m; ++k) {
-    const std::size_t i = static_cast<std::size_t>(d.r.id[k]);
-    for (std::size_t j = 0; j < P; ++j) d.X[k * P + j] = X[i * P + j];
-    if (offset) d.off[k] = offset[i];
-    if (strata) d.strata[k] = strata[i];
-  }
-  return d;
-}
 }  // namespace
 
 extern "C" {
 // Source: Fine & Gray (1999), JASA 94:496-509 (the subdistribution score with censoring weights); delayed entry: Geskus (2011)
 // or Zhang, Zhang & Fine (2011) weights (see fg_expand_ext); var_model = inverse information of the weighted partial
-// likelihood, var_robust = Lin & Wei (1989) sandwich of the score residuals of the expanded rows summed over the clusters
+// likelihood, var_robust = Lin & Wei (1989) sandwich of the score residuals summed over the clusters
 // (the weights are treated as known); case weights, strata, cluster, offset and censoring groups are extensions.
 int sc_fg_fit(int n, int p, const double* entry, const double* time, const int* status, int cause,
               const double* X, const double* weights, const double* offset, const int* strata,
@@ -1873,9 +2006,9 @@ int sc_fg_fit(int n, int p, const double* entry, const double* time, const int* 
       if (strata || cens_group) return -8;
       const std::size_t P = static_cast<std::size_t>(p), N = static_cast<std::size_t>(n), PC = static_cast<std::size_t>(p_cens),
                         PT = static_cast<std::size_t>(p_trunc);
-      const ColumnScale cs = scale_columns(N, P, X), cz = scale_columns(N, PC, Z_cens);
+      const ColumnScale cs = condition_columns(N, P, X), cz = centre_columns(N, PC, Z_cens);
       ColumnScale ct;
-      if (PT > 0) ct = scale_columns(N, PT, Z_trunc);
+      if (PT > 0) ct = centre_columns(N, PT, Z_trunc);
       FineGrayCovEntry mdl(N, P, PC, PT, time, status, entry, cs.data(X), cz.data(Z_cens), PT > 0 ? ct.data(Z_trunc) : nullptr, cause,
                            weights, offset, max_iter, tol);
       if (mdl.error()) return mdl.error();
@@ -1917,8 +2050,9 @@ int sc_fg_fit(int n, int p, const double* entry, const double* time, const int* 
               for (std::size_t a = 0; a < P; ++a) {
                 double t = 0.0;
                 for (std::size_t b = 0; b < P; ++b) t += r.var(a, b) * res[i * P + b];
-                D[i * P + a] = t / cs.s[a];
+                D[i * P + a] = t;
               }
+            rows_from_scaled(cs, N, P, D);
             fg_cluster_var(N, P, D, cluster, n_cluster, var_analytic, infl);
           }
         } else {
@@ -1929,7 +2063,7 @@ int sc_fg_fit(int n, int p, const double* entry, const double* time, const int* 
       return 0;
     }
     const std::size_t P = static_cast<std::size_t>(p), N = static_cast<std::size_t>(n), PC = static_cast<std::size_t>(p_cens);
-    const ColumnScale cs = scale_columns(N, P, X), cz = scale_columns(N, PC, Z_cens);
+    const ColumnScale cs = condition_columns(N, P, X), cz = centre_columns(N, PC, Z_cens);
     const double* Xs = cs.data(X);
     const double* Zs = cz.data(Z_cens);
     CensCoxFit cf = fit_censoring_cox(N, PC, time, status, Zs, weights, cens_group, max_iter, tol);
@@ -1965,8 +2099,9 @@ int sc_fg_fit(int n, int p, const double* entry, const double* time, const int* 
             for (std::size_t a = 0; a < P; ++a) {
               double t = 0.0;
               for (std::size_t b = 0; b < P; ++b) t += r.var(a, b) * res[i * P + b];
-              D[i * P + a] = t / cs.s[a];
+              D[i * P + a] = t;
             }
+          rows_from_scaled(cs, N, P, D);
           fg_cluster_var(N, P, D, cluster, n_cluster, var_analytic, infl);
         }
       } else {
@@ -1979,9 +2114,9 @@ int sc_fg_fit(int n, int p, const double* entry, const double* time, const int* 
   if (!entry) {
     // No delayed entry (plan R5): the forward-backward scan of finegray_scan.hpp, no expanded data. var_robust is the Fine & Gray
     // (1999) sandwich WITH the correction for the estimation of the censoring distribution of each group (psi_i), summed over
-    // clusters; with delayed entry (expanded path below) it still treats the weights as known until R6.
+    // clusters; with delayed entry (below) it treats the weights as known; var_analytic does not.
     const std::size_t P = static_cast<std::size_t>(p), N = static_cast<std::size_t>(n);
-    const ColumnScale cs = scale_columns(N, P, X);
+    const ColumnScale cs = condition_columns(N, P, X);
     const double* Xs = cs.data(X);
     FineGrayScan sc(N, P, time, status, Xs, cause, weights, offset, strata, cens_group);
     if (sc.n_events() == 0) return -3;
@@ -2009,8 +2144,9 @@ int sc_fg_fit(int n, int p, const double* entry, const double* time, const int* 
           for (std::size_t a = 0; a < P; ++a) {
             double t = 0.0;
             for (std::size_t b = 0; b < P; ++b) t += r.var(a, b) * res[i * P + b];
-            D[i * P + a] = t / cs.s[a];                                // back to the units of X
+            D[i * P + a] = t;                                // back to the units of X
           }
+        rows_from_scaled(cs, N, P, D);
         fg_cluster_var(N, P, D, cluster, n_cluster, var_analytic, infl);
       } else {
         fg_nan(P, cluster ? static_cast<std::size_t>(n_cluster) : N, var_analytic, infl);
@@ -2018,29 +2154,28 @@ int sc_fg_fit(int n, int p, const double* entry, const double* time, const int* 
     }
     return 0;
   }
-  FgData d = fg_data(n, p, entry, time, status, cause, X, weights, offset, strata, cens_group, entry_weights);
-  const int m = static_cast<int>(d.r.id.size());
-  if (m == 0) return -3;
   const std::size_t P = static_cast<std::size_t>(p);
+  const ColumnScale cs = condition_columns(static_cast<std::size_t>(n), P, X);
+  FineGrayEntryScan sc(static_cast<std::size_t>(n), P, entry, time, status, cs.data(X), cause, weights, offset, strata, cens_group, entry_weights == 1 ? 1 : 0);
+  if (sc.n_events() == 0) return -3;
+  FitResult r = newton_fit(sc, std::vector<double>(P, 0.0), max_iter, tol);
+  flag_monotone(r, n, p, cs.data(X));
   std::vector<double> V(P * P), b(P, 0.0);
-  sc_fit_info fi = sc_fit_info();
-  if (int rc = sc_coxph_ext(m, p, d.r.start.data(), d.r.stop.data(), d.r.status.data(), strata ? d.strata.data() : nullptr, d.X.data(),
-                            d.r.w.data(), offset ? d.off.data() : nullptr, 0, max_iter, tol, b.data(), V.data(), &fi))
-    return rc;
+  export_fit(r, P, static_cast<int>(sc.n_events()), b.data(), V.data(), info);
+  if (var_robust && r.var.n == P) {
+    std::vector<double> U;
+    sc.score_residuals(r.beta, U);
+    survcore::sandwich(static_cast<std::size_t>(n), P, U.data(), cluster, static_cast<std::size_t>(n_cluster), V.data(), var_robust);
+    var_from_scaled(cs, 0, P, var_robust);
+  }
+  coef_from_scaled(cs, 0, b.data());
+  var_from_scaled(cs, 0, P, V.data());
   for (std::size_t j = 0; j < P; ++j) beta[j] = b[j];
   if (var_model) for (std::size_t j = 0; j < P * P; ++j) var_model[j] = V[j];
-  if (info) *info = fi;
   if (var_robust) {
     bool finite = true;
     for (double v : V) finite = finite && std::isfinite(v);
     if (!finite) { for (std::size_t j = 0; j < P * P; ++j) var_robust[j] = V[j]; fg_nan(P, cluster ? static_cast<std::size_t>(n_cluster) : static_cast<std::size_t>(n), var_analytic, infl); return 0; }
-    std::vector<double> U(static_cast<std::size_t>(m) * P);
-    if (int rc = sc_coxph_score(m, p, d.r.start.data(), d.r.stop.data(), d.r.status.data(), strata ? d.strata.data() : nullptr, d.X.data(),
-                                d.r.w.data(), offset ? d.off.data() : nullptr, 0, b.data(), U.data()))
-      return rc;
-    std::vector<int> cl(static_cast<std::size_t>(m));
-    for (int k = 0; k < m; ++k) cl[k] = cluster ? cluster[d.r.id[k]] : d.r.id[k];       // each subject its own cluster by default
-    survcore::sandwich(static_cast<std::size_t>(m), P, U.data(), cl.data(), static_cast<std::size_t>(cluster ? n_cluster : n), V.data(), var_robust);
   }
   if (var_analytic || infl) {                                          // exact infinitesimal jackknife of the case weights (R6, fg_ij.hpp)
     bool finite = true;
@@ -2072,9 +2207,9 @@ int sc_fg_fit_baseline(int n, int p, const double* entry, const double* time, co
       if (strata || cens_group) return -8;
       const std::size_t P = static_cast<std::size_t>(p), N = static_cast<std::size_t>(n), PC = static_cast<std::size_t>(p_cens),
                         PT = static_cast<std::size_t>(p_trunc);
-      const ColumnScale cs = scale_columns(N, P, X), cz = scale_columns(N, PC, Z_cens);
+      const ColumnScale cs = scale_columns(N, P, X), cz = centre_columns(N, PC, Z_cens);
       ColumnScale ct;
-      if (PT > 0) ct = scale_columns(N, PT, Z_trunc);
+      if (PT > 0) ct = centre_columns(N, PT, Z_trunc);
       FineGrayCovEntry mdl(N, P, PC, PT, time, status, entry, cs.data(X), cz.data(Z_cens), PT > 0 ? ct.data(Z_trunc) : nullptr, cause,
                            weights, offset, 100, 1e-12);
       if (mdl.error()) return mdl.error();
@@ -2089,7 +2224,7 @@ int sc_fg_fit_baseline(int n, int p, const double* entry, const double* time, co
       return 0;
     }
     const std::size_t P = static_cast<std::size_t>(p), N = static_cast<std::size_t>(n), PC = static_cast<std::size_t>(p_cens);
-    const ColumnScale cs = scale_columns(N, P, X), cz = scale_columns(N, PC, Z_cens);
+    const ColumnScale cs = scale_columns(N, P, X), cz = centre_columns(N, PC, Z_cens);
     const double* Zs = cz.data(Z_cens);
     CensCoxFit cf = fit_censoring_cox(N, PC, time, status, Zs, weights, cens_group, 100, 1e-12);
     if (cf.fit.var.n != PC || (cf.fit.flags & (FIT_NONFINITE | FIT_INFO_NOT_PD | FIT_MAX_ITER))) return -4;
@@ -2117,21 +2252,102 @@ int sc_fg_fit_baseline(int n, int p, const double* entry, const double* time, co
     *m = static_cast<int>(h.size());
     return 0;
   }
-  FgData d = fg_data(n, p, entry, time, status, cause, X, weights, offset, strata, cens_group, entry_weights);
-  const int mr = static_cast<int>(d.r.id.size());
-  if (mr == 0) return -3;
-  std::vector<double> t(static_cast<std::size_t>(mr)), h(static_cast<std::size_t>(mr));
-  std::vector<int> s(static_cast<std::size_t>(mr));
-  int k = 0;
-  if (int rc = sc_coxph_ext_baseline(mr, p, d.r.start.data(), d.r.stop.data(), d.r.status.data(), strata ? d.strata.data() : nullptr,
-                                     d.X.data(), d.r.w.data(), offset ? d.off.data() : nullptr, 0, beta, zref, t.data(), h.data(),
-                                     s.data(), &k))
-    return rc;
-  if (k > n) return -9;                                                  // cannot happen: at most one entry per subject's time
-  for (int j = 0; j < k; ++j) { out_time[j] = t[j]; out_cumhaz[j] = h[j]; if (out_strata) out_strata[j] = s[j]; }
-  *m = k;
+  FineGrayEntryScan sc(static_cast<std::size_t>(n), static_cast<std::size_t>(p), entry, time, status, X, cause, weights, offset, strata, cens_group,
+                       entry_weights == 1 ? 1 : 0);
+  if (sc.n_events() == 0) return -3;
+  std::vector<int> s;
+  std::vector<double> t, h;
+  sc.baseline(std::vector<double>(beta, beta + p), zref, s, t, h);
+  if (static_cast<int>(h.size()) > n) return -9;
+  for (std::size_t j = 0; j < h.size(); ++j) { out_time[j] = t[j]; out_cumhaz[j] = h[j]; if (out_strata) out_strata[j] = s[j]; }
+  *m = static_cast<int>(h.size());
   return 0;
 } catch (...) { return -9; }
+
+namespace {
+// Refit of the model on centred covariates, the influence Db (clusters x p) of the case weights on the coefficients and the pieces of the
+// influence of the baseline (bp.report: only the cumulative values at these times are needed). 0 or a negative code.
+int fg_influence_parts(int n, int p, const double* entry, const double* time, const int* status, int cause, const double* X,
+                       const double* weights, const double* offset, const int* strata, const int* cens_group, int cens_model, int p_cens,
+                       const double* Z_cens, int p_trunc, const double* Z_trunc, int entry_weights, const int* cluster, int n_cluster,
+                       int max_iter, double tol, double* beta, double* zref, std::vector<double>& Db, BaselineParts& bp, int nthreads) {
+  const std::size_t N = static_cast<std::size_t>(n), P = static_cast<std::size_t>(p), NC = cluster ? static_cast<std::size_t>(n_cluster) : N;
+  std::vector<double> Xc(N * P);
+  for (std::size_t j = 0; j < P; ++j) {
+    double s = 0.0;
+    for (std::size_t i = 0; i < N; ++i) s += X[i * P + j];
+    zref[j] = s / static_cast<double>(N);
+    for (std::size_t i = 0; i < N; ++i) Xc[i * P + j] = X[i * P + j] - zref[j];
+  }
+  std::vector<double> V(P * P);
+  Db.assign(NC * P, 0.0);
+  if (int rc = sc_fg_fit(n, p, entry, time, status, cause, Xc.data(), weights, offset, strata, cens_group, cens_model, p_cens,
+                         Z_cens, p_trunc, Z_trunc, entry_weights, cluster, n_cluster, max_iter, tol, beta, V.data(), nullptr,
+                         nullptr, Db.data(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr))
+    return rc;
+  if (!finite_all(Db.data(), NC * P) || !finite_all(beta, P)) return -4;
+  std::vector<double> b(beta, beta + p);
+  if (cens_model == 1) {
+    const ColumnScale cs = scale_columns(N, P, Xc.data()), cz = centre_columns(N, static_cast<std::size_t>(p_cens), Z_cens);
+    for (std::size_t j = 0; j < P; ++j) b[j] *= cs.s[j];
+    if (entry) {
+      ColumnScale ct;
+      if (p_trunc > 0) ct = centre_columns(N, static_cast<std::size_t>(p_trunc), Z_trunc);
+      FineGrayCovEntry mdl(N, P, static_cast<std::size_t>(p_cens), static_cast<std::size_t>(p_trunc), time, status, entry,
+                           cs.data(Xc.data()), cz.data(Z_cens), p_trunc > 0 ? ct.data(Z_trunc) : nullptr, cause, weights, offset,
+                           max_iter, tol);
+      if (mdl.error()) return mdl.error();
+      mdl.baseline_influence(b, bp);
+    } else {
+      const double* Zs = cz.data(Z_cens);
+      CensCoxFit cf = fit_censoring_cox(N, static_cast<std::size_t>(p_cens), time, status, Zs, weights, cens_group, max_iter, tol);
+      if (cf.fit.var.n != static_cast<std::size_t>(p_cens)) return -4;
+      FineGrayCensCox mdl(N, P, static_cast<std::size_t>(p_cens), time, status, cs.data(Xc.data()), Zs, cause, weights, offset,
+                          strata, cens_group, cf.fit.beta);
+      mdl.baseline_influence(b, cf.infl, bp);
+    }
+    for (std::size_t j = 0; j < bp.time.size(); ++j)
+      for (std::size_t a = 0; a < P; ++a) bp.E[j * P + a] *= cs.s[a];       // means of the unscaled covariates
+  } else {
+    std::size_t ng = 1;
+    if (cens_group) { ng = 0; for (int i = 0; i < n; ++i) ng = std::max(ng, static_cast<std::size_t>(cens_group[i]) + 1); }
+    std::vector<double> D;
+    survcore::fg_ij_influence(N, P, entry, time, status, cause, Xc.data(), weights, offset, strata, cens_group, ng,
+                              entry ? (entry_weights == 1 ? 1 : 0) : 1, b, V.data(), D, nullptr, nullptr, &bp, nthreads);
+    // without delayed entry the sandwich of sc_fg_fit is asymptotic: the exact derivative is used, as for the baseline
+    if (!entry) fg_cluster_var(N, P, D, cluster, n_cluster, nullptr, Db.data());
+  }
+  return 0;
+}
+// The increments of the influence of the cumulative baseline, summed over the clusters: C x R, row-major (columns of bp).
+std::vector<double> fg_influence_cumhaz(std::size_t N, std::size_t P, std::size_t NC, const int* cluster, const std::vector<double>& Db,
+                                        const BaselineParts& bp) {
+  const std::size_t M = bp.time.size(), R = bp.R;
+  std::vector<double> G(NC * R, 0.0), lE(R * P, 0.0);
+  for (std::size_t i = 0; i < N; ++i) {
+    const std::size_t c = cluster ? static_cast<std::size_t>(cluster[i]) : i;
+    for (std::size_t j = 0; j < R; ++j) G[c * R + j] += bp.dH[i * R + j];
+  }
+  for (std::size_t j = 0; j < M; ++j)
+    if (bp.col[j] >= 0) for (std::size_t a = 0; a < P; ++a) lE[static_cast<std::size_t>(bp.col[j]) * P + a] += bp.dl[j] * bp.E[j * P + a];
+  for (std::size_t c = 0; c < NC; ++c) {
+    double run = 0.0;
+    for (std::size_t j = 0; j < R; ++j) {
+      if (j == 0 || bp.stratum[bp.last[j]] != bp.stratum[bp.last[j - 1]]) run = 0.0;
+      double v = G[c * R + j];
+      for (std::size_t a = 0; a < P; ++a) v -= lE[j * P + a] * Db[c * P + a];
+      run += v;
+      G[c * R + j] = run;
+    }
+  }
+  return G;
+}
+std::vector<double> fg_cumhaz(const BaselineParts& bp) {
+  std::vector<double> H(bp.time.size());
+  for (std::size_t j = 0; j < H.size(); ++j) H[j] = (j == 0 || bp.stratum[j] != bp.stratum[j - 1] ? 0.0 : H[j - 1]) + bp.dl[j];
+  return H;
+}
+}  // namespace
 
 // ---- sc_fg_baseline_influence (ADR-036) -----------------------------------------------------------------------------
 // Influence of every case weight on the coefficients and on the cumulative baseline subdistribution hazard of sc_fg_fit:
@@ -2162,76 +2378,97 @@ int sc_fg_baseline_influence(int n, int p, const double* entry, const double* ti
   if (!out_time) return 0;                                                 // size query
   if (!beta || !zref || !out_stratum || !out_cumhaz || !infl_beta || !infl_cumhaz) return -1;
   const std::size_t M = static_cast<std::size_t>(*m), NC = cluster ? static_cast<std::size_t>(n_cluster) : N;
-  std::vector<double> Xc(N * P);
-  for (std::size_t j = 0; j < P; ++j) {
-    double s = 0.0;
-    for (std::size_t i = 0; i < N; ++i) s += X[i * P + j];
-    zref[j] = s / static_cast<double>(N);
-    for (std::size_t i = 0; i < N; ++i) Xc[i * P + j] = X[i * P + j] - zref[j];
-  }
-  std::vector<double> Db(NC * P), V(P * P);
-  if (int rc = sc_fg_fit(n, p, entry, time, status, cause, Xc.data(), weights, offset, strata, cens_group, cens_model, p_cens,
-                         Z_cens, p_trunc, Z_trunc, entry_weights, cluster, n_cluster, max_iter, tol, beta, V.data(), nullptr,
-                         nullptr, Db.data(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr))
-    return rc;
-  if (!finite_all(Db.data(), NC * P) || !finite_all(beta, P)) return -4;
-  std::vector<double> b(beta, beta + p);
+  std::vector<double> Db;
   BaselineParts bp;
-  if (cens_model == 1) {
-    const ColumnScale cs = scale_columns(N, P, Xc.data()), cz = scale_columns(N, static_cast<std::size_t>(p_cens), Z_cens);
-    for (std::size_t j = 0; j < P; ++j) b[j] *= cs.s[j];
-    if (entry) {
-      ColumnScale ct;
-      if (p_trunc > 0) ct = scale_columns(N, static_cast<std::size_t>(p_trunc), Z_trunc);
-      FineGrayCovEntry mdl(N, P, static_cast<std::size_t>(p_cens), static_cast<std::size_t>(p_trunc), time, status, entry,
-                           cs.data(Xc.data()), cz.data(Z_cens), p_trunc > 0 ? ct.data(Z_trunc) : nullptr, cause, weights, offset,
-                           max_iter, tol);
-      if (mdl.error()) return mdl.error();
-      mdl.baseline_influence(b, bp);
-    } else {
-      const double* Zs = cz.data(Z_cens);
-      CensCoxFit cf = fit_censoring_cox(N, static_cast<std::size_t>(p_cens), time, status, Zs, weights, cens_group, max_iter, tol);
-      if (cf.fit.var.n != static_cast<std::size_t>(p_cens)) return -4;
-      FineGrayCensCox mdl(N, P, static_cast<std::size_t>(p_cens), time, status, cs.data(Xc.data()), Zs, cause, weights, offset,
-                          strata, cens_group, cf.fit.beta);
-      mdl.baseline_influence(b, cf.infl, bp);
-    }
-    for (std::size_t j = 0; j < bp.time.size(); ++j)
-      for (std::size_t a = 0; a < P; ++a) bp.E[j * P + a] *= cs.s[a];       // means of the unscaled covariates
-  } else {
-    std::size_t ng = 1;
-    if (cens_group) { ng = 0; for (int i = 0; i < n; ++i) ng = std::max(ng, static_cast<std::size_t>(cens_group[i]) + 1); }
-    std::vector<double> D;
-    survcore::fg_ij_influence(N, P, entry, time, status, cause, Xc.data(), weights, offset, strata, cens_group, ng,
-                              entry ? (entry_weights == 1 ? 1 : 0) : 1, b, V.data(), D, nullptr, nullptr, &bp, nthreads);
-    // without delayed entry the sandwich of sc_fg_fit is asymptotic: the exact derivative is used, as for the baseline
-    if (!entry) fg_cluster_var(N, P, D, cluster, n_cluster, nullptr, Db.data());
-  }
+  if (int rc = fg_influence_parts(n, p, entry, time, status, cause, X, weights, offset, strata, cens_group, cens_model, p_cens, Z_cens,
+                                  p_trunc, Z_trunc, entry_weights, cluster, n_cluster, max_iter, tol, beta, zref, Db, bp, nthreads))
+    return rc;
   if (bp.time.size() != M) return -9;
-  std::vector<double> G(NC * M, 0.0);
-  for (std::size_t i = 0; i < N; ++i) {
-    const std::size_t c = cluster ? static_cast<std::size_t>(cluster[i]) : i;
-    for (std::size_t j = 0; j < M; ++j) G[c * M + j] += bp.dH[i * M + j];
+  const std::vector<double> G = fg_influence_cumhaz(N, P, NC, cluster, Db, bp), H = fg_cumhaz(bp);
+  std::copy(G.begin(), G.end(), infl_cumhaz);
+  for (std::size_t j = 0; j < M; ++j) { out_time[j] = bp.time[j]; out_stratum[j] = bp.stratum[j]; out_cumhaz[j] = H[j]; }
+  for (std::size_t k = 0; k < NC * P; ++k) infl_beta[k] = Db[k];
+  return 0;
+} catch (...) { return -9; }
+
+// ---- sc_fg_cif_se --------------------------------------------------------------------------------------------------
+// F1(t | x) = 1 - exp{-H0(t) exp(x'beta)} (Fine & Gray 1999, sec. 5) and its standard error by the infinitesimal jackknife: the influence
+// (1 - F1) exp(x'beta) {dH0(t) + H0(t) x'dbeta} of every case weight (Zhang, Zhang & Fine 2011, Appendix C), as sc_cif_coherent (ADR-036), here
+// only at the times asked for. The norm of dH0 + Db (H0 x) over the clusters is taken after a Householder reduction Db = QR (Golub & Van
+// Loan 2013, sec. 5.2), so that a further row of newdata costs O(p^2) and not O(n p).
+int sc_fg_cif_se(int n, int p, const double* entry, const double* time, const int* status, int cause, const double* X,
+                 const double* weights, const double* offset, const int* strata, const int* cens_group, int cens_model, int p_cens,
+                 const double* Z_cens, int p_trunc, const double* Z_trunc, int entry_weights, const int* cluster, int n_cluster,
+                 int max_iter, double tol, int n_new, const double* Xnew, const double* offset_new, const int* strata_new, int nt,
+                 const double* times, double* out_F, double* out_se, int nthreads) try {
+  if (max_iter < 1 || !(tol > 0.0) || n_cluster < 0 || (cluster && n_cluster < 1) || n_new < 1 || !Xnew || nt < 1 || !times || !out_F || !out_se)
+    return -1;
+  if (int rc = check_fg_args(n, p, entry, time, status, cause, X, weights, offset, strata, cens_group, cens_model, p_cens, Z_cens,
+                             p_trunc, Z_trunc, entry_weights))
+    return rc;
+  if (cluster) for (int i = 0; i < n; ++i) if (cluster[i] < 0 || cluster[i] >= n_cluster) return -2;
+  if (cens_model == 1 && entry && (strata || cens_group)) return -8;
+  const std::size_t N = static_cast<std::size_t>(n), P = static_cast<std::size_t>(p), NN = static_cast<std::size_t>(n_new), Nt = static_cast<std::size_t>(nt),
+                    C = cluster ? static_cast<std::size_t>(n_cluster) : N;
+  if (!finite_all(Xnew, NN * P) || (offset_new && !finite_all(offset_new, NN))) return -2;
+  for (std::size_t j = 0; j < Nt; ++j) if (!(times[j] >= 0.0) || !std::isfinite(times[j])) return -2;
+  if (strata_new) for (std::size_t i = 0; i < NN; ++i) if (strata_new[i] < 0) return -2;
+  bool any = false;
+  for (std::size_t i = 0; i < N; ++i) any = any || (status[i] == cause && (!weights || weights[i] > 0.0));
+  if (!any) return -3;
+  std::vector<double> beta(P), zref(P), Db;
+  BaselineParts bp;
+  bp.report.assign(times, times + Nt);
+  if (int rc = fg_influence_parts(n, p, entry, time, status, cause, X, weights, offset, strata, cens_group, cens_model, p_cens, Z_cens,
+                                  p_trunc, Z_trunc, entry_weights, cluster, n_cluster, max_iter, tol, beta.data(), zref.data(), Db, bp, nthreads))
+    return rc;
+  std::vector<double> G = fg_influence_cumhaz(N, P, C, cluster, Db, bp);
+  const std::vector<double> H = fg_cumhaz(bp);
+  if (!finite_all(G.data(), G.size()) || !finite_all(H.data(), H.size())) return -4;
+  const std::size_t R = bp.R, K = std::min(P, C);
+  for (std::size_t k = 0; k < K; ++k) {                                       // reflections applied to Db and to the columns of G
+    double s = 0.0;
+    for (std::size_t c = k; c < C; ++c) s += Db[c * P + k] * Db[c * P + k];
+    if (!(s > 0.0)) continue;
+    const double alpha = Db[k * P + k] > 0.0 ? -std::sqrt(s) : std::sqrt(s);
+    std::vector<double> u(C - k);
+    for (std::size_t c = k; c < C; ++c) u[c - k] = Db[c * P + k];
+    u[0] -= alpha;
+    const double h = s - alpha * Db[k * P + k];                               // u'u / 2
+    auto reflect = [&](std::vector<double>& A, std::size_t q, std::size_t from) {
+      std::vector<double> d(q, 0.0);
+      for (std::size_t c = k; c < C; ++c) for (std::size_t a = from; a < q; ++a) d[a] += u[c - k] * A[c * q + a];
+      for (std::size_t c = k; c < C; ++c) for (std::size_t a = from; a < q; ++a) A[c * q + a] -= u[c - k] / h * d[a];
+    };
+    reflect(Db, P, k);
+    reflect(G, R, 0);
   }
-  for (std::size_t c = 0; c < NC; ++c) {
-    double run = 0.0;
-    for (std::size_t j = 0; j < M; ++j) {
-      if (j == 0 || bp.stratum[j] != bp.stratum[j - 1]) run = 0.0;
-      double v = G[c * M + j];
-      for (std::size_t a = 0; a < P; ++a) v -= bp.dl[j] * bp.E[j * P + a] * Db[c * P + a];
-      run += v;
-      infl_cumhaz[c * M + j] = run;
+  std::vector<double> rest(R, 0.0);                                          // squared length of dH0 outside the space of Db
+  for (std::size_t c = K; c < C; ++c) for (std::size_t j = 0; j < R; ++j) rest[j] += G[c * R + j] * G[c * R + j];
+  std::vector<double> xc(P);
+  for (std::size_t i = 0; i < NN; ++i) {
+    const int s = strata_new ? strata_new[i] : 0;
+    double eta = offset_new ? offset_new[i] : 0.0;
+    for (std::size_t a = 0; a < P; ++a) { xc[a] = Xnew[i * P + a] - zref[a]; eta += xc[a] * beta[a]; }
+    const std::size_t lo = static_cast<std::size_t>(std::lower_bound(bp.stratum.begin(), bp.stratum.end(), s) - bp.stratum.begin());
+    const std::size_t hi = static_cast<std::size_t>(std::upper_bound(bp.stratum.begin(), bp.stratum.end(), s) - bp.stratum.begin());
+    for (std::size_t jt = 0; jt < Nt; ++jt) {
+      const std::size_t e = static_cast<std::size_t>(std::upper_bound(bp.time.begin() + static_cast<std::ptrdiff_t>(lo), bp.time.begin() + static_cast<std::ptrdiff_t>(hi),
+                                                                      times[jt]) - bp.time.begin());
+      out_F[i * Nt + jt] = out_se[i * Nt + jt] = 0.0;
+      if (e == lo) continue;                                                  // before the first event of the stratum
+      const std::size_t col = static_cast<std::size_t>(bp.col[e - 1]);
+      const double r = std::exp(eta), h0 = H[e - 1];
+      double v = rest[col];
+      for (std::size_t k = 0; k < K; ++k) {
+        double d = G[k * R + col];
+        for (std::size_t a = k; a < P; ++a) d += Db[k * P + a] * h0 * xc[a];
+        v += d * d;
+      }
+      out_F[i * Nt + jt] = -std::expm1(-h0 * r);
+      out_se[i * Nt + jt] = std::exp(-h0 * r) * r * std::sqrt(v);
     }
   }
-  double H = 0.0;
-  for (std::size_t j = 0; j < M; ++j) {
-    if (j == 0 || bp.stratum[j] != bp.stratum[j - 1]) H = 0.0;
-    H += bp.dl[j];
-    out_time[j] = bp.time[j];
-    out_stratum[j] = bp.stratum[j];
-    out_cumhaz[j] = H;
-  }
-  for (std::size_t k = 0; k < NC * P; ++k) infl_beta[k] = Db[k];
   return 0;
 } catch (...) { return -9; }
 
@@ -2412,7 +2649,7 @@ int sc_cif_coherent(int K, int n_cl, const int* m, const int* p, const double* t
       while (lo < mk && stratum[om[k] + lo] != s) ++lo;
       std::size_t hi = lo;
       while (hi < mk && stratum[om[k] + hi] == s) ++hi;
-      if (lo == hi) return -2;                                              // unknown stratum
+      if (s < 0) return -2;                                                 // lo == hi: no event of the cause in the stratum, a baseline of zero
       std::vector<std::size_t> idx(T, mk);
       std::size_t j = lo;
       for (std::size_t t = 0; t < T; ++t) {
@@ -2490,8 +2727,9 @@ int sc_binreg_fit(int n, int p, const double* time, const int* status, int cause
     if (cens_group && cens_group[i] < 0) return -2;
     if (cluster && (cluster[i] < 0 || cluster[i] >= n_cluster)) return -2;
   }
-  const ColumnScale cs = scale_columns(N, P, X), cz = scale_columns(N, PC, Z_cens);
-  const double* Xs = cs.data(X);
+  const DesignScale ds = condition_design(N, P, X);
+  const ColumnScale cz = centre_columns(N, PC, Z_cens);
+  const double* Xs = ds.data(X);
   const double* Zs = PC > 0 ? cz.data(Z_cens) : nullptr;
   std::vector<double> gamma(PC, 0.0);
   CensCoxFit cf;
@@ -2505,7 +2743,7 @@ int sc_binreg_fit(int n, int p, const double* time, const int* status, int cause
   FitResult r = newton_fit(mdl, std::vector<double>(P, 0.0), max_iter, tol);
   flag_monotone(r, n, p, Xs);
   export_fit(r, P, static_cast<int>(mdl.n_events()), beta, nullptr, info);
-  coef_from_scaled(cs, 0, beta);
+  design_from_scaled(ds, beta);
   if (cens_beta && PC > 0) { for (std::size_t a = 0; a < PC; ++a) cens_beta[a] = cf.fit.beta[a]; coef_from_scaled(cz, 0, cens_beta); }
   if (cens_var && PC > 0) {
     for (std::size_t a = 0; a < PC; ++a) for (std::size_t b = 0; b < PC; ++b) cens_var[a * PC + b] = cf.fit.var(a, b);
@@ -2514,24 +2752,28 @@ int sc_binreg_fit(int n, int p, const double* time, const int* status, int cause
   if (ipcw) for (std::size_t i = 0; i < N; ++i) ipcw[i] = mdl.ipcw()[i];
   const std::size_t nc = cluster ? static_cast<std::size_t>(n_cluster) : N;
   if (var_robust || var_analytic || infl) {
-    Mat L = mdl.observed_info(r.beta);
+    Mat L;
+    std::vector<double> sc, gv;
+    mdl.pieces(r.beta, L, sc, gv);
     if (r.converged && cholesky(L)) {
       Mat V = chol_inverse(L);
       std::vector<double> res;
       if (var_robust) {
-        mdl.score_residuals(r.beta, false, nullptr, res);
+        mdl.score_residuals(sc, gv, false, nullptr, res);
         survcore::sandwich(N, P, res.data(), cluster, static_cast<std::size_t>(n_cluster), V.a.data(), var_robust);
-        var_from_scaled(cs, 0, P, var_robust);
+        design_var_from_scaled(ds, P, var_robust);
       }
       if (var_analytic || infl) {
-        mdl.score_residuals(r.beta, true, PC > 0 ? &cf.infl : nullptr, res);   // eta_i + psi_i
+        mdl.score_residuals(sc, gv, true, PC > 0 ? &cf.infl : nullptr, res);   // eta_i + psi_i
         std::vector<double> D(N * P, 0.0);
-        for (std::size_t i = 0; i < N; ++i)
+        for (std::size_t i = 0; i < N; ++i) {
           for (std::size_t a = 0; a < P; ++a) {
             double t = 0.0;
             for (std::size_t b = 0; b < P; ++b) t += V(a, b) * res[i * P + b];
-            D[i * P + a] = t / cs.s[a];
+            D[i * P + a] = t;
           }
+          design_from_scaled(ds, &D[i * P]);
+        }
         fg_cluster_var(N, P, D, cluster, n_cluster, var_analytic, infl);
       }
     } else {
@@ -2557,7 +2799,7 @@ int sc_binreg_fit(int n, int p, const double* time, const int* status, int cause
 // (fg_cov_entry.hpp).
 namespace {
 using survcore::Mat;
-int psh_finish(std::size_t P, const std::vector<double>& U, const std::vector<double>& info, const std::vector<double>& omega,
+int psh_finish(std::size_t P, const survcore::ColumnScale& cs, const std::vector<double>& U, const std::vector<double>& info, const std::vector<double>& omega,
                const int* term_of, int nterm, double* chi_col, double* p_col, double* chi_term, double* df_term, double* p_term,
                double* chi_glob, double* p_glob) {
   const std::size_t Q = 2 * P;
@@ -2566,7 +2808,7 @@ int psh_finish(std::size_t P, const std::vector<double>& U, const std::vector<do
   for (std::size_t a = 0; a < P; ++a)
     for (std::size_t b = 0; b < P; ++b) { Ibb[a * P + b] = info[a * Q + b]; Mt[a * P + b] = info[a * Q + P + b]; }
   if (!survcore::lu_solve(P, Ibb, Mt, P)) return -4;
-  std::vector<double> L(P * Q, 0.0), LO(P * Q, 0.0), A(P * P, 0.0);
+  std::vector<double> L(P * Q, 0.0), LO(P * Q, 0.0), A(P * P, 0.0), size(P, 0.0);   // size: the sum of the absolute terms of a variance
   for (std::size_t a = 0; a < P; ++a) {
     for (std::size_t b = 0; b < P; ++b) L[a * Q + b] = -Mt[b * P + a];
     L[a * Q + P + a] = 1.0;
@@ -2583,9 +2825,31 @@ int psh_finish(std::size_t P, const std::vector<double>& U, const std::vector<do
       for (std::size_t c = 0; c < Q; ++c) s += LO[a * Q + c] * L[b * Q + c];
       A[a * P + b] = s;
     }
+  for (std::size_t a = 0; a < P; ++a)
+    for (std::size_t c = 0; c < Q; ++c) for (std::size_t d = 0; d < Q; ++d) size[a] += std::fabs(L[a * Q + c] * omega[c * Q + d] * L[a * Q + d]);
+  std::vector<double> S;                                 // nearly collinear covariates: U and A belong to orthogonal columns with the same span (scaling.hpp)
+  if (cs.any) {
+    S.assign(P * P, 0.0);
+    for (std::size_t a = 0; a < P; ++a) for (std::size_t b = 0; b < P; ++b)
+      for (std::size_t c = 0; c < Q; ++c) for (std::size_t d = 0; d < Q; ++d) S[a * P + b] += std::fabs(L[a * Q + c] * omega[c * Q + d] * L[b * Q + d]);
+  }
   auto quad = [&](const std::vector<std::size_t>& J) {
     const std::size_t k = J.size();
+    if (cs.any) {
+      const std::vector<double> T = survcore::span_basis(cs, J), B = survcore::span_form(P, k, T, A), Z = survcore::span_form(P, k, T, S, true);
+      std::vector<double> v(k, 0.0);
+      for (std::size_t c = 0; c < k; ++c) {
+        if (!(B[c * k + c] > 1e-10 * Z[c * k + c])) return std::numeric_limits<double>::quiet_NaN();
+        for (std::size_t a = 0; a < P; ++a) v[c] += T[a * k + c] * U[P + a];
+      }
+      std::vector<double> y = v;
+      if (!survcore::lu_solve(k, B, y, 1)) return std::numeric_limits<double>::quiet_NaN();
+      double s = 0.0;
+      for (std::size_t c = 0; c < k; ++c) s += v[c] * y[c];
+      return s;
+    }
     std::vector<double> AJ(k * k), u(k);
+    for (std::size_t a : J) if (!(A[a * P + a] > 1e-10 * size[a])) return std::numeric_limits<double>::quiet_NaN();   // only rounding: nothing to test
     for (std::size_t a = 0; a < k; ++a) { u[a] = U[P + J[a]]; for (std::size_t b = 0; b < k; ++b) AJ[a * k + b] = A[J[a] * P + J[b]]; }
     std::vector<double> x = u;
     if (!survcore::lu_solve(k, AJ, x, 1)) return std::numeric_limits<double>::quiet_NaN();
@@ -2630,6 +2894,16 @@ int psh_transform(int transform, const std::vector<double>& et, std::size_t n, c
   return 0;
 }
 
+// g less its mean over the event times. The test does not depend on the origin of g, because the score of beta is 0 at the estimate; with g far from 0 the
+// variance of the score of theta would be the small difference of large terms.
+std::vector<double> psh_centred(const std::vector<double>& g) {
+  double m = 0.0;
+  for (double v : g) m += v / static_cast<double>(g.size());
+  std::vector<double> out(g);
+  for (double& v : out) v -= m;
+  return out;
+}
+
 std::vector<std::vector<double>> psh_per_stratum(const std::vector<std::vector<double>>& st, const std::vector<double>& et,
                                                  const std::vector<double>& gj) {
   std::vector<std::vector<double>> out(st.size());
@@ -2656,7 +2930,21 @@ int sc_fg_psh_test(int n, int p, const double* entry, const double* time, const 
   for (int a = 0; a < p; ++a) if (term_of[a] < 0 || term_of[a] >= nterm || !std::isfinite(beta[a])) return -1;
   if (cluster) for (int i = 0; i < n; ++i) if (cluster[i] < 0 || cluster[i] >= n_cluster) return -2;
   const std::size_t P = static_cast<std::size_t>(p), N = static_cast<std::size_t>(n), Q = 2 * P;
-  const std::vector<double> b(beta, beta + p);
+  std::vector<double> b(beta, beta + p);
+  // residuals, covariances and their derivatives do not depend on the origin of the covariates: computed with centred columns
+  std::vector<double> Xc(X, X + N * P);
+  for (std::size_t a = 0; a < P; ++a) {
+    long double m = 0.0L;
+    for (std::size_t i = 0; i < N; ++i) m += X[i * P + a];
+    const double c = static_cast<double>(m / static_cast<long double>(N));
+    for (std::size_t i = 0; i < N; ++i) Xc[i * P + a] -= c;
+  }
+  X = Xc.data();
+  // nearly collinear columns are replaced by orthogonal ones (scaling.hpp): the tests of the columns, terms and of all do not change, their rounding error does
+  const ColumnScale cs = orthogonal_columns(N, P, X);
+  if (cs.any) { X = cs.X.data(); coef_to_scaled(cs, 0, b.data()); }
+  beta = b.data();
+  auto one_value = [](const std::vector<double>& v) { return *std::max_element(v.begin(), v.end()) == *std::min_element(v.begin(), v.end()); };
   const bool plain = !entry && !weights && !offset && !strata && !cens_group && cens_model == 0 && !cluster;
   if (plain) {                                         // the model of the source (Fine & Gray 1999 without modifiers)
     survcore::FineGrayModel m(N, P, time, status, X, cause);
@@ -2665,6 +2953,9 @@ int sc_fg_psh_test(int n, int p, const double* entry, const double* time, const 
     if (ne == 0) return -4;
     std::vector<double> gj;
     if (int rc = psh_transform(transform, et, N, time, nullptr, transform == 3 ? m.km_transform() : std::vector<double>(), gj)) return rc;
+    if (one_value(gj)) return -3;
+    const std::vector<double> shown = gj;
+    gj = psh_centred(gj);
     std::vector<double> Ut, res;
     std::vector<std::size_t> rw;
     Mat info, omega;
@@ -2672,29 +2963,31 @@ int sc_fg_psh_test(int n, int p, const double* entry, const double* time, const 
     std::vector<double> U(Q, 0.0), I(Q * Q), O(Q * Q);
     for (std::size_t a = 0; a < P; ++a) U[P + a] = Ut[a];
     for (std::size_t a = 0; a < Q; ++a) for (std::size_t c = 0; c < Q; ++c) { I[a * Q + c] = info(a, c); O[a * Q + c] = omega(a, c); }
-    if (int rc = psh_finish(P, U, I, O, term_of, nterm, chi_col, p_col, chi_term, df_term, p_term, chi_glob, p_glob)) return rc;
+    if (int rc = psh_finish(P, cs, U, I, O, term_of, nterm, chi_col, p_col, chi_term, df_term, p_term, chi_glob, p_glob)) return rc;
     *nd = static_cast<int>(rw.size());
     for (std::size_t q = 0; q < rw.size(); ++q) {
       rows[q] = static_cast<int>(rw[q]);
       ev_time[q] = time[rw[q]];
-      g[q] = gj[static_cast<std::size_t>(std::lower_bound(et.begin(), et.end(), time[rw[q]]) - et.begin())];
+      g[q] = shown[static_cast<std::size_t>(std::lower_bound(et.begin(), et.end(), time[rw[q]]) - et.begin())];
       for (std::size_t a = 0; a < P; ++a) resid[q * P + a] = res[q * P + a];
+      residuals_from_scaled(cs, resid + q * P);
     }
     return 0;
   }
   // ---- with modifiers (ADR-025): the weighted rows of the fit and the derivatives of the extended score ----
   const std::size_t PC = static_cast<std::size_t>(p_cens), PT = static_cast<std::size_t>(p_trunc);
   survcore::FGRows rows_fit;
+  std::unique_ptr<survcore::FineGrayEntryScan> direct, pooled;                 // without a censoring model: no rows; pooled: without strata
   std::unique_ptr<survcore::FineGrayScan> scan;
   std::unique_ptr<survcore::FineGrayCensCox> ccox;
   std::unique_ptr<survcore::FineGrayCovEntry> centry;
   survcore::CensCoxFit cf;
   ColumnScale cz, ct;
   if (cens_model == 1) {
-    cz = scale_columns(N, PC, Z_cens);
+    cz = centre_columns(N, PC, Z_cens);
     if (entry) {
       if (strata || cens_group) return -8;
-      if (PT > 0) ct = scale_columns(N, PT, Z_trunc);
+      if (PT > 0) ct = centre_columns(N, PT, Z_trunc);
       centry.reset(new survcore::FineGrayCovEntry(N, P, PC, PT, time, status, entry, X, cz.data(Z_cens), PT > 0 ? ct.data(Z_trunc) : nullptr,
                                                   cause, weights, offset, max_iter, tol));
       if (centry->error()) return centry->error();
@@ -2707,19 +3000,27 @@ int sc_fg_psh_test(int n, int p, const double* entry, const double* time, const 
       ccox->expand(rows_fit);
     }
   } else {
-    FgData d = fg_data(n, p, entry, time, status, cause, X, weights, offset, strata, cens_group, entry_weights);
-    rows_fit = std::move(d.r);
+    // without entry the Geskus weights are the Fine & Gray (1999) weights; the kind of the weights only matters with entry
+    const int kind = entry ? (entry_weights == 1 ? 1 : 0) : 1;
+    direct.reset(new survcore::FineGrayEntryScan(N, P, entry, time, status, X, cause, weights, offset, strata, cens_group, kind));
+    if (transform == 3) pooled.reset(new survcore::FineGrayEntryScan(N, 0, entry, time, status, X, cause, weights, nullptr, nullptr, cens_group, kind));
     if (!entry) scan.reset(new survcore::FineGrayScan(N, P, time, status, X, cause, weights, offset, strata, cens_group));
   }
   survcore::PshSums S;
-  survcore::psh_sums(rows_fit, N, P, X, offset, strata, beta, std::vector<double>(), S);
+  auto sums = [&](const std::vector<double>& at) {
+    if (direct) direct->psh(beta, at, S); else survcore::psh_sums(rows_fit, N, P, X, offset, strata, beta, at, S);
+  };
+  sums(std::vector<double>());
   const std::size_t ne = S.et.size();
   if (ne == 0) return -4;
   std::vector<double> gj;
-  if (int rc = psh_transform(transform, S.et, N, time, weights, transform == 3 ? survcore::psh_km(rows_fit, S.et) : std::vector<double>(), gj))
+  if (int rc = psh_transform(transform, S.et, N, time, weights, transform != 3 ? std::vector<double>() : pooled ? pooled->km() : survcore::psh_km(rows_fit, S.et), gj))
     return rc;
-  survcore::psh_sums(rows_fit, N, P, X, offset, strata, beta, gj, S);
   for (double v : gj) if (!std::isfinite(v)) return -4;
+  if (one_value(gj)) return -3;
+  const std::vector<double> shown = gj;
+  gj = psh_centred(gj);
+  sums(gj);
   // derivatives of the extended score (n x 2p) in the case weights
   std::vector<double> D;
   if (scan) {
@@ -2760,15 +3061,16 @@ int sc_fg_psh_test(int n, int p, const double* entry, const double* time, const 
     for (std::size_t a = 0; a < Q; ++a)
       for (std::size_t bb = 0; bb <= a; ++bb) O[a * Q + bb] += C[c * Q + a] * C[c * Q + bb];
   for (std::size_t a = 0; a < Q; ++a) for (std::size_t bb = a + 1; bb < Q; ++bb) O[a * Q + bb] = O[bb * Q + a];
-  if (int rc = psh_finish(P, S.U, S.info, O, term_of, nterm, chi_col, p_col, chi_term, df_term, p_term, chi_glob, p_glob)) return rc;
+  if (int rc = psh_finish(P, cs, S.U, S.info, O, term_of, nterm, chi_col, p_col, chi_term, df_term, p_term, chi_glob, p_glob)) return rc;
   const std::size_t ndv = S.ev_id.size();
   if (ndv > N) return -4;
   *nd = static_cast<int>(ndv);
   for (std::size_t q = 0; q < ndv; ++q) {
     rows[q] = S.ev_id[q];
     ev_time[q] = S.ev_time[q];
-    g[q] = gj[S.ev_slot[q]];
+    g[q] = shown[S.ev_slot[q]];
     for (std::size_t a = 0; a < P; ++a) resid[q * P + a] = S.ev_res[q * P + a];
+    residuals_from_scaled(cs, resid + q * P);
   }
   return 0;
 } catch (...) { return -9; }
@@ -2812,7 +3114,7 @@ int check_constrainedK(int n, int p, const double* time, const int* cause, const
 // Covariates of the time distributions G_k (sc_constrainedK_fit_cov). wuse, vuse: (K - 1) x nw and
 // (K - 1) x nv flags (row k - 2 for cause k) of the columns of W and V used for cause k.
 int make_cond_cov(int n_rows, int K, int nw, const double* W, const int* wuse, int nv, const double* V, const int* vuse,
-                  CondCovariates& cov) {
+                  CondCovariates& cov, bool missing_ok = false) {   // missing_ok: rows to predict for; their incidence is then missing
   if (nw < 0 || nv < 0 || K < 2) return -1;
   const std::size_t Kc = static_cast<std::size_t>(K - 1);
   cov = CondCovariates();
@@ -2820,7 +3122,7 @@ int make_cond_cov(int n_rows, int K, int nw, const double* W, const int* wuse, i
   cov.vcol.assign(Kc, {});
   if (nw > 0) {
     if (!W || !wuse) return -1;
-    if (!finite_all(W, static_cast<std::size_t>(n_rows) * nw)) return -2;
+    if (!missing_ok && !finite_all(W, static_cast<std::size_t>(n_rows) * nw)) return -2;
     cov.W = W; cov.nw = static_cast<std::size_t>(nw);
     for (std::size_t k = 0; k < Kc; ++k)
       for (int j = 0; j < nw; ++j) {
@@ -2831,7 +3133,7 @@ int make_cond_cov(int n_rows, int K, int nw, const double* W, const int* wuse, i
   }
   if (nv > 0) {
     if (!V || !vuse) return -1;
-    if (!finite_all(V, static_cast<std::size_t>(n_rows) * nv)) return -2;
+    if (!missing_ok && !finite_all(V, static_cast<std::size_t>(n_rows) * nv)) return -2;
     cov.V = V; cov.nv = static_cast<std::size_t>(nv);
     for (std::size_t k = 0; k < Kc; ++k)
       for (int j = 0; j < nv; ++j) {
@@ -2894,11 +3196,14 @@ int sc_constrainedK_fit2(int n, int p, const double* entry, const double* time, 
     if (cov.W) { centre(cov.W, cov.nw, mw, Wc); cov.W = Wc.data(); }
     if (cov.V) { centre(cov.V, cov.nv, mv, Vc); cov.V = Vc.data(); }
   }
-  ConstrainedKModel m(n, time, cause, X, s, K, fam, cov);
+  std::vector<std::size_t> shares;                       // intercepts gamma_k of the shares, k = 3..K, each before its p coefficients
+  for (int k = 3; k <= K; ++k) shares.push_back(s.nparam() + 2 * static_cast<std::size_t>(K - 1) + static_cast<std::size_t>(k - 3) * (static_cast<std::size_t>(p) + 1));
+  DirectCentre dc(s, static_cast<std::size_t>(n), X, nullptr, shares);       // covariates far from zero (direct_centre.hpp)
+  ConstrainedKModel m(n, time, cause, dc.X(), s, K, fam, cov);
   if (entry || weights) m.set_modifiers(entry, weights, nullptr, nullptr);
   const std::size_t P = m.nparam();
   std::vector<double> st;
-  if (init) { if (!finite_all(init, P)) return -2; st.assign(init, init + P); }   // start values on the scale of W and V
+  if (init) { if (!finite_all(init, P)) return -2; st.assign(init, init + P); dc.to_centred(st); }   // start values on the scale of W and V
   FitResult f = constrainedK_fit(m, n, time, cause, fam, init ? &st : nullptr, max_iter, tol);
   const bool has_var = f.var.n == P && !(f.flags & FIT_NONFINITE);
   std::vector<double> VR;
@@ -2927,6 +3232,7 @@ int sc_constrainedK_fit2(int n, int p, const double* entry, const double* time, 
   }
   export_fit(f, P, ne, theta, var_model, info);
   if (var_robust) for (std::size_t j = 0; j < P * P; ++j) var_robust[j] = VR[j];
+  uncentre(dc, P, theta, has_var ? var_model : nullptr, has_var ? var_robust : nullptr, nullptr);
   return 0;
 } catch (...) { return -9; }
 
@@ -2934,18 +3240,18 @@ int sc_constrainedK_fit_cov(int n, int p, const double* time, const int* cause, 
                             int alpha_free, double alpha_value, int baseline, const int* family,
                             int nw, const double* W, const int* wuse, int nv, const double* V, const int* vuse,
                             const double* init, int max_iter, double tol,
-                            double* theta, double* var, sc_fit_info* info) {
+                            double* theta, double* var, sc_fit_info* info) try {
   return sc_constrainedK_fit2(n, p, nullptr, time, cause, X, K, nullptr, alpha_free, alpha_value, baseline, family, nw, W, wuse,
                               nv, V, vuse, nullptr, 0, init, max_iter, tol, theta, var, nullptr, info);
-}
+} catch (...) { return -9; }
 
 int sc_constrainedK_fit(int n, int p, const double* time, const int* cause, const double* X, int K,
                         int alpha_free, double alpha_value, int baseline, const int* family,
                         const double* init, int max_iter, double tol,
-                        double* theta, double* var, sc_fit_info* info) {
+                        double* theta, double* var, sc_fit_info* info) try {
   return sc_constrainedK_fit_cov(n, p, time, cause, X, K, alpha_free, alpha_value, baseline, family, 0, nullptr, nullptr,
                                  0, nullptr, nullptr, init, max_iter, tol, theta, var, info);
-}
+} catch (...) { return -9; }
 
 int sc_constrainedK_eval_cov(int n, int p, const double* time, const int* cause, const double* X, int K,
                              int alpha_free, double alpha_value, int baseline, const int* family,
@@ -2966,10 +3272,10 @@ int sc_constrainedK_eval_cov(int n, int p, const double* time, const int* cause,
 
 int sc_constrainedK_eval(int n, int p, const double* time, const int* cause, const double* X, int K,
                          int alpha_free, double alpha_value, int baseline, const int* family,
-                         const double* theta, double* loglik, double* grad, double* info_matrix) {
+                         const double* theta, double* loglik, double* grad, double* info_matrix) try {
   return sc_constrainedK_eval_cov(n, p, time, cause, X, K, alpha_free, alpha_value, baseline, family, 0, nullptr, nullptr,
                                   0, nullptr, nullptr, theta, loglik, grad, info_matrix);
-}
+} catch (...) { return -9; }
 
 int sc_constrainedK_predict_cov(int p, int K, int alpha_free, double alpha_value, int baseline, const int* family,
                                 int nw, const int* wuse, int nv, const int* vuse,
@@ -2982,7 +3288,7 @@ int sc_constrainedK_predict_cov(int p, int K, int alpha_free, double alpha_value
   for (int j = 0; j < K - 1; ++j) if (family[j] < 0 || family[j] >= COND_COUNT) return -1;
   if (out_se && !var) return -1;
   CondCovariates cov;
-  if (int rc = make_cond_cov(n_new, K, nw, Wnew, wuse, nv, Vnew, vuse, cov)) return rc;
+  if (int rc = make_cond_cov(n_new, K, nw, Wnew, wuse, nv, Vnew, vuse, cov, true)) return rc;
   std::vector<double> dummy_t(1, 0.0); std::vector<int> dummy_c(1, 0);
   ConstrainedKModel m(0, dummy_t.data(), dummy_c.data(), Xnew, s, K, std::vector<int>(family, family + (K - 1)), cov);
   const std::size_t P = m.nparam();
@@ -3025,10 +3331,10 @@ int sc_constrainedK_predict_cov(int p, int K, int alpha_free, double alpha_value
 
 int sc_constrainedK_predict(int p, int K, int alpha_free, double alpha_value, int baseline, const int* family,
                             const double* theta, const double* var, int k, int average, int n_new, const double* Xnew,
-                            int nt, const double* times, double* out_cif, double* out_se) {
+                            int nt, const double* times, double* out_cif, double* out_se) try {
   return sc_constrainedK_predict_cov(p, K, alpha_free, alpha_value, baseline, family, 0, nullptr, 0, nullptr, theta, var, k,
                                      average, n_new, Xnew, nullptr, nullptr, nt, times, out_cif, out_se);
-}
+} catch (...) { return -9; }
 
 int sc_subdist_fit(int n, int p, const double* time, const int* cause, const double* X, int interest,
                    int alpha_free, double alpha_value, int baseline, int n_knots, const double* knots, int grid,
@@ -3094,14 +3400,16 @@ int sc_constrained_fit(int n, int p, const double* time, const int* cause, const
   if (int rc = one_spec(p, alpha_free, alpha_value, baseline, 0, nullptr, s)) return rc;
   if (int rc = check_constrained(n, p, time, cause, X, family, s)) return rc;
   if (!theta) return -1;
-  ConstrainedCIFModel m(n, time, cause, X, s, family);
+  DirectCentre dc(s, static_cast<std::size_t>(n), X, nullptr);       // covariates far from zero (direct_centre.hpp)
+  ConstrainedCIFModel m(n, time, cause, dc.X(), s, family);
   const std::size_t P = m.nparam();
   std::vector<double> st;
-  if (init) { if (!finite_all(init, P)) return -2; st.assign(init, init + P); }
+  if (init) { if (!finite_all(init, P)) return -2; st.assign(init, init + P); dc.to_centred(st); }
   const FitResult f = constrained_fit(m, n, time, cause, init ? &st : nullptr, max_iter, tol);
   int ne = 0;
   for (int i = 0; i < n; ++i) ne += cause[i] != 0;
   export_fit(f, P, ne, theta, var, info);
+  uncentre(dc, P, theta, var, nullptr, nullptr);
   return 0;
 } catch (...) { return -9; }
 
@@ -3201,11 +3509,14 @@ bool cif_once(int model, int n, int p, const double* time, const int* cause, con
     }
     std::vector<double> bt(n), bh(n);
     int m = 0;
-    if (sc_finegray_baseline(n, p, time, cause, X, interest, beta.data(), nullptr, bt.data(), bh.data(), &m) != 0) return false;
+    std::vector<double> zref(p, 0.0);               // baseline at the column means: at 0 it can overflow for a covariate far from 0
+    for (int i = 0; i < n; ++i) for (int j = 0; j < p; ++j) zref[j] += X[static_cast<std::size_t>(i) * p + j] / n;
+    if (sc_finegray_baseline(n, p, time, cause, X, interest, beta.data(), zref.data(), bt.data(), bh.data(), &m) != 0) return false;
     bt.resize(m); bh.resize(m);
     for (int i = 0; i < n_new; ++i) {
       double lp = 0.0;
-      for (int j = 0; j < p; ++j) lp += Xnew[static_cast<std::size_t>(i) * p + j] * beta[j];
+      for (int j = 0; j < p; ++j) lp += (Xnew[static_cast<std::size_t>(i) * p + j] - zref[j]) * beta[j];
+      survcore::limit_predictors(1, &lp);
       const double r = std::exp(lp);
       for (int t = 0; t < nt; ++t) {
         const double F = -std::expm1(-step_at(bt, bh, times[t]) * r);
@@ -3233,7 +3544,6 @@ bool cif_once(int model, int n, int p, const double* time, const int* cause, con
         if (average) out[t] += F / n_new; else out[static_cast<std::size_t>(i) * nt + t] = F;
       }
   }
-  for (double vv : out) if (!std::isfinite(vv)) return false;
   return true;
 }
 }  // namespace
@@ -3242,10 +3552,10 @@ extern "C" {
 
 int sc_directcif_predict_mean(int p, int K, const int* alpha_free, const double* alpha_value, const int* baseline,
                               const int* n_knots, const double* knots, const double* theta, const double* var, int k,
-                              int n_new, const double* Xnew, int nt, const double* times, double* out_cif, double* out_se) {
+                              int n_new, const double* Xnew, int nt, const double* times, double* out_cif, double* out_se) try {
   return sc_directcif_predict2(p, K, alpha_free, alpha_value, baseline, n_knots, knots, 0, nullptr, theta, var, k, n_new, Xnew,
                                nullptr, nullptr, nt, times, 1, out_cif, out_se);
-}
+} catch (...) { return -9; }
 
 // ---- model-based restricted mean time lost of the direct models (direct_rmtl.hpp: Conner & Trinquart 2021, sec. 2 and
 // Appendix 1, RMTL_k(tau) = int_0^tau F_k; delta method of Jeong & Fine 2007, eq. (5.1)) ----
@@ -3300,7 +3610,7 @@ int sc_constrainedK_rmtl_cov(int p, int K, int alpha_free, double alpha_value, i
   if (average != 0 && average != 1) return -1;
   if (out_se && !var) return -1;
   CondCovariates cov;
-  if (int rc = make_cond_cov(n_new, K, nw, Wnew, wuse, nv, Vnew, vuse, cov)) return rc;
+  if (int rc = make_cond_cov(n_new, K, nw, Wnew, wuse, nv, Vnew, vuse, cov, true)) return rc;
   std::vector<double> dummy_t(1, 0.0); std::vector<int> dummy_c(1, 0);
   ConstrainedKModel m(0, dummy_t.data(), dummy_c.data(), Xnew, s, K, std::vector<int>(family, family + (K - 1)), cov);
   const std::size_t P = m.nparam();
@@ -3393,6 +3703,7 @@ int sc_cif_bootstrap(int model, int n, int p, const double* time, const int* cau
     if (!cif_once(model, n, pe, tb.data(), cb.data(), Xb.data(), offset ? ob.data() : nullptr, offset_cause ? ocb.data() : nullptr, K,
                   interest, ties, product_limit, adjust, n_new, Xnu, offset_new, offset_cause_new, average, nt, times, rep))
       continue;
+    if (!std::all_of(rep.begin(), rep.end(), [](double v) { return std::isfinite(v); })) continue;
     ++ok;
     for (std::size_t j = 0; j < cells; ++j) draws[j].push_back(rep[j]);
   }

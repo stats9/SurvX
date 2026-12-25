@@ -17,6 +17,7 @@
 #include <vector>
 #include "linalg.hpp"
 #include "special.hpp"
+#include "sorting.hpp"
 
 namespace survcore {
 
@@ -37,20 +38,28 @@ inline std::vector<std::vector<std::size_t>> strata_orders(const std::vector<dou
   for (std::size_t i = 0; i < time.size(); ++i) by[strata ? strata[i] : 0].push_back(i);
   std::vector<std::vector<std::size_t>> out;
   for (auto& kv : by) {
-    std::stable_sort(kv.second.begin(), kv.second.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
+    stable_order(kv.second, time);
     out.push_back(std::move(kv.second));
   }
   return out;
 }
 
 inline void finish_ksample(KSampleResult& r, int K) {
-  // Quadratic form on the first K-1 scores (they sum to zero).
-  const std::size_t q = static_cast<std::size_t>(K - 1);
-  Mat V(q);
-  for (std::size_t a = 0; a < q; ++a) for (std::size_t b = 0; b < q; ++b) V(a, b) = r.var(a, b);
-  std::vector<double> z(r.score.begin(), r.score.begin() + q), u = z;
+  // A group whose score has variance zero (nobody of it is at risk at an event time together with another group) carries no
+  // information: it is left out and the degrees of freedom are those of the other groups, as in survival::survdiff, which leaves out
+  // the groups without expected events. Quadratic form on all but the last of the groups kept (the scores sum to zero).
+  std::vector<std::size_t> keep;
+  for (std::size_t a = 0; a < static_cast<std::size_t>(K); ++a) if (r.var(a, a) > 0.0) keep.push_back(a);
   r.df = K - 1;
-  if (q == 0 || !cholesky(V)) return;
+  if (keep.size() < 2) return;
+  const std::size_t q = keep.size() - 1;
+  Mat V(q);
+  for (std::size_t a = 0; a < q; ++a) for (std::size_t b = 0; b < q; ++b) V(a, b) = r.var(keep[a], keep[b]);
+  std::vector<double> z(q);
+  for (std::size_t a = 0; a < q; ++a) z[a] = r.score[keep[a]];
+  std::vector<double> u = z;
+  r.df = static_cast<int>(q);
+  if (!cholesky(V)) return;
   chol_solve(V, u);
   double x = 0.0;
   for (std::size_t a = 0; a < q; ++a) x += z[a] * u[a];

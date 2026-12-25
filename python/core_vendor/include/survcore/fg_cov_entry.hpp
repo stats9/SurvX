@@ -227,7 +227,13 @@ class FineGrayCovEntry {
           rkc_[j * n + i] = (entry[i] < cj[j] && cj[j] <= time[i]) ? 1 : 0;
         }
       cox_c_.reset(new DenseCox(n, pc, J, Zc, v_, evc_, rkc_));
-      if (!fit_cox(*cox_c_, pc, max_iter, tol)) { err_ = -4; return; }
+      if (J > 0 && !fit_cox(*cox_c_, pc, max_iter, tol)) { err_ = -4; return; }
+      if (J == 0) {                                                 // nobody is censored: every weight G is 1
+        Mat none(pc);
+        none.zero();
+        cox_c_->finish(std::vector<double>(pc, 0.0));
+        cox_c_->set_info(std::move(none));
+      }
     }
     // ---- entry model in reversed time: events = entries > 0, risk set entry <= l < time ----
     {
@@ -550,11 +556,10 @@ class FineGrayCovEntry {
     }
     for (std::size_t i = 0; i < n; ++i) r[i] = std::exp(r[i] - c);
     const double back = std::exp(-c);
-    out.stratum.assign(m, 0);
-    out.time = et_;
+    out.plan({et_});
     out.dl.assign(m, 0.0);
     out.E.assign(m * p, 0.0);
-    out.dH.assign(n * m, 0.0);
+    out.dH.assign(n * out.R, 0.0);
     std::vector<double> M1(pt), M3(pc), Me(pt), Wb(Jh + 1), W2(Jh), Vb(Jc + 1), V3(Jc), part1(n);
     DenseCox::Functional F1, F2, F3;
     for (std::size_t j = 0; j < m; ++j) {
@@ -568,6 +573,7 @@ class FineGrayCovEntry {
       }
       for (std::size_t a = 0; a < p; ++a) out.E[j * p + a] = S1[a] / S0;
       out.dl[j] = dj_[j] / S0 * back;
+      if (out.col[j] < 0) continue;
       // derivative of d_j (the case weights 1 / H of the events at t_j)
       std::fill(Me.begin(), Me.end(), 0.0);
       std::fill(Wb.begin(), Wb.end(), 0.0);
@@ -618,7 +624,7 @@ class FineGrayCovEntry {
         for (std::size_t u = 0; u < pc; ++u) t -= dgc[k * pc + u] * M3[u];
         const double qk = qji(j, k);
         if (qk != 0.0) t += qk * r[k] * a_[k];
-        out.dH[k * m + j] = v_[k] * (part1[k] / S0 - dj_[j] / (S0 * S0) * t) * back;
+        out.dH[k * out.R + static_cast<std::size_t>(out.col[j])] += v_[k] * (part1[k] / S0 - dj_[j] / (S0 * S0) * t) * back;
       }
     }
   }

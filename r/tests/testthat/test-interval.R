@@ -155,3 +155,16 @@ test_that("directcif() with Interval(): exact data reproduce Event(), and the lo
   expect_output(print(f), "Observed as")
   expect_error(directcif(Interval(L, R, cause = status) ~ x, data = sc, estimation = "weighted"), "joint")
 })
+
+test_that("a likelihood without information is reported as flat, small case weights are not", {
+  set.seed(6)
+  n <- 200
+  d <- data.frame(x = rnorm(n), t = rexp(n))
+  d$lo <- d$t * 0.8
+  d$up <- d$t * 1e6
+  f <- parsurv(Interval(lo, up) ~ x, data = d, baseline = "lognormal")
+  expect_output(print(f), "did NOT converge|an estimate is not reliable")   # one of the two, depending on where the search stops
+  d$up <- d$t * 1.2
+  g <- parsurv(Interval(lo, up) ~ x, data = d, baseline = "lognormal", weights = rep(1e-6, n))
+  expect_false(any(grepl("flat likelihood", capture.output(print(g)))))
+})

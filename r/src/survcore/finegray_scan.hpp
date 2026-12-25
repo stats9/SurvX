@@ -25,6 +25,8 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <numeric>
 #include <utility>
 #include <vector>
@@ -106,14 +108,79 @@ class FineGrayScan {
       cg_[s] = gs;
       eg_[s].assign(gs.size(), std::vector<double>(et_[s].size()));
       for (std::size_t c = 0; c < gs.size(); ++c) {
-        for (std::size_t j = 0; j < et_[s].size(); ++j) eg_[s][c][j] = gleft(gs[c], et_[s][j]);
+        // after the last observation of a group its censoring distribution is unknown: G = 0, as cmprsk::crr(cengroup =) and the fit
+        // with delayed entry. Only groups that are not nested in the strata have such event times.
+        const double last = time_[gm_[gs[c]].back()];
+        for (std::size_t j = 0; j < et_[s].size(); ++j) eg_[s][c][j] = et_[s][j] > last ? 0.0 : gleft(gs[c], et_[s][j]);
         gc_[gs[c]].push_back({s, c});
       }
     }
   }
 
+  // the same data with other covariates (n x p row-major, kept by pointer): the ordering and the censoring distribution are taken over
+  FineGrayScan(const FineGrayScan& base, std::size_t p, const double* X) : FineGrayScan(base) { p_ = p; X_ = X; }
+
   // number of events of interest (rows of positive weight)
   std::size_t n_events() const { return nev_; }
+
+  // exp(x) for x <= 0: x = k log 2 + r with |r| <= log(2)/2 and log 2 in two parts, the Taylor polynomial of degree 13 in r (remainder below
+  // 5e-18, relative error of the result below 3e-16), and the factor 2^k in the exponent bits. Some C libraries need ten times as long.
+  static double exp_series(double x) {
+    if (!(x > -700.0 && x <= 0.0)) return std::exp(x);
+    const double shift = 6755399441055744.0;                  // 1.5 * 2^52: the addition rounds to a whole number
+    const double k = (x * 1.4426950408889634 + shift) - shift;
+    const double r = (x - k * 6.93147180369123816490e-01) - k * 1.90821492927058770002e-10;
+    double s = 1.0 / 6227020800.0;
+    s = s * r + 1.0 / 479001600.0; s = s * r + 1.0 / 39916800.0; s = s * r + 1.0 / 3628800.0; s = s * r + 1.0 / 362880.0;
+    s = s * r + 1.0 / 40320.0; s = s * r + 1.0 / 5040.0; s = s * r + 1.0 / 720.0; s = s * r + 1.0 / 120.0; s = s * r + 1.0 / 24.0;
+    s = s * r + 1.0 / 6.0; s = s * r + 0.5; s = s * r + 1.0; s = s * r + 1.0;
+    const std::int64_t e = (static_cast<std::int64_t>(k) + 1023) * (std::int64_t{1} << 52);
+    double two;
+    std::memcpy(&two, &e, sizeof two);
+    return s * two;
+  }
+
+  // Value and gradient only, the gradient as a sum over subjects: sum_k omega_k x_k {delta_k - e_k (sum over the event times at which k is at
+  // risk of d_j G(t_j-)/G(X_k-) / S0_j)}, the derivative with respect to the linear predictor of Kawaguchi et al. (2021), sec. 3 (two scans of
+  // scalars). It equals the gradient of eval() without the sums S1 of the covariates at every event time. For centred covariates (penfg.hpp).
+  void eval_by_subject(const std::vector<double>& beta, Eval& out) const {
+    const std::size_t p = p_;
+    out.ll = 0.0;
+    out.g.assign(p, 0.0);
+    out.H.n = 0;
+    std::vector<double> e(n_, 0.0);
+    double c = -INFINITY;
+    for (std::size_t k : act_) {
+      const double* x = X_ + k * p;
+      double v = off_[k];
+      for (std::size_t j = 0; j < p; ++j) v += x[j] * beta[j];
+      e[k] = v;
+      c = std::fmax(c, v);
+      if (kind_[k] == 1) out.ll += w_[k] * v;
+    }
+    for (std::size_t k : act_) e[k] = exp_series(e[k] - c);
+    Sums S;
+    risk_sums(e, S, false);
+    for (std::size_t s = 0; s < ns_; ++s) {
+      const std::size_t m = et_[s].size();
+      if (m == 0) continue;
+      std::vector<double> P(m + 1, 0.0);                      // sum over t_j <= x
+      for (std::size_t jj = 0; jj < m; ++jj) P[jj + 1] = P[jj] + ed_[s][jj] / S.S0[s][jj];
+      out.ll -= sum_log(ed_[s], S.S0[s].data(), c);
+      std::vector<std::vector<double>> Q(cg_[s].size(), std::vector<double>(m + 1, 0.0));   // sum over t_j > x, per cell
+      for (std::size_t cc = 0; cc < Q.size(); ++cc)
+        for (std::size_t jj = m; jj-- > 0;) Q[cc][jj] = Q[cc][jj + 1] + ed_[s][jj] * eg_[s][cc][jj] / S.S0[s][jj];
+      for (std::size_t k : sk_[s]) {
+        const std::size_t jl = jle_[k];
+        double B = P[jl];
+        if (kind_[k] == 2) B += Q[cell(s, grp_[k])][jl] / gminus_[k];
+        const double r = w_[k] * ((kind_[k] == 1 ? 1.0 : 0.0) - e[k] * B);
+        if (r == 0.0) continue;
+        const double* x = X_ + k * p;
+        for (std::size_t a = 0; a < p; ++a) out.g[a] += r * x[a];
+      }
+    }
+  }
 
   void eval(const std::vector<double>& beta, Eval& out, bool need_hess) const {
     const std::size_t p = p_;
@@ -315,8 +382,24 @@ class FineGrayScan {
   const std::vector<double>& event_times(std::size_t s) const { return et_[s]; }
   std::size_t n_strata() const { return ns_; }
 
- private:
+ protected:
   struct Sums { std::vector<std::vector<double>> S0, S1; };
+
+  // sum of d_j (c + log S0_j); single events by the logarithm of partial products
+  static double sum_log(const std::vector<double>& d, const double* S0, double c) {
+    double out = 0.0, prod = 1.0, d1 = 0.0;
+    for (std::size_t j = 0; j < d.size(); ++j) {
+      const double v = S0[j];
+      if (d[j] == 1.0 && v > 1e-30 && v < 1e30) {
+        d1 += 1.0;
+        prod *= v;
+        if (prod > 1e200 || prod < 1e-200) { out += std::log(prod); prod = 1.0; }
+      } else {
+        out += d[j] * (c + std::log(v));
+      }
+    }
+    return out + std::log(prod) + d1 * c;
+  }
 
   double gleft(std::size_t g, double t) const {
     const std::size_t k = count_lt(gt_[g], t);
@@ -343,8 +426,8 @@ class FineGrayScan {
 
   // S0_j and S1_j of the weighted risk set at every event time of every stratum: backward scan for subjects still under
   // observation, forward scan per (stratum, group) cell for competing-event subjects (weight G_g(t_j-) / G_g(X_i-)).
-  void risk_sums(const std::vector<double>& e, Sums& S) const {
-    const std::size_t p = p_;
+  void risk_sums(const std::vector<double>& e, Sums& S, bool covariates = true) const {
+    const std::size_t p = covariates ? p_ : 0;                // without S1: rows of length 0
     S.S0.assign(ns_, {});
     S.S1.assign(ns_, {});
     for (std::size_t s = 0; s < ns_; ++s) {
@@ -363,7 +446,7 @@ class FineGrayScan {
           while (i > 0 && time_[b[i - 1]] >= et_[s][jj]) {
             const std::size_t k = b[--i];
             const double v = w_[k] * e[k];
-            const double* x = X_ + k * p;
+            const double* x = X_ + k * p_;
             run0 += v;
             for (std::size_t a = 0; a < p; ++a) run1[a] += v * x[a];
           }
@@ -381,7 +464,7 @@ class FineGrayScan {
           if (kind_[k] != 2) continue;
           const std::size_t cc = cell(s, grp_[k]);
           const double v = w_[k] * e[k] / gminus_[k];
-          const double* x = X_ + k * p;
+          const double* x = X_ + k * p_;
           A0[cc] += v;
           for (std::size_t a = 0; a < p; ++a) A1[cc * p + a] += v * x[a];
         }

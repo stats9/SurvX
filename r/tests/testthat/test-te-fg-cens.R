@@ -69,7 +69,7 @@ test_that("a time-varying form is estimated and printed; the bootstrap runs; ent
   uu <- SurvX:::.te_unit(raw, 1L, spec, keep = TRUE)
   expect_equal(unname(uu$final$coefficients), unname(u$final$coefficients), tolerance = 1e-8)
   V <- uu$final$vcov_model
-  dsg <- list(map = uu$final$map)
+  dsg <- list(map = uu$final$map, B = uu$tv$B, src = uu$tv$src)
   fin <- list(coefficients = uu$final$coefficients, vcov = uu$final$vcov)
   vv <- SurvX:::.te_tv_var(raw, dsg, fin, V, et, 1L, infl = TRUE)
   D <- attr(vv, "infl"); attr(vv, "infl") <- NULL

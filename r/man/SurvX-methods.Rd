@@ -54,11 +54,12 @@ of R work as for \code{lm()} or \code{survival::coxph()}.
     and the ICI, and a short explanation of each measure.}
   \item{\code{plot(x, measure = "ipa", times = NULL, highlight = TRUE, reference = TRUE, interval = TRUE, col, title, subtitle, xlab, caption, cex = 0.85)} for a comparison}{
     one panel per time horizon with the models in the same order in every panel (best on top, by the
-    mean rank over the horizons); the best model at each horizon is drawn in orange
+    mean rank over the horizons); the best model at each horizon is drawn as an orange diamond, the others as circles
     (\code{highlight = FALSE} switches this off) and, for the IPA, a dashed line marks no gain over the
     null model (\code{reference = FALSE} switches it off; for the O/E the line marks 1). \code{measure} is
     one of \code{"ipa"}, \code{"brier"}, \code{"auc"}, \code{"calib_error"}, \code{"ici"}, \code{"oe"};
-    the Brier score, AUC and O/E are drawn with their 95\% intervals (\code{interval = FALSE} omits them).}
+    the Brier score, AUC and O/E are drawn with their 95\% intervals (\code{interval = FALSE} omits them). The note under
+    the figure explains what is drawn.}
   \item{Objects with their own methods}{\code{\link{turnbull}} (\code{TurnbullFit}),
     \code{\link{frailty}} models (\code{FrailtyFit}), \code{\link{time_effects}}
     (\code{TimeEffects}), \code{\link{adjusted_risk}} (\code{AdjustedRisk}) and

@@ -1,0 +1,163 @@
+---
+title: "14. When an effect changes over time"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{14. When an effect changes over time}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+has_survival <- requireNamespace("survival", quietly = TRUE)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4.5, dpi = 96,
+                      eval = has_survival)
+old_options <- options(width = 100)
+```
+
+## The question
+
+A hazard ratio is one number for the whole follow-up. What if the effect is strong at first and fades, or turns round? How
+is this noticed, how is the change described, and what is reported instead of one number?
+
+## The data
+
+`veteran` (survival package) is a trial of chemotherapy in 137 men with advanced lung cancer (Kalbfleisch and Prentice
+2002). `karno` is the Karnofsky performance score at entry (100: no complaints, below 40: disabled). Here it is centred at 60 and counted in tens.
+
+```{r data}
+library(SurvX)
+d <- survival::veteran
+d$months <- d$time / 30.4375
+d$trt <- factor(d$trt, labels = c("standard", "test"))
+d$karno10 <- (d$karno - 60) / 10
+fit <- cox(Event(months, status) ~ trt + karno10 + celltype, d)
+fit
+```
+
+Ten points more on the performance score go with a hazard that is 27% lower. Is that so at every time?
+
+## Step 1: is there a change?
+
+```{r ph}
+ph_test(fit)
+```
+
+```{r ph-plot, fig.cap = "Scaled Schoenfeld residuals of the performance score. A constant effect would give a flat curve."}
+plot(ph_test(fit), var = "karno10")
+```
+
+The curve is an estimate of the log hazard ratio over time. It begins clearly below zero and rises to about zero: a score
+measured at entry says much about the next weeks and little about patients who are still alive after half a year. The treatment, which
+is the question of the trial, shows no change.
+
+## Step 2: how does it change?
+
+`time_effects()` screens every term (with Holm's adjustment), compares forms of change for those that fail, and refits the
+model.
+
+```{r time-effects}
+te <- time_effects(fit, times = c(1, 3, 6), seed = 1)
+te
+```
+
+```{r te-plot, fig.cap = "Hazard ratio over time in the chosen model."}
+plot(te)
+```
+
+During the first three months ten points more go with a 35% lower hazard; later there is no detectable effect. The effect of
+the cell type changes too, but the intervals after five months are so wide that only "the ratio is not constant" can be said.
+
+## Step 3: a form chosen in advance
+
+If the form is known before the data are seen, it is written into the model. `tt()` marks the covariate and the argument `tt`
+gives the function of time, here the logarithm:
+
+```{r tt}
+log_time <- cox(Event(months, status) ~ trt + karno10 + tt(karno10) + celltype, d, tt = function(t) log(t))
+tt_effect(log_time, times = c(1, 3, 6, 12))
+```
+
+The row for `tt(karno10)` in such a model is the *change* of the log hazard ratio per unit of log time, not an effect of
+its own; `tt_effect()` puts both parts together and gives the hazard ratio at the times asked for.
+
+When the covariate is only an adjustment variable, a stratified model is the simplest answer: every stratum has its own
+baseline hazard, and nothing is assumed (or estimated) about the effect of the strata.
+
+```{r strata}
+estimates(cox(Event(months, status) ~ trt + karno10 + strata(celltype), d))[1, c("term", "exp_estimate", "exp_lower", "exp_upper", "p")]
+```
+
+## Step 4: a summary that needs no constant ratio
+
+For a treatment, the survival at fixed times and the restricted mean time are meaningful whatever the hazards do (Uno
+et al. 2014):
+
+```{r rmtl}
+rm <- rmtl_test(Event(months, status) ~ trt, d, tau = 12, seed = 1)
+round(c(rm$estimate, difference = rm$difference, lower = rm$conf.int[1], upper = rm$conf.int[2]), 2)
+```
+
+Of the first twelve months both arms lost about eight; the interval of the difference contains zero.
+
+*A sentence for a report:* "The effect of the performance score was not constant (p < 0.001, test of Grambsch and Therneau): a score higher by 10 points went
+with a hazard ratio of 0.65 (95% CI 0.58 to 0.73) during the first three months and of 0.97 (0.77 to 1.20) at six months."
+
+## What one hazard ratio hides: a simulation with known truth
+
+Trials of 500 patients with three mechanisms: a constant hazard ratio; an effect that ends after 1.5 time units; a hazard ratio that
+grows with time and crosses 1. The true ratio is known at the times 0.5 and 4. The script
+`precompute/changing_effect_sim.R` (1000 trials each) produced the table. `found` is the share of trials in which
+`time_effects()` reported a change; the coverage is that of the 95% intervals.
+
+```{r sim-read, eval = TRUE, echo = FALSE}
+s <- utils::read.csv("precomputed/changing_effect_sim.csv")
+names(s) <- c("mechanism", "time", "true HR", "found", "one HR", "coverage", "HR(t)", "coverage of HR(t)")
+knitr::kable(s, row.names = FALSE, digits = 2, caption = "One hazard ratio (cox) against the hazard ratio over time (time_effects)")
+```
+
+* **Constant effect:** both are right. The test reports a change in about 6% of the trials, close to its level.
+* **The effect ends:** the single ratio of 0.77 is true at no time. The estimates over time are close to the truth, but
+  **their intervals cover it in only 67% and 78% of the trials**: in one trial of four the change was not found and the constant form was
+  kept, and the choice of the form is not part of the interval. `bootstrap = 200` includes the choice.
+* **The effect turns round:** the single ratio is 1.02, "no effect", for a treatment that helps early and harms late. The
+  change is found in every trial and the intervals are close to their level.
+
+## When not to use these methods
+
+* With few events the tests see only large changes; no evidence of a change is not evidence of a constant effect.
+* A pattern found in the data and described with the same data is a hypothesis. State which forms were tried.
+* A hazard ratio late in follow-up compares only those still at risk. Even in a randomised trial they need not be
+  comparable, so that a ratio that fades is not proof that the treatment stops working for a patient (Hernan 2010).
+* A missing covariate or a wrong functional form can look like an effect that changes. Look at the form of the covariate
+  first.
+
+## Using your own data
+
+1. Run `ph_test()` and look at the curve of every important covariate.
+2. For adjustment variables use `strata()`.
+3. For the effect of interest give the hazard ratio at stated times, from `time_effects()` or from a form fixed in advance with `tt()`.
+4. Report survival at fixed times or the restricted mean next to it.
+
+With competing events `ph_test()` and `time_effects()` take the fits of `csc()` and `fg()` in the same way; `tt()` belongs to `cox()`.
+
+## References
+
+Grambsch PM, Therneau TM (1994). Proportional hazards tests and diagnostics based on weighted residuals.
+*Biometrika* 81:515-526.
+
+Hernan MA (2010). The hazards of hazard ratios. *Epidemiology* 21:13-15.
+
+Kalbfleisch JD, Prentice RL (2002). *The Statistical Analysis of Failure Time Data*, 2nd ed. Wiley.
+
+Therneau TM, Grambsch PM (2000). *Modeling Survival Data: Extending the Cox Model*. Springer.
+
+Uno H, Claggett B, Tian L, et al. (2014). Moving beyond the hazard ratio in quantifying the between-group
+difference in survival analysis. *Journal of Clinical Oncology* 32:2380-2385.
+
+```{r session, eval = TRUE}
+sessionInfo()
+```
+
+```{r reset-options, include = FALSE}
+options(old_options)
+```

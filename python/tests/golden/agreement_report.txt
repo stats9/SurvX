@@ -1,18 +1,2 @@
 R vs Python agreement (golden files from tools/export_golden.R)
-  function       cases  values    max |diff|  max rel diff
-  Event              7      15     0.000e+00     0.000e+00
-    largest |diff| in -; largest relative diff in -
-  Interval           3       9     0.000e+00     0.000e+00
-    largest |diff| in -; largest relative diff in -
-  auc_t              6       6     0.000e+00     0.000e+00
-    largest |diff| in -; largest relative diff in -
-  brier_score        7       7     0.000e+00     0.000e+00
-    largest |diff| in -; largest relative diff in -
-  calibration        2      22     2.220e-16     9.920e-16
-    largest |diff| in calibration_g5:smooth_observed; largest relative diff in calibration_g5:e50
-  gray_test          5      20     1.110e-16     1.632e-16
-    largest |diff| in gray_3_ties:p.value; largest relative diff in gray_3_ties:p.value
-  logrank_test       8      40     1.110e-16     1.918e-16
-    largest |diff| in logrank_timefix:p.value; largest relative diff in logrank_timefix:p.value
-  rmst               6       6     0.000e+00     0.000e+00
-    largest |diff| in -; largest relative diff in -
+  NOTHING COMPARED WITH R in this run (no golden test ran, or its golden file python/tests/golden/stage1.json / stage2.json is missing, or the test was skipped)

@@ -24,9 +24,11 @@
 //   eta_l (weights known): omega_l [event: x_l - a1(X_l)] - omega_l e_l (x_l P0_l - P1_l) - (competing) omega_l e_l (x_l Q0_l - Q1_l)
 //   psi_l (estimation of the censoring model): with c_ij = omega_i e_i (x_i - a1_j) f_j r_ij exp(theta_i) (competing, X_i < t_j),
 //     DeltaLambda_ij = Lambda_g(t_j-) - Lambda_g(X_i-),  H1_g(t) = integral_0^t (S1c/S0c) dLambda_g,
-//     Cmat = sum_ij c_ij (x) (DeltaLambda_ij z_i - [H1_g(t_j-) - H1_g(X_i-)]),
 //     F_g(u) = sum over (i, j) of group g with X_i <= u < t_j of c_ij,
+//     Cmat = sum_ij c_ij (x) (DeltaLambda_ij z_i - [H1_g(t_j-) - H1_g(X_i-)]) = sum_ij c_ij (x) DeltaLambda_ij z_i - sum_g integral F_g dH1_g,
 //     psi_l = Cmat itilde_l + omega_l [ 1(l censored) F_g(T_l)/S0c(T_l) - exp(theta_l) sum_{u_k <= T_l} F_g(u_k) dLambda_k / S0c(u_k) ],
+//   F_g is summed for every subject from its last event time backwards, never as a difference of two sums: when one subject dominates the censoring
+//   model the jumps of Lambda_g grow without limit where F_g falls to 0, and a rounding error of 1e-17 in F_g would dominate the variance.
 //   itilde_l = V_c U^c_l the influence of gamma-hat. D_l = V (eta_l + psi_l) is the influence of beta-hat of the case weight l.
 #pragma once
 #include <algorithm>
@@ -51,7 +53,17 @@ struct CensCoxFit {
 inline CensCoxFit fit_censoring_cox(std::size_t n, std::size_t pc, const double* time, const int* cause, const double* Z,
                                     const double* weights, const int* grp, int max_iter, double tol) {
   std::vector<int> st(n);
-  for (std::size_t i = 0; i < n; ++i) st[i] = cause[i] == 0 ? 1 : 0;
+  bool any = false;
+  for (std::size_t i = 0; i < n; ++i) { st[i] = cause[i] == 0 ? 1 : 0; any = any || (st[i] && !(weights && !(weights[i] > 0.0))); }
+  if (!any) {                                   // nobody is censored: G = 1 whatever gamma is, so gamma = 0 without uncertainty and every weight is 1
+    CensCoxFit none;
+    none.fit.beta.assign(pc, 0.0);
+    none.fit.var = Mat(pc);
+    none.fit.var.zero();
+    none.fit.converged = true;
+    none.infl.assign(n * pc, 0.0);
+    return none;
+  }
   CoxModel m(n, pc, time, st.data(), Z, weights, BRESLOW, nullptr, grp, nullptr);
   CensCoxFit out;
   out.fit = newton_fit(m, std::vector<double>(pc, 0.0), max_iter, tol);
@@ -98,36 +110,37 @@ class FineGrayCensCox {
       cmax = std::fmax(cmax, v);
     }
     if (act_.empty()) cmax = 0.0;
-    ju_.assign(ng_, {}); dl_.assign(ng_, {}); s0i_.assign(ng_, {}); cumL_.assign(ng_, {}); cumH_.assign(ng_, {});
+    cmax_ = cmax;
+    last_.assign(ng_, 0.0);
+    for (std::size_t k : act_) last_[grp_[k]] = std::fmax(last_[grp_[k]], time_[k]);
+    ju_.assign(ng_, {}); dl_.assign(ng_, {}); s0i_.assign(ng_, {}); cumL_.assign(ng_, {}); dh_.assign(ng_, {});
     std::vector<std::vector<std::size_t>> gm(ng_);
-    for (std::size_t k : act_) { gm[grp_[k]].push_back(k); ex_[k] = std::exp(theta_[k]); }
+    for (std::size_t k : act_) { gm[grp_[k]].push_back(k); ex_[k] = std::exp(theta_[k] - cmax); }   // exp(theta) and the baseline are on
+    // the scale of the largest risk: only their products are used, and neither overflows
     for (std::size_t g = 0; g < ng_; ++g) {
       const std::vector<std::size_t>& b = gm[g];
       const std::size_t sz = b.size();
       std::vector<double> s0(sz + 1, 0.0), s1((sz + 1) * pc_, 0.0);
       for (std::size_t i = sz; i-- > 0;) {
-        const double v = w_[b[i]] * std::exp(theta_[b[i]] - cmax);
+        const double v = w_[b[i]] * ex_[b[i]];
         s0[i] = s0[i + 1] + v;
         for (std::size_t a = 0; a < pc_; ++a) s1[i * pc_ + a] = s1[(i + 1) * pc_ + a] + v * Z_[b[i] * pc_ + a];
       }
       cumL_[g].push_back(0.0);
-      cumH_[g].assign(pc_, 0.0);
       double L = 0.0;
-      std::vector<double> H(pc_, 0.0);
       for (std::size_t i = 0; i < sz;) {
         const double t = time_[b[i]];
         double d = 0.0;
         std::size_t j = i;
         for (; j < sz && time_[b[j]] == t; ++j) if (kind_[b[j]] == 0) d += w_[b[j]];
         if (d > 0.0) {
-          const double dL = d * std::exp(-cmax) / s0[i];                      // d / S0c(t), S0c = exp(cmax) s0
+          const double dL = d / s0[i];                                        // d / S0c(t)
           L += dL;
-          for (std::size_t a = 0; a < pc_; ++a) H[a] += (s1[i * pc_ + a] / s0[i]) * dL;
           ju_[g].push_back(t);
           dl_[g].push_back(dL);
-          s0i_[g].push_back(std::exp(-cmax) / s0[i]);                         // 1 / S0c(t)
+          s0i_[g].push_back(1.0 / s0[i]);                                     // 1 / S0c(t)
           cumL_[g].push_back(L);
-          cumH_[g].insert(cumH_[g].end(), H.begin(), H.end());
+          for (std::size_t a = 0; a < pc_; ++a) dh_[g].push_back((s1[i * pc_ + a] / s0[i]) * dL);
         }
         i = j;
       }
@@ -299,13 +312,10 @@ class FineGrayCensCox {
     res.assign(n_ * q, 0.0);
     // per-pair accumulators of psi
     std::vector<double> Cmat(itilde ? q * pc : 0, 0.0);
-    std::vector<std::vector<double>> Fd(ng_);                      // difference arrays over the jumps of each group, (K_g + 1) x q
-    std::vector<std::vector<std::vector<double>>> W;               // W[s][g]: m x q
-    if (itilde) {
-      for (std::size_t g = 0; g < ng_; ++g) Fd[g].assign((ju_[g].size() + 1) * q, 0.0);
-      W.assign(ns_, std::vector<std::vector<double>>(ng_));
-    }
-    std::vector<double> a1(p), cv(q), ui(q), ci(q), q0(nb), q1(q);
+    std::vector<std::vector<double>> Fg(ng_);                      // F_g at the jumps of each group, K_g x q
+    if (itilde) for (std::size_t g = 0; g < ng_; ++g) Fg[g].assign(ju_[g].size() * q, 0.0);
+    std::vector<double> cj;                                        // c_ij of the current subject, by event time
+    std::vector<double> a1(p), cv(q), ui(q), q0(nb), q1(q);
     for (std::size_t k : act_) {
       const std::size_t s = str_[k], m = et_[s].size();
       if (m == 0) continue;
@@ -324,10 +334,10 @@ class FineGrayCensCox {
         std::fill(q0.begin(), q0.end(), 0.0);
         std::fill(q1.begin(), q1.end(), 0.0);
         std::fill(ui.begin(), ui.end(), 0.0);
-        std::fill(ci.begin(), ci.end(), 0.0);
         const std::size_t g = grp_[k];
         const double Lm = cumL_[g][ks_[k]];
         const Pre& pr = pre[s * nb];
+        if (itilde) cj.assign((m - jl) * q, 0.0);
         for (std::size_t j = jl; j < m; ++j) {
           const double rv = rget(k, j), fr = pr.f[j] * rv;
           for (std::size_t a = 0; a < p; ++a) a1[a] = S.S1[s][j * p + a] / S.S0[s][j];
@@ -339,60 +349,47 @@ class FineGrayCensCox {
           if (!itilde) continue;
           const double dL = cumL_[g][kj_[s][g][j]] - Lm;
           const double sc = w_[k] * e[k] * ex_[k] * fr;
-          std::vector<double>& Wsg = W[s][g];
-          if (Wsg.empty()) Wsg.assign(m * q, 0.0);
-          const std::size_t kend = kj_[s][g][j];
           for (std::size_t kb = 0; kb < nb; ++kb) {
             const double scg = sc * gv(s, j, kb);
             for (std::size_t a = 0; a < p; ++a) {
               const std::size_t ka = kb * p + a;
               cv[ka] = scg * (x[a] - a1[a]);
               ui[ka] += cv[ka] * dL;
-              ci[ka] += cv[ka];
-              Wsg[j * q + ka] += cv[ka];
-              Fd[g][ks_[k] * q + ka] += cv[ka];
-              Fd[g][kend * q + ka] -= cv[ka];
+              cj[(j - jl) * q + ka] = cv[ka];
             }
           }
         }
         for (std::size_t kb = 0; kb < nb; ++kb)
           for (std::size_t a = 0; a < p; ++a) r[kb * p + a] -= e[k] * (x[a] * q0[kb] - q1[kb * p + a]);
-        if (itilde)
+        if (itilde) {
           for (std::size_t a = 0; a < q; ++a)
-            for (std::size_t b = 0; b < pc; ++b)
-              Cmat[a * pc + b] += ui[a] * Z_[k * pc + b] + ci[a] * cumH_[g][ks_[k] * pc + b];
+            for (std::size_t b = 0; b < pc; ++b) Cmat[a * pc + b] += ui[a] * Z_[k * pc + b];
+          std::fill(cv.begin(), cv.end(), 0.0);                            // sum of c_ij over the event times after u
+          for (std::size_t j = m; j-- > jl;) {
+            for (std::size_t a = 0; a < q; ++a) cv[a] += cj[(j - jl) * q + a];
+            const std::size_t from = j > jl ? kj_[s][g][j - 1] : ks_[k];
+            for (std::size_t u = kj_[s][g][j]; u-- > from;)
+              for (std::size_t a = 0; a < q; ++a) Fg[g][u * q + a] += cv[a];
+          }
+        }
       }
       for (std::size_t a = 0; a < q; ++a) r[a] *= w_[k];
     }
     if (!itilde) return;
-    // - sum_{s,g,j} W (x) H1_g(t_j-)
-    for (std::size_t s = 0; s < ns_; ++s)
-      for (std::size_t g = 0; g < ng_; ++g) {
-        const std::vector<double>& Wsg = W[s][g];
-        if (Wsg.empty()) continue;
-        for (std::size_t j = 0; j < et_[s].size(); ++j)
-          for (std::size_t a = 0; a < q; ++a) {
-            const double v = Wsg[j * q + a];
-            if (v == 0.0) continue;
-            for (std::size_t b = 0; b < pc; ++b) Cmat[a * pc + b] -= v * cumH_[g][kj_[s][g][j] * pc + b];
-          }
-      }
-    // F_g(u_k) by prefix sums and the running sum of F dLambda / S0c
-    std::vector<std::vector<double>> Fg(ng_), CumA(ng_);
+    // - integral F_g dH1_g, and the running sum of F_g dLambda / S0c
+    std::vector<std::vector<double>> CumA(ng_);
     for (std::size_t g = 0; g < ng_; ++g) {
       const std::size_t K = ju_[g].size();
-      Fg[g].assign(K * q, 0.0);
       CumA[g].assign((K + 1) * q, 0.0);
-      std::vector<double> run(q, 0.0);
       for (std::size_t kk = 0; kk < K; ++kk)
         for (std::size_t a = 0; a < q; ++a) {
-          run[a] += Fd[g][kk * q + a];
-          Fg[g][kk * q + a] = run[a];
-          CumA[g][(kk + 1) * q + a] = CumA[g][kk * q + a] + run[a] * dl_[g][kk] * s0i_[g][kk];
+          const double F = Fg[g][kk * q + a];
+          if (F == 0.0) { CumA[g][(kk + 1) * q + a] = CumA[g][kk * q + a]; continue; }
+          for (std::size_t b = 0; b < pc; ++b) Cmat[a * pc + b] -= F * dh_[g][kk * pc + b];
+          CumA[g][(kk + 1) * q + a] = CumA[g][kk * q + a] + F * dl_[g][kk] * s0i_[g][kk];
         }
     }
-    for (std::size_t l : act_) {
-      if (et_[str_[l]].empty()) continue;
+    for (std::size_t l : act_) {                                    // also the subjects of a stratum without events: they enter the censoring model
       const std::size_t g = grp_[l];
       double* r = &res[l * q];
       for (std::size_t a = 0; a < q; ++a) {
@@ -420,20 +417,19 @@ class FineGrayCensCox {
     const double back = std::exp(-c);
     std::size_t M = 0;
     for (std::size_t s = 0; s < ns_; ++s) M += et_[s].size();
-    out.stratum.assign(M, 0);
-    out.time.assign(M, 0.0);
+    out.plan(et_);
     out.dl.assign(M, 0.0);
     out.E.assign(M * p, 0.0);
-    out.dH.assign(n_ * M, 0.0);
+    out.dH.assign(n_ * out.R, 0.0);
     std::vector<double> one(n_), Cmat(pc), Fd;
     std::size_t slot = 0;
     for (std::size_t s = 0; s < ns_; ++s)
       for (std::size_t j = 0; j < et_[s].size(); ++j, ++slot) {
         const double s0 = S.S0[s][j], f = ed_[s][j] / s0;
-        out.stratum[slot] = static_cast<int>(s);
-        out.time[slot] = et_[s][j];
         out.dl[slot] = f * back;
         for (std::size_t a = 0; a < p; ++a) out.E[slot * p + a] = S.S1[s][j * p + a] / s0;
+        if (out.col[slot] < 0) continue;
+        const std::size_t col = static_cast<std::size_t>(out.col[slot]);
         std::fill(one.begin(), one.end(), 0.0);
         for (std::size_t k : sk_[s]) {
           const bool here = jle_[k] <= j;                               // competing subject past its event
@@ -451,17 +447,18 @@ class FineGrayCensCox {
           const double cv = w_[k] * e[k] * ex_[k] * f * rget(k, j) / s0;
           const double dL = cumL_[g][kend] - cumL_[g][ks_[k]];
           for (std::size_t b = 0; b < pc; ++b)
-            Cmat[b] += cv * (dL * Z_[k * pc + b] + cumH_[g][ks_[k] * pc + b] - cumH_[g][kend * pc + b]);
+            Cmat[b] += cv * dL * Z_[k * pc + b];
           Fg[g][ks_[k]] += cv;
-          Fg[g][kend] -= cv;
         }
         for (std::size_t g = 0; g < ng_; ++g) {
           const std::size_t K = ju_[g].size();
           CumA[g].assign(K + 1, 0.0);
           double run = 0.0;
           for (std::size_t kk = 0; kk < K; ++kk) {
-            run += Fg[g][kk];
+            run = kk < kj_[s][g][j] ? run + Fg[g][kk] : 0.0;               // the event time t_j ends every interval (X_i, t_j) of the group
             Fg[g][kk] = run;
+            if (run == 0.0) { CumA[g][kk + 1] = CumA[g][kk]; continue; }
+            for (std::size_t b = 0; b < pc; ++b) Cmat[b] -= run * dh_[g][kk * pc + b];
             CumA[g][kk + 1] = CumA[g][kk] + run * dl_[g][kk] * s0i_[g][kk];
           }
         }
@@ -472,7 +469,7 @@ class FineGrayCensCox {
           for (std::size_t b = 0; b < pc; ++b) v += Cmat[b] * itilde[l * pc + b];
           double mpart = -ex_[l] * CumA[g][kl + (jump ? 1 : 0)];
           if (kind_[l] == 0 && jump) mpart += Fg[g][kl] * s0i_[g][kl];
-          out.dH[l * M + slot] = (one[l] + v + w_[l] * mpart) * back;
+          out.dH[l * out.R + col] += (one[l] + v + w_[l] * mpart) * back;
         }
       }
   }
@@ -485,8 +482,13 @@ class FineGrayCensCox {
   // (defined for the subjects with a positive case weight).
   std::size_t n_groups() const { return ng_; }
   const std::vector<double>& cens_jumps(std::size_t g) const { return ju_[g]; }
-  const std::vector<double>& cens_cumhaz(std::size_t g) const { return cumL_[g]; }
-  double cens_risk(std::size_t i) const { return ex_[i]; }
+  // on the scale of the model (Lambda_g and exp(z_i gamma)), not on the inner one: the callers combine them with their own exp(z_i gamma)
+  std::vector<double> cens_cumhaz(std::size_t g) const {
+    std::vector<double> L(cumL_[g]);
+    for (double& v : L) v *= std::exp(-cmax_);
+    return L;
+  }
+  double cens_risk(std::size_t i) const { return std::exp(theta_[i]); }
 
  private:
   static constexpr std::size_t kCacheMax = 12000000;     // doubles (96 MB)
@@ -494,6 +496,7 @@ class FineGrayCensCox {
 
   double rij(std::size_t k, std::size_t j) const {
     const std::size_t s = str_[k], g = grp_[k];
+    if (et_[s][j] > last_[g]) return 0.0;      // Lambda_g is unknown after the last observation of the group (as finegray_scan.hpp)
     return std::exp(-ex_[k] * (cumL_[g][kj_[s][g][j]] - cumL_[g][ks_[k]]));
   }
   double rget(std::size_t k, std::size_t j) const { return cached_ ? cache_[roff_[k] + j - jle_[k]] : rij(k, j); }
@@ -559,13 +562,15 @@ class FineGrayCensCox {
   std::vector<double> w_, off_;
   std::vector<std::size_t> str_, grp_;
   std::vector<int> kind_;                                   // 0 censored, 1 interest, 2 competing
-  std::vector<double> theta_, ex_;                          // z_i gamma and its exponential
+  std::vector<double> theta_, ex_;                          // z_i gamma and exp(z_i gamma - cmax_)
+  double cmax_ = 0.0;                                       // largest z_i gamma
   std::vector<std::size_t> jle_, ks_;                       // event times <= X_i in the stratum; censoring jumps < X_i in the group
   std::size_t ns_ = 1, ng_ = 1, nev_ = 0;
   std::vector<std::size_t> act_;
   std::vector<std::vector<std::size_t>> sk_;
   std::vector<std::vector<double>> et_, ed_;
-  std::vector<std::vector<double>> ju_, dl_, s0i_, cumL_, cumH_;   // censoring jumps, dLambda, 1/S0c, Lambda and H1 after k jumps
+  std::vector<double> last_;                                        // last observation of every censoring group
+  std::vector<std::vector<double>> ju_, dl_, s0i_, cumL_, dh_;   // censoring jumps, dLambda, 1/S0c, Lambda after k jumps, dH1
   std::vector<std::vector<std::vector<std::size_t>>> kj_;   // [stratum][group][j]: jumps before the event time t_j
   std::vector<std::size_t> roff_;
   std::vector<double> cache_;

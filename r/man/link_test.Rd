@@ -98,7 +98,8 @@ The Wald statistic equals the square of \eqn{Z_k} computed from \code{coef()} an
 statistic equals twice the difference of \code{logLik()} of the two fits; the score statistic was compared with a
 score and information computed by numerical differentiation of the log-likelihood in independent R code (fourth-order
 differences; agreement between \eqn{10^{-6}} and \eqn{2 \times 10^{-4}} relative, the limit of the differences; the robust score to \eqn{10^{-7}}). No other package tests
-the link of this model. Size and power were estimated by simulation from the joint model of two causes (1000
+the link of this model; the likelihood ratio statistic agrees with the likelihood maximised by an independent Python program to
+\eqn{5 \times 10^{-12}}. The Wald statistic does not depend on the origin or the unit of a covariate or of time. Size and power were estimated by simulation from the joint model of two causes (1000
 replicates per setting, \code{validation/directcif_link_test/mc_size.R}): at the 5\% level the Wald test rejected
 3.6 to 6.7\% and the likelihood ratio test 4.3 to 7.7\% under the null for \eqn{n} = 300 to 2000; the model-based
 score test 5.5 to 13.3\%, decreasing with \eqn{n}; the robust score test (also with clusters and for both causes together) 0.3 to 5.4\%: conservative at \eqn{n} = 300,

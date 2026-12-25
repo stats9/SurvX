@@ -54,7 +54,7 @@ cut into folds balanced by status: a share \eqn{1/K} (0.5, 0.25, 0.2) takes one 
 number of 20 folds, so that it is met to the nearest 5\% (0.7 takes 14 of 20). The function then fits the model to the rest and everything it needs (all-cause survival, censoring). Not used with a fitted model.}
 
 \item{model}{with a formula: \code{"csc"} (default; all causes, so no other model is needed) or \code{"fg"} (cause \code{cause}, with a
-\code{\link{cox}} model of the time to any event for the survival function).}
+\code{\link{cox}} model of the time to any event for the survival function). Refused when a fitted model is given instead of a formula.}
 
 \item{seed, rng}{seed of the split and generator, as in the other functions with random numbers: \code{rng = "R"} (default) uses
 R's generator after \code{set.seed(seed)}, \code{"core"} the generator of the core (needs a whole-number seed).}
@@ -81,11 +81,11 @@ Bounds are nested, \eqn{L_\beta(x) = \inf\{t \le \tau : F_1(t \mid x) \ge \beta\
 (\eqn{\tau}{tau} if the set is empty). The level is the largest \eqn{\beta}{beta} for which the mean of the estimating function over
 the calibration data is not negative, the function being the inverse-probability-of-censoring weighted indicator minus
 \eqn{1-\alpha}{1 - alpha} (IPCW), its augmented version (AIPCW; Ezzatabadipour and Delino, submitted) or the mean predicted
-coverage (COR). The censoring survival function enters through its product-integral hazard. The guarantee is
+coverage (COR). A mean within 1e-12 of 0 counts as 0, so that rounding does not decide between two levels. The censoring survival function enters through its product-integral hazard. The guarantee is
 training-conditional and needs independent subjects, censoring independent of the event given the covariates, and calibration data
 independent of the training data; models with delayed entry, weights, strata, an offset or clusters are refused.
 The competing-risks form is cited as submitted. The model that supplies the cumulative incidence must not have seen the
-calibration data; the function cannot check this.
+calibration data; the function warns when both have the same times and event types, and cannot check more.
 
 The all-cause survival function \eqn{S} is needed for the augmentation: it is one minus the sum of the incidences when the
 model holds all causes, one minus the incidence when the data have one event type, and otherwise \code{survival}.
@@ -97,7 +97,8 @@ Subjects are independent and followed from time 0; censoring is independent of t
 the Cox model of the censoring time given in \code{censoring} with \code{\link{ph_test}}, and compare it with the default
 Kaplan-Meier); the calibration data are a random sample from the population the bounds will be used for and were not used to
 fit the model. The guarantee is for a new subject drawn from that population, averaged over it: it is not a statement
-about every covariate value, and a subject unlike the calibration data has no guarantee. Use \code{\link{assess}} to see whether
+about every covariate value, and a subject unlike the calibration data has no guarantee. With coarse times (many equal values, such as whole years)
+the bounds are conservative, those of \code{"cor"} most: its coverage was 1.00 for 80\% bounds in a simulation with times rounded up to 1/4 of the horizon. Use \code{\link{assess}} to see whether
 the model itself is calibrated; a poor model still gives valid but uninformative (early) bounds.
 }
 
@@ -118,6 +119,7 @@ does not matter; curves that disagree show that the censoring or survival model 
   \item{"give the horizon"}{the horizon is a choice of the question and has no default.}
   \item{"... give the all-cause survival function as survival ="}{a model of one cause (\code{fg}) and data with other causes.}
   \item{"... add up to more than 1"}{the model gives impossible incidences for some subjects; give \code{survival =}.}
+  \item{"data holds the subjects that the model was fitted to"}{a warning: the bounds have no guarantee; calibrate on other subjects.}
   \item{"the model has delayed entry, case weights, ..."}{the theory is for independent subjects followed from time 0.}
   \item{"the censoring survival function reaches 0 before the horizon"}{no subject is followed to the horizon; lower it.}
 }

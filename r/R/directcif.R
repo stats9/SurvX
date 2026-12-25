@@ -88,9 +88,10 @@
 #'   \code{timing}). With \code{timing}, the time ratio then changes with time.
 #' @param df degrees of freedom of the spline baseline.
 #' @param knots optional list with one vector for each cause: the knots (log time, increasing, boundary knots first and last),
-#'   for the spline baseline; a list of another length or a vector is refused.
+#'   for the spline baseline; a list of another length or a vector is refused. With \code{"weighted"} also one vector, the knots of the
+#'   cause of interest.
 #' @param constraint \code{"joint"} only: keep the sum of the fitted incidences below 1 within
-#'   follow-up (see Details).
+#'   follow-up (see Details). \code{TRUE} with another \code{estimation} is refused.
 #' @param censoring_grid \code{"weighted"} only: coarsen the estimated censoring distribution to at
 #'   most this many support points (0 = exact). With the PH link the exact fit is linear in the
 #'   sample size; with other links its cost grows with the number of competing events times the
@@ -131,7 +132,7 @@
 #'   \code{strata()} or \code{censoring_strata}.
 #' @param truncation \code{"weighted"} with delayed entry and \code{censoring} only: a one-sided formula for a Cox
 #'   model of the entry time in reversed time (Vakulenko-Lagun et al. 2022), as in \code{\link{fg}}.
-#' @param init optional starting values on the estimation scale.
+#' @param init optional starting values on the estimation scale, one for each parameter of \code{coef(fit)}, in its order.
 #' @param max_iter,tol iteration limit and convergence tolerance.
 #' @details
 #' \subsection{Estimators}{
@@ -185,7 +186,10 @@
 #'   \item{\code{"spline"}}{\eqn{\log u(t)} a restricted cubic spline in \eqn{\log t} with \code{df}
 #'     degrees of freedom; \code{gamma0, gamma1, ...}. Royston and Parmar (2002), Mozumder et al. (2018).}
 #' }
-#' For baselines given as a CIF the baseline is the CIF at \eqn{z = 0}; centre continuous covariates.
+#' For baselines given as a CIF (the mixtures and \code{"logistic3"}) the baseline is the CIF at \eqn{z = 0}, and the model itself
+#' depends on the origin of the covariates: centre continuous covariates. A covariate far from 0 (mean above 16 standard
+#' deviations, such as a calendar year) gives a warning. The other families absorb a shift of the covariates: the model does not
+#' depend on their origin, and covariates far from 0 are centred during the fit.
 #' }
 #' \subsection{Coherence and convergence}{
 #' The published models do not force \eqn{\sum_k F_k \le 1}. By default the model is fitted as
@@ -248,7 +252,8 @@
 #'     estimate of \eqn{G} counts the events before the censorings (as without entry), whereas \code{fg()} counts
 #'     them in the risk set of the censoring; the two coincide without such ties.}
 #'   \item{Censoring groups and models}{\code{censoring_strata} (default: the model strata) estimates the weights
-#'     within groups. \code{censoring = ~ z} replaces \eqn{G} by a Cox model of the censoring time, one Breslow
+#'     within groups; what remains of the weight at the last observation of a group ends there.
+#'     \code{censoring = ~ z} replaces \eqn{G} by a Cox model of the censoring time, one Breslow
 #'     baseline per group (Fine and Gray 1999, sec. 4; Scheike and Zhang 2011); with delayed entry every row then
 #'     starts at 0 with the case weight \eqn{1 / H(Y_i \mid z_i)}, \eqn{H} the entry distribution, marginal or from
 #'     \code{truncation = ~ z} (Vakulenko-Lagun et al. 2022), exactly as in \code{\link{fg}}; the nuisance fits are
@@ -326,6 +331,9 @@
 #'   \item "no events" or "no events of cause ...": the cause of interest (or, with
 #'     \code{estimation = "constrained"}, a competing cause) has no events in the data.
 #'   \item "unknown baseline: ...": the family names are listed in the message.
+#'   \item "no events of cause ...; number the causes of the data 1, 2, ... without a gap": the joint estimator models every
+#'     cause up to the largest status. "weights: the events of cause ... have the weight 0": the cause has no information left.
+#'   \item A warning that a covariate "lies far from 0 in the data": see Baseline families; use for example \code{I(year - 2000)}.
 #'   \item "estimation = "constrained" needs at least two causes" and "... needs a baseline with a
 #'     plateau (not weibull or spline)": the constrained estimator models the competing causes through
 #'     distributions with a plateau.
@@ -653,13 +661,26 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
   estimation <- match.arg(estimation); variance <- match.arg(variance)
   ew_given <- !missing(entry_weights); entry_weights <- match.arg(entry_weights)
   cond <- if (missing(cond)) "logistic"
-          else vapply(cond, match.arg, character(1), choices = c("logistic", "weibull", "loglogistic", "lognormal"), USE.NAMES = FALSE)
+          else {
+            k <- if (is.character(cond) && length(cond)) pmatch(cond, names(.cond_codes), duplicates.ok = TRUE) else NA
+            if (anyNA(k)) stop("cond must be one of ", paste0('"', names(.cond_codes), '"', collapse = ", "), ", one for all competing causes or one per competing cause", call. = FALSE)
+            names(.cond_codes)[k]
+          }
   if (!is.logical(robust) || length(robust) != 1L || is.na(robust)) stop("robust must be TRUE or FALSE", call. = FALSE)
+  words <- is.character(baseline) || is.list(baseline) && !is.data.frame(baseline) && all(vapply(baseline, function(b) is.character(b) && length(b) == 1L, NA))
+  if (!words) stop("baseline must be the name of a baseline (", paste(names(.base_codes), collapse = ", "), "), or one name per cause", call. = FALSE)
+  baseline <- as.character(unlist(baseline))
+  if (is.data.frame(link) || !(is.character(link) || is.numeric(link) || is.list(link)))
+    stop("link must be \"PH\", \"PO\", \"GOR\" or a number, one value for all causes or one per cause", call. = FALSE)
+  if (isTRUE(constraint) && estimation != "joint") stop("constraint = TRUE is used only with estimation = \"joint\"", call. = FALSE)
+  if (is.data.frame(tvc)) stop("tvc must be a one-sided formula such as ~ x, or a list of them named by the causes, such as list(\"1\" = ~ x)", call. = FALSE)
+  if (!is.character(link)) for (l in link) .parse_link(l)
   if (missing(data)) data <- environment(formula)
   f <- .sx_frame(formula, data, entry_ok = TRUE, what = "directcif()", interval_ok = TRUE, specials_ok = TRUE, offset_ok = TRUE)
   K <- max(f$status)
   co <- if (K >= 1L) .sx_cause_offsets(cause_offset, data, f, K) else list(values = NULL, formulas = NULL)
-  mods <- list(w = .par_weights(weights, .sx_frame_rows(f, data)), robust = robust, co = co, tvc = tvc)
+  mods <- list(w = .par_weights(weights, .sx_frame_rows(f, data), if (is.data.frame(data)) nrow(data)), robust = robust, co = co, tvc = tvc)
+  .dc_check_causes(f$status, mods$w, K, if (estimation == "joint") NULL else cause)
   if (estimation == "weighted") {
     mods$cens <- .dc_cens_args(f, data, censoring_strata, censoring, truncation, entry_weights)
     .dc_check_weighted_args(mods, as.integer(cause))
@@ -672,6 +693,45 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
   }
   .directcif_core(cl, f, baseline, link, estimation, as.integer(cause), cond, df, knots, constraint, censoring_grid, init, max_iter, tol,
                   variance = variance, timing = timing, shape = shape, mods = mods)
+}
+
+# The causes of the data: 1, 2, ..., K without a gap for the models of all causes (cause NULL, or the constrained model, which checks
+# its competing causes itself), and events with a positive weight
+.dc_check_causes <- function(status, w, K, cause) {
+  if (K < 1L) return(invisible())                                     # "no events" follows
+  if (!is.null(cause) && !(is.numeric(cause) && length(cause) == 1L && is.finite(cause) && cause >= 1 && cause == trunc(cause)))
+    stop("cause must be a whole number, 1 or larger", call. = FALSE)
+  want <- if (is.null(cause)) seq_len(K) else as.integer(cause)
+  gone <- setdiff(want, status)
+  if (length(gone))
+    stop("no events of cause ", paste(gone, collapse = ", "), if (is.null(cause)) "; number the causes of the data 1, 2, ... without a gap", call. = FALSE)
+  gone <- if (is.null(w)) integer(0) else setdiff(want, status[w > 0])
+  if (length(gone)) stop("weights: the events of cause ", paste(gone, collapse = ", "), " have the weight 0", call. = FALSE)
+}
+
+# One value for all causes, one per cause, never another number of them (baseline and link)
+.dc_per_cause <- function(v, K, what) {
+  if (!length(v) %in% c(1L, K))
+    stop(what, " must be one ", if (what == "link") "value" else "name", " for all causes or one per cause (", K, " causes here), not ", length(v),
+         if (what == "link") " values" else " names", call. = FALSE)
+}
+
+# The knots of a spline baseline of one cause
+.dc_knots_ok <- function(z) is.numeric(z) && length(z) >= 2L && all(is.finite(z)) && !is.unsorted(z, strictly = TRUE)
+
+# A baseline given as an incidence (the mixtures, the modified logistic) describes subjects with all covariates 0 and changes its form when a
+# covariate is measured from another origin: a covariate far from 0 (a calendar year) makes it an extrapolation. Nothing is changed here;
+# the other baselines absorb the shift, and the core centres them (core/include/survcore/direct_centre.hpp).
+.dc_far_origin <- function(f, baseline) {
+  b <- setdiff(baseline, c("gompertz", "gompertz3", "weibull", "spline"))
+  if (!length(b) || !ncol(f$X)) return(invisible())
+  r <- .C("SX_far_columns", nrow(f$X), ncol(f$X), .rm(f$X), far = integer(ncol(f$X)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  .sx_rc(r$rc, "origin of the covariates")
+  if (any(r$far == 1L))
+    warning("baseline \"", b[1L], "\" is the incidence of a subject with every covariate equal to 0, and ", paste(colnames(f$X)[r$far == 1L], collapse = ", "),
+            " lies far from 0 in the data (mean above 16 standard deviations): the fit depends on this origin and can be poor; centre the covariate, ",
+            "for example I(year - 2000)", call. = FALSE)
+  invisible()
 }
 
 # Refusals of the modifiers of the constrained model: it takes entry, weights, robust and clusters (ADR-029, step 7 of
@@ -703,7 +763,6 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
   if (!is.null(Tm)) attr(Tm, "assign") <- NULL
   V <- cbind(Tm, S)
   if (is.null(V)) return(list(V = NULL, vuse = NULL, S = NULL, tvc = NULL))
-  if (!is.null(S)) .sx_check_collinear(cbind(f$X, S), what = "covariates and strata")
   vuse <- matrix(0L, sum(nb), ncol(V))
   r0 <- 0L
   for (k in seq_len(K)) {
@@ -793,13 +852,11 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
                             variance = "ipcw", timing = NULL, shape = NULL, mods = NULL) {
   n <- length(f$time); p <- ncol(f$X); K <- max(f$status)
   if (K < 1L) stop("no events", call. = FALSE)
-  if (estimation == "joint" && !length(link) %in% c(1L, K))
-    stop("link must be one value for all causes or one per cause (", K, " causes here), not ", length(link), " values", call. = FALSE)
-  if (estimation == "joint" && !length(baseline) %in% c(1L, K))
-    stop("baseline must be one name for all causes or one per cause (", K, " causes here), not ", length(baseline), " names", call. = FALSE)
+  .dc_per_cause(link, K, "link")
+  .dc_per_cause(baseline, K, "baseline")
   if (estimation == "joint" && !is.null(knots) && any(baseline == "spline") &&
-      !(is.list(knots) && length(knots) == K && all(vapply(seq_len(K), function(k) { z <- knots[[k]]; baseline[(k - 1L) %% length(baseline) + 1L] != "spline" || is.numeric(z) && length(z) >= 2L && all(is.finite(z)) && !is.unsorted(z, strictly = TRUE) }, NA))))
-    stop("knots must be a list with one vector of knots for each cause (", K, " here): log times in increasing order, the boundary knots first and last", call. = FALSE)
+      !(is.list(knots) && length(knots) == K && all(vapply(seq_len(K), function(k) { baseline[(k - 1L) %% length(baseline) + 1L] != "spline" || .dc_knots_ok(knots[[k]]) }, NA))))
+    stop("knots must be a list with one vector of knots for each cause (", K, " here): two or more log times in increasing order, the boundary knots first and last", call. = FALSE)
   if (estimation == "constrained") .dc_refuse_mods(f, mods, estimation)
   bad <- setdiff(baseline, names(.base_codes))
   if (length(bad)) stop("unknown baseline: ", paste(bad, collapse = ", "), "; choose from ", paste(names(.base_codes), collapse = ", "), call. = FALSE)
@@ -809,6 +866,7 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
          "the weighted and constrained estimators need exact event times", call. = FALSE)
   if ((!is.null(timing) || !is.null(shape)) && estimation != "constrained")
     stop("timing and shape (covariates of the time distributions G_k) are for estimation = \"constrained\"", call. = FALSE)
+  .dc_far_origin(f, if (estimation == "joint" || length(baseline) == 1L) baseline else baseline[as.integer(cause)])
   tk <- if (ic) .ic_mid(f$time, f$time2) else f$time       # times for knots and starting values
   if (estimation == "weighted")
     return(.directcif_weighted(cl, f, as.integer(cause), baseline, link, df, knots, censoring_grid, init, max_iter, tol, variance, mods))
@@ -964,7 +1022,11 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
   code <- unname(.base_codes[[baseline]])
   kn <- numeric(0)
   if (baseline == "spline") {
-    if (!is.null(knots)) kn <- as.double(if (is.list(knots)) pick(knots) else knots)
+    if (!is.null(knots)) {
+      kn <- if (is.list(knots) && length(knots)) pick(knots) else knots
+      if (!.dc_knots_ok(kn)) stop("knots must be two or more log times in increasing order, the boundary knots first and last", call. = FALSE)
+      kn <- as.double(kn)
+    }
     else {
       r <- .C("SX_direct_knots", as.integer(n), f$time, f$status, cause, as.integer(df),
               knots = double(df + 1L), nk = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
@@ -1048,7 +1110,7 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
     miss <- setdiff(seq_len(K), unique(f$status[f$status > 0L]))
     if (length(miss)) stop("estimation = \"constrained\": no events of cause ", paste(miss, collapse = ", "), call. = FALSE)
     if (length(cond) != 1L && length(cond) != K - 1L)
-      stop("cond must have length 1 or ", K - 1L, " (one distribution per competing cause)", call. = FALSE)
+      stop("cond must be one name for all competing causes or one per competing cause (", K - 1L, " here), not ", length(cond), " names", call. = FALSE)
     cond <- rep_len(cond, K - 1L)
     if (baseline %in% c("weibull", "spline")) stop("estimation = \"constrained\" needs a baseline with a plateau (not weibull or spline)", call. = FALSE)
   }
@@ -1246,7 +1308,7 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
 
 # the whole design of a direct fit for new data (NULL: the rows of the fit): X, the n x K offset matrix (NULL: none), V
 .dc_design <- function(object, newdata = NULL) {
-  X <- .sx_newX(object, newdata)
+  X <- .sx_some_rows(.sx_newX(object, newdata))
   if (!.dc_has_design(object)) return(list(X = X, offset = NULL, V = NULL))
   O <- NULL
   if (.csc_has_offset(object)) {
@@ -1310,6 +1372,13 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
      cif = double(m * nt), se = double(m * nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
 }
 
+# the cause of a prediction: one number; by default the first cause, or the cause of interest
+.dc_one_cause <- function(object, cause) {
+  if (is.null(cause)) return(if (object@estimation == "joint") 1L else object@interest)
+  if (length(cause) != 1L) stop("cause must be the number of one cause; call predict() once for each cause", call. = FALSE)
+  as.integer(cause)
+}
+
 # D: the design of the rows (.dc_design); a matrix of covariates alone is accepted for fits without strata, time-varying
 # effects or offsets
 .direct_predict <- function(object, D, times, cause, se) {
@@ -1319,8 +1388,7 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
   }
   Xn <- D$X
   nn <- nrow(Xn); nt <- length(times); p <- ncol(object@X)
-  if (is.null(cause)) cause <- if (object@estimation == "joint") 1L else object@interest
-  cause <- as.integer(cause)
+  cause <- .dc_one_cause(object, cause)
   usevar <- isTRUE(se) && all(is.finite(object@vcov))
   v <- if (usevar) as.double(object@vcov) else double(1)
   if (object@estimation == "joint") {
@@ -1378,8 +1446,7 @@ S7::method(predict, DirectCIFFit) <- function(object, newdata = NULL, times, cau
     D <- list(X = D, offset = NULL, V = NULL)
   }
   Xn <- D$X; nn <- nrow(Xn); nt <- length(times); p <- ncol(object@X)
-  if (is.null(cause)) cause <- if (object@estimation == "joint") 1L else object@interest
-  cause <- as.integer(cause)
+  cause <- .dc_one_cause(object, cause)
   usevar <- isTRUE(se) && all(is.finite(object@vcov))
   v <- if (usevar) as.double(object@vcov) else double(1)
   if (object@estimation %in% c("joint", "weighted")) {

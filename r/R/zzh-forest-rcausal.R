@@ -38,7 +38,8 @@ SurvXCausalForest <- S7::new_class("SurvXCausalForest", package = "SurvX",
 #' @param mtry,nodesize,sample_fraction,honesty,bags as in \code{\link{rforest}}; the little bags give the variance.
 #'   In the causal forest each daughter of a split keeps at least \code{nodesize} rows of each treatment group (Wager
 #'   and Athey 2018); \code{honesty} refers to this forest, the preliminary regressions are always honest.
-#' @param propensity optional known probabilities of treatment (randomised trial).
+#' @param propensity optional known probabilities of treatment (randomised trial), above 0 and below 1: one number, or one
+#'   for each row.
 #' @param cluster cluster of every row.
 #' @param threads,seed,rng as in \code{\link{rforest}}.
 #' @details
@@ -75,6 +76,7 @@ SurvXCausalForest <- S7::new_class("SurvXCausalForest", package = "SurvX",
 #'     observed times.}
 #'   \item{\dQuote{causal_forest() takes one event type; ...}}{for competing risks use
 #'     \code{adjusted_risk(method = "aiptw")}.}
+#'   \item{\dQuote{propensity must be probabilities between 0 and 1: ...}}{give one number or one for each row.}
 #' }
 #'
 #' @section Works with:
@@ -128,6 +130,7 @@ causal_forest <- function(formula, data, treatment, horizon = NULL, target = c("
   if (missing(treatment) || !is.character(treatment) || length(treatment) != 1L || !treatment %in% names(data))
     stop("treatment: the name of a column of data, for example treatment = \"arm\"", call. = FALSE)
   d <- .rf_data(formula, data[setdiff(names(data), treatment)])
+  if (identical(formula[[length(formula)]], quote(.))) formula <- .sx_undot(formula, data[setdiff(names(data), treatment)])
   cl$formula <- formula   # the formula itself, also when it was given as a variable: formula() and assess() read it from the call
   if (treatment %in% all.vars(formula[[length(formula)]]) && !identical(formula[[length(formula)]], quote(.)))
     stop("the treatment must not be among the covariates", call. = FALSE)
@@ -192,6 +195,8 @@ causal_forest <- function(formula, data, treatment, horizon = NULL, target = c("
     .rf_average(f, .rf_values(f, 6L), f@leaf, n, oob = TRUE)$out[, 1L]
   }
   if (!is.null(propensity)) {
+    if (!is.numeric(propensity) || !length(propensity) %in% c(1L, n) || anyNA(propensity) || any(propensity <= 0 | propensity >= 1))
+      stop("propensity must be probabilities between 0 and 1: one number, or one for each of the ", n, " rows", call. = FALSE)
     e <- as.double(rep_len(propensity, n))
   } else e <- regress(W, 1L)
   if (anyNA(e)) stop("some rows are never out of bag; increase nuisance_trees", call. = FALSE)
@@ -404,6 +409,8 @@ S7::method(importance, SurvXCausalForest) <- function(object, ..., type = c("per
   if (length(type) == 1L && type != "split")
     stop("a causal forest has no observed effect to compare with, so only the split importance (type = \"split\") is defined", call. = FALSE)
   if (length(se) == 1L && se != "none") stop("standard errors are not available for the split importance", call. = FALSE)
+  unused <- c(groups = !is.null(groups), condition = !is.null(condition), measure = length(measure) == 1L && measure != "default")
+  if (any(unused)) stop(names(which(unused))[1L], " is not used with the split importance of a causal forest", call. = FALSE)
   f <- object@forest; names_x <- colnames(f@X); p <- length(names_x)
   v <- .rf_values(f, 6L)
   r <- do.call(.rf_C, c(list("SX_rf_vimp"), .rf_args(f@trees, f@ntree),

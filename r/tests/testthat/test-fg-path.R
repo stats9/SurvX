@@ -99,8 +99,8 @@ test_that("collinear columns and more columns than events are fitted", {
   set.seed(9)
   P <- matrix(rnorm(60 * 100), 60, 100); colnames(P) <- paste0("v", 1:100)
   s <- data.frame(time = rexp(60), status = sample(0:2, 60, TRUE, c(.3, .5, .2)), P)
-  for (pen in c("lasso", "ridge", "alasso")) expect_true(all(fg_path(Event(time, status) ~ ., s, penalty = pen, select = "none")@converged), info = pen)
-  expect_warning(m <- fg_path(Event(time, status) ~ ., s, penalty = "mcp", select = "bic"), "did not converge")
+  for (pen in c("lasso", "ridge", "alasso", "scad", "mcp")) expect_true(all(fg_path(Event(time, status) ~ ., s, penalty = pen, select = "none")@converged), info = pen)
+  expect_warning(m <- fg_path(Event(time, status) ~ ., s, penalty = "mcp", select = "bic", max_iter = 3), "did not converge")
   expect_true(m@converged[m@index[["bic"]]])
 })
 
@@ -154,4 +154,45 @@ test_that("methods, plots and messages", {
   expect_error(fg_path(pen_form, d, cause = 3, seed = 1), "no events")
   expect_error(fg_path(pen_form, d, folds = 1), "folds")
   expect_true(length(sx_references("fg_path")) > 5)
+})
+
+test_that("colours, line types and widths of the figures can be given", {
+  d <- sim_cr(120, seed = 6); d$u <- rev(d$x)
+  f <- fg_path(Event(time, status) ~ x + u, d, select = "bic", nlambda = 10)
+  pdf(NULL); on.exit(dev.off())
+  expect_silent(plot(f, col = c("black", "grey40"), lty = 1:2, lwd = 3))
+  g <- ggplot2::autoplot(f, type = "path", col = c("black", "grey40"), lty = c("solid", "dotted"), lwd = 2)
+  b <- ggplot2::ggplot_build(g)$data[[2]]
+  expect_setequal(unique(b$colour), c("black", "grey40")); expect_true(all(b$linewidth == 2))
+  expect_error(plot(f, col = "no colour"), "col must be")
+  expect_error(plot(f, lwd = -1), "lwd must be")
+})
+
+test_that("the solver by columns agrees with the expanded rows of the same model (entry at 0), also with more columns than subjects", {
+  same <- function(form, d, tol = 1e-6, ...) {
+    lam <- fg_path(form, d, select = "none", nlambda = 12, lambda_min_ratio = 0.05, tol = 1e-10, ...)@lambda
+    d$zero <- 0
+    left <- form; left[[2]] <- quote(Event(time, status, entry = zero))
+    for (pen in c("lasso", "enet", "ridge")) {
+      a <- fg_path(form, d, penalty = pen, lambda = lam, select = "none", tol = 1e-10, ...)
+      b <- fg_path(left, d, penalty = pen, lambda = lam, select = "none", tol = 1e-10, ...)
+      expect_true(all(a@converged) && all(b@converged))
+      expect_close(coef(a), coef(b), tol)
+      expect_close(a@loglik, b@loglik, 1e-6)
+    }
+  }
+  d <- pen_data()                                                         # no ties: with ties the weights of the two forms differ (ADR-012)
+  same(pen_form, d)
+  same(update(pen_form, . ~ . + strata(g) + offset(o)), d, weights = d$w, censoring_strata = ~ g)
+  set.seed(8); n <- 60; X <- matrix(rnorm(n * 80), n, 80, dimnames = list(NULL, paste0("v", 1:80)))
+  e <- data.frame(d[1:n, c("time", "status")], X)
+  same(reformulate(colnames(X), quote(Event(time, status))), e)
+})
+
+test_that("SCAD and MCP converge with more columns than subjects, where the likelihood becomes flat", {
+  for (sd in 1:6) {
+    set.seed(sd); P <- matrix(rnorm(60 * 100), 60, 100, dimnames = list(NULL, paste0("v", 1:100)))
+    s <- data.frame(time = rexp(60), status = sample(0:2, 60, TRUE, c(.3, .5, .2)), P)
+    for (pen in c("scad", "mcp")) expect_true(all(fg_path(Event(time, status) ~ ., s, penalty = pen, select = "none", nlambda = 60)@converged), info = paste(pen, sd))
+  }
 })

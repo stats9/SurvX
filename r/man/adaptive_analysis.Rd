@@ -39,7 +39,7 @@ test \code{z1} is positive when the experimental group does better.}
 \item{info2_min, info2_max, events2_min, events2_max}{bounds of the re-assessed second-stage information or events. The upper bound is required with \code{cp};
 the lower bound defaults to 0.}
 
-\item{ratio}{allocation ratio (experimental to control) of the log-rank test; default 1. Used only on the log-rank scale.}
+\item{ratio}{allocation ratio (experimental to control) of the log-rank test; default 1. No effect on the information scale.}
 }
 \value{
 An S7 object of class \code{SurvXAdaptiveAnalysis}. \code{as.data.frame()} gives one row per effect size and second-stage size:

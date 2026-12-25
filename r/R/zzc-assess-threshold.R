@@ -17,11 +17,19 @@
   matrix(ifelse(is.nan(o$out), NA_real_, o$out), nq, 4L, byrow = TRUE)
 }
 
-.assess_threshold <- function(risks, labs, times, time, status, cause, cutoffs, W, wt, clc, level, B, seed) {
+# cutoffs = as increasing distinct numbers, checked before anything is fitted; NULL when no values at cutoffs are asked for
+.assess_cutoffs <- function(cutoffs, asked, B) {
+  if (!asked) {
+    if (!is.null(cutoffs)) stop("cutoffs = is used only with measures = \"threshold\"", call. = FALSE)
+    return(NULL)
+  }
   if (is.null(cutoffs)) stop("measures = \"threshold\" needs cutoffs =, the predicted-risk values at which to read sensitivity, specificity, PPV and NPV (for example cutoffs = c(0.1, 0.2))", call. = FALSE)
   if (!is.numeric(cutoffs) || !length(cutoffs) || anyNA(cutoffs) || any(cutoffs < 0 | cutoffs > 1)) stop("cutoffs must be numbers between 0 and 1", call. = FALSE)
   if (!is.numeric(B) || length(B) != 1L || B < 20 || B != round(B)) stop("measures = \"threshold\": B, the number of bootstrap replicates of the intervals, must be a whole number >= 20", call. = FALSE)
-  cutoffs <- sort(unique(as.double(cutoffs)))
+  sort(unique(as.double(cutoffs)))
+}
+
+.assess_threshold <- function(risks, labs, times, time, status, cause, cutoffs, W, wt, clc, level, B, seed) {
   n <- length(time); nt <- length(times); M <- length(risks); nq <- length(cutoffs)
   wcol <- function(j) if (is.null(W)) NULL else as.double(W)[((j - 1L) * n + 1L):(j * n)]
   cell <- function(k, j, q, s) (((k - 1L) * nt + (j - 1L)) * nq + (q - 1L)) * 4L + s

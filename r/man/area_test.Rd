@@ -30,7 +30,8 @@ area_test(
 
 \item{t1, t2}{The interval of integration. The defaults (\code{NULL}) are \code{t1 = 0} (with \code{entry}: the
 larger of the two smallest entry times) and \code{t2} = the smaller of the two largest observed times. An
-error is given when, in one group, nobody is under observation at some point of \eqn{[t_1, t_2)}.}
+error is given when, in one group, nobody is under observation at some point of \eqn{[t_1, t_2)}. \code{t1} must be earlier than the
+last observed time and \code{t2} later than \code{t1}.}
 
 \item{B}{Number of bootstrap replications; the p-value is \eqn{(1 + \#\{T^* \ge T\})/(B + 1)}{(1 + #{T* >= T})/(B + 1)}.
 With \code{B = 0} only the statistic is computed.}

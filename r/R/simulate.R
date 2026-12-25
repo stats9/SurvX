@@ -5,16 +5,26 @@
 .sim_dist <- c(exponential = 0L, weibull = 1L, gompertz = 2L, lognormal = 3L, loglogistic = 4L, gengamma = 5L, rp = 6L, pwexp = 7L)
 .sim_default_scale <- c(exponential = "PH", weibull = "PH", gompertz = "PH", lognormal = "AFT", loglogistic = "AFT", gengamma = "AFT", rp = "PH", pwexp = "PH")
 
-# layout only: a formula whose terms are plain numeric columns of the data needs no model frame; the matrix is the one model.matrix() would give
-# without its intercept (same columns, same order, same names). NULL when any term is something else (factor, logical, transformation, interaction).
-.sim_mm_fast <- function(fm, data) {
-  tl <- attr(stats::terms(fm), "term.labels")
-  if (!length(tl) || !all(tl %in% names(data))) return(NULL)
-  cols <- data[tl]
-  if (!all(vapply(cols, function(v) is.numeric(v) && !is.object(v) && is.null(dim(v)), NA)) || anyNA(cols)) return(NULL)
-  m <- matrix(unlist(cols, use.names = FALSE), ncol = length(tl), dimnames = list(NULL, tl))
-  storage.mode(m) <- "double"
-  m
+# the design matrix of a one-sided formula of the simulator, without its intercept. A formula whose terms are plain numeric columns of the data
+# needs no model frame: the matrix is the one model.matrix() would give (same columns, same order, same names). offset() is refused: a model
+# matrix has no column for it, so it would be left out without a word.
+.sim_mm <- function(fm, data, n, what, element = "offset") {
+  bad <- function(e) stop(what, ": the formula cannot be evaluated in 'data': ", conditionMessage(e), call. = FALSE)
+  tt <- tryCatch(stats::terms(fm, data = data), error = bad)
+  if (!is.null(attr(tt, "offset"))) stop(what, ": offset() cannot be used in this formula", if (nzchar(element)) paste0("; give the known term as the element '", element, "', for example ", element, " = ~ log(exposure)"), call. = FALSE)
+  if ("." %in% all.vars(fm)) stop(what, ": write out the covariates of the formula instead of the dot", call. = FALSE)
+  tl <- attr(tt, "term.labels")
+  if (length(tl) && all(tl %in% names(data))) {
+    cols <- data[tl]
+    if (all(vapply(cols, function(v) is.numeric(v) && !is.object(v) && is.null(dim(v)), NA)) && !anyNA(cols)) {
+      m <- matrix(unlist(cols, use.names = FALSE), ncol = length(tl), dimnames = list(NULL, tl))
+      storage.mode(m) <- "double"
+      return(m)
+    }
+  }
+  mm <- tryCatch(stats::model.matrix(fm, data), error = bad)
+  if (nrow(mm) != n) stop(what, ": the formula dropped rows with missing values; give complete covariates", call. = FALSE)
+  mm[, colnames(mm) != "(Intercept)", drop = FALSE]
 }
 
 # one specification (a cause or the censoring model) -> list(dist, aft, cols (design matrix), coef names, theta (estimation scale), knots)
@@ -37,10 +47,7 @@
     fm <- el[["formula"]]
     if (!inherits(fm, "formula") || length(fm) != 2L) stop(what, ": 'formula' must be one-sided, for example ~ x1", call. = FALSE)
     if (is.null(data)) stop(what, " needs 'data' or 'covariates'", call. = FALSE)
-    mm <- .sim_mm_fast(fm, data)
-    if (is.null(mm)) mm <- tryCatch(stats::model.matrix(fm, data), error = function(e) stop(what, ": the formula cannot be evaluated in 'data': ", conditionMessage(e), call. = FALSE))
-    X <- mm[, colnames(mm) != "(Intercept)", drop = FALSE]
-    if (nrow(X) != n) stop(what, ": the formula dropped rows with missing values; give complete covariates", call. = FALSE)
+    X <- .sim_mm(fm, data, n, what, "")
     q <- ncol(X); cn <- colnames(X)
     if (!q) stop(what, ": the formula has no covariate", call. = FALSE)
     cf <- el[["coef"]]
@@ -115,9 +122,7 @@
     a <- anc[[nm]]
     if (!is.list(a) || !setequal(names(a), c("formula", "coef")) || !inherits(a$formula, "formula") || length(a$formula) != 2L)
       stop(what, ": 'anc$", nm, "' must be a list with a one-sided 'formula' and 'coef'", call. = FALSE)
-    mm <- .sim_mm_fast(a$formula, data)
-    if (is.null(mm)) mm <- tryCatch(stats::model.matrix(a$formula, data), error = function(e) stop(what, ": 'anc$", nm, "': ", conditionMessage(e), call. = FALSE))
-    M <- mm[, colnames(mm) != "(Intercept)", drop = FALSE]
+    M <- .sim_mm(a$formula, data, n, paste0(what, ": 'anc$", nm, "'"), "")
     if (nrow(M) != n || !ncol(M)) stop(what, ": 'anc$", nm, "' needs at least one covariate with no missing value", call. = FALSE)
     if (!is.numeric(a$coef) || length(a$coef) != ncol(M) || any(!is.finite(a$coef)))
       stop(what, ": 'anc$", nm, "$coef' needs ", ncol(M), " finite values (", paste(colnames(M), collapse = ", "), ")", call. = FALSE)
@@ -159,10 +164,7 @@
   if (!is.null(fm)) {
     if (!inherits(fm, "formula") || length(fm) != 2L) stop(what, ": 'formula' must be one-sided, for example ~ x1 + x2", call. = FALSE)
     if (is.null(data)) stop(what, ": 'formula' needs 'data' with the covariates", call. = FALSE)
-    mm <- .sim_mm_fast(fm, data)
-    if (is.null(mm)) mm <- tryCatch(stats::model.matrix(fm, data), error = function(e) stop(what, ": the formula cannot be evaluated in 'data': ", conditionMessage(e), call. = FALSE))
-    X <- mm[, colnames(mm) != "(Intercept)", drop = FALSE]
-    if (nrow(X) != n) stop(what, ": the formula dropped rows with missing values; give complete covariates", call. = FALSE)
+    X <- .sim_mm(fm, data, n, what, "offset")
   }
   p <- ncol(X)
   cf <- sp$coef
@@ -239,10 +241,7 @@
   fm <- tvc[["formula"]]
   if (!inherits(fm, "formula") || length(fm) != 2L) stop(what, ": 'formula' must be one-sided, for example ~ x1", call. = FALSE)
   if (is.null(data)) stop(what, " needs 'data' or 'covariates'", call. = FALSE)
-  mm <- .sim_mm_fast(fm, data)
-  if (is.null(mm)) mm <- tryCatch(stats::model.matrix(fm, data), error = function(e) stop(what, ": the formula cannot be evaluated in 'data': ", conditionMessage(e), call. = FALSE))
-  X <- mm[, colnames(mm) != "(Intercept)", drop = FALSE]
-  if (nrow(X) != n) stop(what, ": the formula dropped rows with missing values; give complete covariates", call. = FALSE)
+  X <- .sim_mm(fm, data, n, what, "")
   q <- ncol(X); J <- M - 1L; cf <- tvc[["coef"]]
   if (!q) stop(what, ": the formula has no covariate", call. = FALSE)
   ok <- is.numeric(cf) && !anyNA(cf) && all(is.finite(cf)) && (if (is.matrix(cf)) nrow(cf) == q && ncol(cf) == J else q == 1L && length(cf) == J)
@@ -306,14 +305,11 @@
   l$value
 }
 
-.sim_cif_x <- function(fm, data, n, what, coef, nm) {
+.sim_cif_x <- function(fm, data, n, what, coef, nm, element = "") {
   if (is.null(fm)) { if (!is.null(coef) && length(coef)) stop(what, ": '", nm, "coef' was given but there is no formula", call. = FALSE); return(list(X = matrix(0, n, 0L), coef = numeric(0))) }
   if (!inherits(fm, "formula") || length(fm) != 2L) stop(what, ": the formula must be one-sided, for example ~ x1 + x2", call. = FALSE)
   if (is.null(data)) stop(what, ": the formula needs 'data' with the covariates", call. = FALSE)
-  mm <- .sim_mm_fast(fm, data)
-  if (is.null(mm)) mm <- tryCatch(stats::model.matrix(fm, data), error = function(e) stop(what, ": the formula cannot be evaluated in 'data': ", conditionMessage(e), call. = FALSE))
-  X <- mm[, colnames(mm) != "(Intercept)", drop = FALSE]
-  if (nrow(X) != n) stop(what, ": the formula dropped rows with missing values; give complete covariates", call. = FALSE)
+  X <- .sim_mm(fm, data, n, what, if (nzchar(nm)) "" else element)
   cf <- coef
   if (!is.numeric(cf) || anyNA(cf) || any(!is.finite(cf))) stop(what, ": '", nm, "coef' must be finite numbers, one per covariate column (", paste(colnames(X), collapse = ", "), ")", call. = FALSE)
   if (!is.null(names(cf))) {
@@ -339,7 +335,7 @@
     bad <- setdiff(names(sp), known)
     if (length(bad)) stop(what, ": unknown element(s) ", paste0("'", bad, "'", collapse = ", "), "; with scale = \"cif\" the elements are ", paste(known, collapse = ", "), call. = FALSE)
     bl <- .sim_cif_baseline(sp, what); al <- .sim_cif_link(sp, what)
-    xx <- .sim_cif_x(sp$formula, data, n, what, sp$coef, "")
+    xx <- .sim_cif_x(sp$formula, data, n, what, sp$coef, "", "offset")
     tv <- NULL
     if (!is.null(sp[["tvc"]])) {
       if (constrained) stop(what, ": 'tvc' is a time-varying effect of a spline baseline of the joint model; the constrained model has none", call. = FALSE)
@@ -498,10 +494,10 @@
 #'   independently with probability \code{p}.
 #' @param coef for \code{sim_binary()} with \code{formula}: the log odds ratios, one per column of its design matrix (without intercept).
 #' @param levels the labels of the categories, in the order of their probabilities (at least two); a single whole number \eqn{L \ge 2}{L >= 2}
-#'   gives the labels \code{"1"}, ..., \code{"L"}. The first level is the reference level of a model (project rule 4).
+#'   (at most 1000000) gives the labels \code{"1"}, ..., \code{"L"}. The first level is the reference level of a model (project rule 4).
 #' @param prob probabilities of the categories (sum 1); default equal probabilities.
 #' @param min,max limits of the uniform distribution (\code{min < max}).
-#' @param values the covariate values, one per subject (the length must equal \code{n}); a factor, a logical or a number.
+#' @param values the covariate values, one per subject (the length must equal \code{n}): a factor, or logical, character or finite numeric values.
 #' @return A specification object (class \code{sx_simcov}) to be placed in the list \code{covariates} of \code{\link{sim_surv}}.
 #' @section Details:
 #' Covariates are drawn independently, or with a Gaussian copula when \code{cor} is given to \code{\link{sim_surv}} (an extension, project rule 10(c), checked by simulation).
@@ -555,7 +551,8 @@ sim_uniform <- function(min = 0, max = 1) { .sim_num1(min, "min"); .sim_num1(max
 #' @export
 sim_categorical <- function(levels, prob = NULL) {
   .sx_check_args()
-  if (is.numeric(levels) && length(levels) == 1L && is.finite(levels) && levels >= 2 && levels == round(levels)) levels <- as.character(seq_len(levels))
+  if (!is.atomic(levels)) stop("'levels' must be at least two distinct labels (or one whole number >= 2)", call. = FALSE)
+  if (is.numeric(levels) && length(levels) == 1L && is.finite(levels) && levels >= 2 && levels <= 1e6 && levels == round(levels)) levels <- as.character(seq_len(levels))
   levels <- as.character(levels)
   if (length(levels) < 2L || anyDuplicated(levels) || anyNA(levels)) stop("'levels' must be at least two distinct labels (or one whole number >= 2)", call. = FALSE)
   if (is.null(prob)) prob <- rep(1 / length(levels), length(levels))
@@ -564,7 +561,10 @@ sim_categorical <- function(levels, prob = NULL) {
 }
 #' @rdname sim_covariates
 #' @export
-sim_fixed <- function(values) { if (!is.atomic(values) || !length(values) || anyNA(values)) stop("'values' must be a vector without missing values", call. = FALSE); .sim_cov("fixed", values = values) }
+sim_fixed <- function(values) {
+  if (!is.atomic(values) || !length(values) || !is.null(dim(values)) || anyNA(values) || (is.numeric(values) && any(!is.finite(values)))) stop("'values' must be a vector without missing or infinite values, one per subject", call. = FALSE)
+  .sim_cov("fixed", values = values)
+}
 
 # the data frame of covariates of 'covariates'; seed already resolved (the covariates use stream 1, .seed_plus(seed, 1))
 # ---- delayed entry (SIM2 slice 3): left truncation by discarding and redrawing -------------------------------------------------------------------
@@ -588,7 +588,7 @@ sim_fixed <- function(values) { if (!is.atomic(values) || !length(values) || any
   if (!is.null(data)) stop("'entry' is not offered with 'data': discarding subjects whose event precedes their entry changes the covariate distribution of the rows, so the number of rows could no longer be kept; ",
                            "give the covariates to draw as 'covariates' (the discarded subjects are then redrawn)", call. = FALSE)
   if (is.null(covariates) && !is.null(cor)) stop("'cor' is the correlation of the drawn covariates: give 'covariates' too", call. = FALSE)
-  if (is.null(n) || !is.numeric(n) || length(n) != 1L || !is.finite(n) || n < 1 || n != base::round(n)) stop("'entry' needs 'n' (one positive whole number of observed subjects)", call. = FALSE)
+  if (is.null(n) || !is.numeric(n) || length(n) != 1L || !is.finite(n) || n < 1 || n > 1e8 || n != base::round(n)) stop("'entry' needs 'n' (one positive whole number of observed subjects, at most 1e8)", call. = FALSE)
   if (!is.null(covariates) && is.list(covariates) && any(vapply(covariates, function(cv) inherits(cv, "sx_simcov") && identical(cv$kind, "fixed"), NA)))
     stop("'entry' is not offered with sim_fixed() covariates: the subjects are redrawn, so a vector of fixed values has no meaning; use a function of n", call. = FALSE)
   if (isTRUE(truth) && !is.null(covariates) && is.null(truth_at) && is.null(.sim_cov_ref(covariates)))
@@ -672,7 +672,8 @@ sim_fixed <- function(values) { if (!is.atomic(values) || !length(values) || any
 #' @param shape,scale shape and scale of the Weibull censoring time (\code{cens_informative()} has \code{shape} only), \eqn{S(t) = \exp\{-(t / scale)^{shape}\}}{S(t) = exp(-(t / scale)^shape)}.
 #' @param min,max limits of the uniform censoring time (\code{0 <= min < max}).
 #' @param formula a one-sided formula of the covariates the censoring depends on, evaluated in the data of \code{sim_surv}.
-#' @param coef the coefficients of the formula (one per column of its design matrix, without intercept).
+#' @param coef the coefficients of the formula (one per column of its design matrix, without intercept); left out when they are given in
+#'   \code{theta} (all parameters on the estimation scale, as for a cause of \code{sim_surv}).
 #' @param baseline the baseline distribution of the censoring time (as the \code{baseline} of a cause: \code{"exponential"}, \code{"weibull"}, ...).
 #' @param ... the parameters of that baseline (\code{rate}, \code{shape}, \code{location}, ...), as for a cause of \code{sim_surv}.
 #' @return A mechanism object (class \code{sx_simcens}) for the list \code{censoring} of \code{\link{sim_surv}}. A function of \code{n} (or of
@@ -735,10 +736,13 @@ cens_informative <- function(rate, shape = 1, strength = 1) {
 }
 #' @rdname sim_censoring
 #' @export
-cens_dependent <- function(formula, coef, baseline = "exponential", ...) {
+cens_dependent <- function(formula, coef = NULL, baseline = "exponential", ...) {
   .sx_check_args()
   if (!inherits(formula, "formula") || length(formula) != 2L) stop("'formula' must be one-sided, for example ~ x1 + x2", call. = FALSE)
-  if (!is.character(baseline) || length(baseline) != 1L) stop("'baseline' must be one distribution name", call. = FALSE)
+  if (!is.character(baseline) || length(baseline) != 1L || !baseline %in% names(.sim_dist)) stop("'baseline' must be one of ", paste(names(.sim_dist), collapse = ", "), call. = FALSE)
+  if (!is.null(list(...)$theta)) {
+    if (!is.null(coef)) stop("with 'theta' the coefficients of 'formula' are part of 'theta'; leave 'coef' out", call. = FALSE)
+  } else if (!is.numeric(coef) || !length(coef) || anyNA(coef) || any(!is.finite(coef))) stop("'coef' must be finite numbers, one per column of 'formula'", call. = FALSE)
   .sim_cens("dependent", spec = c(list(baseline = baseline, formula = formula, coef = coef), list(...)))
 }
 
@@ -856,6 +860,7 @@ cens_dependent <- function(formula, coef, baseline = "exponential", ...) {
     if (is.null(prob)) prob <- 0
     R <- NULL
     if (!is.null(cor)) {
+      if (is.numeric(cor) && !is.matrix(cor) && length(cor) == 1L && !(is.finite(cor) && abs(cor) < 1)) stop("'cor' must be a correlation above -1 and below 1", call. = FALSE)
       if (is.numeric(cor) && length(cor) == 1L) { rho <- cor; cor <- matrix(rho, p, p); diag(cor) <- 1 }
       if (!is.matrix(cor) || !is.numeric(cor) || nrow(cor) != p || ncol(cor) != p)
         stop("'cor' must be one correlation, or a ", p, " x ", p, " matrix over the drawn covariates (", paste(nm[idx], collapse = ", "), ")", call. = FALSE)
@@ -940,10 +945,10 @@ cens_dependent <- function(formula, coef, baseline = "exponential", ...) {
 #' cumulative incidence (\code{\link{directcif}}, joint or constrained, links PH, PO and generalized odds rate) or competing events in
 #' discrete time (the data structure of \code{\link{separable_effects}}).
 #' \strong{Use something else when} the data should come from a model that is not one of these (see the sections below), when power for a planned
-#' trial is wanted (\code{\link{power_surv}} with \code{method = "simulation"}), or when new data should come from a model already fitted (not
-#' offered yet).
+#' trial is wanted (\code{\link{power_surv}} with \code{method = "simulation"}), or when new data should come
+#' from a model already fitted (\code{\link{simulate_fit}}).
 #'
-#' @param n number of subjects. Omit it when \code{data} is given (then \code{n = nrow(data)}).
+#' @param n number of subjects, at most 1e8. Omit it when \code{data} is given (then \code{n = nrow(data)}).
 #' @param causes the event processes. Besides the elements listed below, a cause may have \code{offset} (a one-sided formula: a known term of
 #'   the linear predictor with coefficient one; with \code{scale = "cif"} as \code{directcif(cause_offset = )}), \code{anc} (cause-specific
 #'   hazards: covariates on the shape parameters as \code{parsurv(anc = )}, \code{anc = list(shape = list(formula = ~ z, coef = 0.3))},
@@ -954,7 +959,7 @@ cens_dependent <- function(formula, coef, baseline = "exponential", ...) {
 #'   1, 2, ... in the order given). Each list has the elements \code{baseline} (\code{"exponential"}, \code{"weibull"} (default),
 #'   \code{"gompertz"}, \code{"lognormal"}, \code{"loglogistic"}, \code{"gengamma"}, \code{"rp"}, \code{"pwexp"}), \code{scale} (\code{"PH"},
 #'   \code{"AFT"}, \code{"PO"} or \code{"additive"}; default PH for the exponential, Weibull, Gompertz, \code{rp} and \code{pwexp}, AFT for the others), \code{formula}
-#'   (one-sided, over the columns of \code{data}), \code{coef} (one value per covariate column, named or in order), and the baseline
+#'   (one-sided, over the columns of \code{data}, written out: a dot and \code{offset()} are refused), \code{coef} (one value per covariate column, named or in order), and the baseline
 #'   parameters on their natural scale: \code{rate} (PH: the baseline hazard multiplier, \eqn{H(t) = rate \cdot t^{shape}} for the Weibull),
 #'   \code{shape} (Weibull PH: \eqn{\kappa}{kappa}; Weibull AFT: \eqn{\kappa = 1/\sigma}{kappa = 1/sigma}, the shape of the hazard; Gompertz: the rate
 #'   of change of the hazard, any sign; log-normal, log-logistic and generalised gamma: \eqn{\sigma}{sigma}), \code{location} (AFT: the
@@ -1136,9 +1141,9 @@ cens_dependent <- function(formula, coef, baseline = "exponential", ...) {
 #'   \eqn{10^{-12}}{1e-12} or \eqn{1 - 10^{-12}}{1 - 1e-12}. Needs covariates; not offered with \code{entry}, \code{time_covariates}, discrete time or
 #'   a frailty that multiplies the hazard.
 #' @param truth \code{TRUE} (default) computes the true cumulative incidence, survival and restricted mean; \code{FALSE} skips it.
-#' @param times times at which the truth is evaluated (increasing). Default: 50 equally spaced times up to \code{tmax}.
+#' @param times times at which the truth is evaluated (increasing). Default: 50 equally spaced times up to \code{tmax} (100 with a hazard function of time and covariates).
 #' @param tmax largest time of the truth; default \code{tau} if finite, else the 0.99 quantile of the generated event times.
-#' @param truth_at a data frame of covariate values at which the truth is computed (one row each); default: the distinct covariate rows of
+#' @param truth_at a data frame of covariate values at which the truth is computed (one row each, at least one); default: the distinct covariate rows of
 #'   \code{data} (at most 50; more need this argument), or one row without covariates.
 #' @param seed,rng random numbers as in \code{\link{power_surv}}: \code{rng = "R"} (default) uses R's generator (\code{seed = NULL}: the
 #'   state of \code{set.seed()} governs the result; a number gives the same data on every call and leaves the session's generator
@@ -1379,6 +1384,9 @@ cens_dependent <- function(formula, coef, baseline = "exponential", ...) {
 #' \code{... must take exactly two values}; \code{covariate(s) ... depend on the treatment}; \code{separable effects need ... at least two causes};
 #' with the scales \code{"subdistribution"}, \code{"cif"} and \code{"cif_conditional"} the model is not given by the two hazards and the
 #' request is refused; \code{'separable' asks for a truth} (not with \code{truth = FALSE}).
+#' \code{the covariate name(s) ... are used for the outcome of the simulated data}: a covariate may not be named \code{time} or \code{status}.
+#' \code{'truth_at': ... has the value(s) ..., which do not occur in the data}: give levels that the covariate has.
+#' \code{'cor' must be a correlation above -1 and below 1}.
 #' \code{'time_covariates' ... needs scale = "discrete"}; \code{'time_covariates' must be a named list}; \code{the name(s) ... are taken};
 #' \code{'type' must be "binary" or "normal"}; \code{... is not drawn yet} (use \code{name_lag} or reorder);
 #' \code{... depends on the treatment: say with component}; \code{the value at time 0 precedes the treatment};
@@ -1583,6 +1591,8 @@ sim_surv <- function(n = NULL, causes, data = NULL, covariates = NULL, cor = NUL
   if (.sim_tv_censoring(censoring) && !is.null(censoring_strata)) stop("'censoring_strata' is not offered with censoring in discrete time: put the group into the 'formula' of 'censoring'", call. = FALSE)
   if (!is.numeric(truth_paths) || length(truth_paths) != 1L || !is.finite(truth_paths) || truth_paths < 1000 || truth_paths > 1e7 || truth_paths != base::round(truth_paths))
     stop("'truth_paths' (the number of covariate histories of the truth) must be a whole number from 1000 to 1e7", call. = FALSE)
+  if (!is.null(truth_at) && (!is.data.frame(truth_at) || !nrow(truth_at)))
+    stop("'truth_at' must be a data frame of covariate values with at least one row", call. = FALSE)
   if (.sim_hx_any(causes)) {
     if (!is.null(censoring_strata) || !is.null(entry) || !is.null(interval) || !is.null(cluster) || !is.null(frailty) || !is.null(cure) || !is.null(target) || !is.null(round) ||
         !is.null(separable) || !is.null(time_covariates) || !is.null(measure_times) || !is.null(weights) || !is.null(marker) || !is.null(trial))
@@ -1698,6 +1708,25 @@ sim_surv <- function(n = NULL, causes, data = NULL, covariates = NULL, cor = NUL
   base
 }
 
+# the columns of the outcome cannot be covariates too: the data would hold two columns of one name
+.sim_check_names <- function(data) {
+  bad <- intersect(names(data), c("time", "status"))
+  if (length(bad)) stop("the covariate name(s) ", paste0("'", bad, "'", collapse = ", "), " are used for the outcome of the simulated data; rename them", call. = FALSE)
+}
+# the rows of 'truth_at' with the levels of the data, so that a formula gives the same columns for them (one row holds one level of a text column)
+.sim_truth_levels <- function(at, data) {
+  if (!is.data.frame(at) || is.null(data)) return(at)
+  for (k in intersect(names(at), names(data))) {
+    v <- data[[k]]
+    if (!is.character(v) && !is.factor(v)) next
+    lev <- if (is.factor(v)) levels(v) else sort(unique(v))
+    miss <- setdiff(as.character(at[[k]]), lev)
+    if (length(miss)) stop("'truth_at': '", k, "' has the value(s) ", paste(miss, collapse = ", "), ", which do not occur in the data (", paste(lev, collapse = ", "), ")", call. = FALSE)
+    at[[k]] <- factor(as.character(at[[k]]), levels = lev, ordered = is.ordered(v))
+  }
+  at
+}
+
 .sim_surv_run <- function(cl, n, causes, data, covariates, cor, censoring, censoring_strata, entry, cluster, frailty, cure, target, tau, round, truth, times, tmax, truth_at, seed, rng, ic = FALSE, separable = NULL, time_covariates = NULL, truth_paths = 100000L, measure_times = NULL) {
   if (!is.null(target)) return(.sim_target(cl, target, n, causes, data, covariates, cor, censoring, censoring_strata, entry, cluster, frailty, cure, tau, round, truth, times, tmax, truth_at, seed, rng, separable))
   if (!is.null(entry) && (!is.null(cluster) || !is.null(frailty))) stop("'entry' (delayed entry) is not offered with 'cluster' or 'frailty': the subjects discarded because their event precedes their entry would change the frailty distribution of the subjects that remain, so that the stated variance and the truth would no longer describe the data", call. = FALSE)
@@ -1711,7 +1740,7 @@ sim_surv <- function(n = NULL, causes, data = NULL, covariates = NULL, cor = NUL
   ref_at <- NULL
   if (!is.null(covariates)) {
     if (!is.null(data)) stop("give 'data' or 'covariates', not both", call. = FALSE)
-    if (is.null(n) || !is.numeric(n) || length(n) != 1L || !is.finite(n) || n < 1 || n != base::round(n)) stop("'covariates' needs 'n' (one positive whole number)", call. = FALSE)
+    if (is.null(n) || !is.numeric(n) || length(n) != 1L || !is.finite(n) || n < 1 || n > 1e8 || n != base::round(n)) stop("'covariates' needs 'n' (one positive whole number, at most 1e8)", call. = FALSE)
     seed <- .resolve_seed(seed, rng)
     data <- .sim_covariates(covariates, cor, as.integer(n), seed, rng)
     ref_at <- .sim_cov_ref(covariates)
@@ -1722,8 +1751,10 @@ sim_surv <- function(n = NULL, causes, data = NULL, covariates = NULL, cor = NUL
     if (!is.data.frame(data)) stop("'data' must be a data frame of covariates", call. = FALSE)
     if (!is.null(n) && n != nrow(data)) stop("'n' (", n, ") and the number of rows of 'data' (", nrow(data), ") differ; give one of them", call. = FALSE)
     n <- nrow(data)
+    .sim_check_names(data)
+    if (truth) truth_at <- .sim_truth_levels(truth_at, data)
   }
-  if (is.null(n) || !is.numeric(n) || length(n) != 1L || !is.finite(n) || n < 1 || n != round(n)) stop("give 'n' (one positive whole number) or 'data'", call. = FALSE)
+  if (is.null(n) || !is.numeric(n) || length(n) != 1L || !is.finite(n) || n < 1 || n > 1e8 || n != round(n)) stop("give 'n' (one positive whole number, at most 1e8) or 'data'", call. = FALSE)
   n <- as.integer(n)
   if (!is.list(causes) || !length(causes)) stop("'causes' must be a list of cause specifications (a list of lists for several causes)", call. = FALSE)
   if (!is.null(causes$baseline) || !is.null(causes$rate) || !is.null(causes$formula) || !is.null(causes$theta)) causes <- list(causes)      # one cause given directly

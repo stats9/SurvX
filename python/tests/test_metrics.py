@@ -57,7 +57,7 @@ def test_se_is_close_to_bootstrap_sanity_only():
 def test_calibration_attributes():
     d = make_cr(seed=9)
     cal = survx.calibration(d["time"], d["status"], d["risk"], 2.0)
-    assert set(cal.attrs) == {"error", "oe", "ici", "e50", "e90", "smooth"}
+    assert set(cal.attrs) == {"error", "oe", "ici", "e50", "e90", "smooth", "band"}
     assert len(cal.attrs["oe"]) == 3 and cal.attrs["oe"][1] < cal.attrs["oe"][0] < cal.attrs["oe"][2]
     sm = cal.attrs["smooth"]
     assert sm is not None and np.all(np.diff(sm["predicted"]) >= 0) and len(sm) == len(d["time"])
@@ -86,15 +86,15 @@ def test_status_may_be_bool_and_lists_work():
     (lambda d: survx.brier_score(np.where(np.arange(400) == 3, np.nan, d["time"]), d["status"], d["risk"], 2.0), survx.InvalidInputError, "time must be finite: position 3"),
     (lambda d: survx.brier_score(d["time"], d["status"] - 1, d["risk"], 2.0), survx.InvalidInputError, "status must not be negative"),
     (lambda d: survx.brier_score(d["time"], d["status"] + 0.5, d["risk"], 2.0), survx.InvalidInputError, "whole numbers"),
-    (lambda d: survx.brier_score(d["time"], d["status"], d["risk"], [1.0, 2.0]), survx.InvalidInputError, "t must be a single number"),
-    (lambda d: survx.brier_score(d["time"], d["status"], d["risk"], np.nan), survx.InvalidInputError, "t must be a number"),
-    (lambda d: survx.brier_score(d["time"], d["status"], d["risk"], 2.0, cause=0), survx.InvalidInputError, "cause must be at least 1"),
-    (lambda d: survx.brier_score(d["time"], d["status"], d["risk"], 2.0, cause=1.5), survx.InvalidInputError, "cause must be a single whole number"),
-    (lambda d: survx.brier_score(d["time"], d["status"], d["risk"], "2"), survx.InvalidTypeError, "t must be a single number"),
+    (lambda d: survx.brier_score(d["time"], d["status"], d["risk"], [1.0, 2.0]), survx.InvalidInputError, "t must be one positive finite time"),
+    (lambda d: survx.brier_score(d["time"], d["status"], d["risk"], np.nan), survx.InvalidInputError, "t must be finite numbers"),
+    (lambda d: survx.brier_score(d["time"], d["status"], d["risk"], 2.0, cause=0), survx.InvalidInputError, "cause must be a whole number, 1 or larger"),
+    (lambda d: survx.brier_score(d["time"], d["status"], d["risk"], 2.0, cause=1.5), survx.InvalidInputError, "cause must be a whole number, 1 or larger"),
+    (lambda d: survx.brier_score(d["time"], d["status"], d["risk"], "2"), survx.InvalidTypeError, "t must be finite numbers"),
     (lambda d: survx.brier_score(d["time"], ["a"] * 400, d["risk"], 2.0), survx.InvalidTypeError, "status must be numeric"),
-    (lambda d: survx.auc_t(d["time"], d["status"], d["risk"], 2.0, se=True, level=1.5), survx.InvalidInputError, "level must be a number strictly between 0 and 1"),
-    (lambda d: survx.auc_t(d["time"], d["status"], d["risk"], np.inf, se=True), survx.InvalidInputError, "t must be a finite number"),
-    (lambda d: survx.calibration(d["time"], d["status"], d["risk"], 2.0, groups=0), survx.InvalidInputError, "groups must be at least 1"),
+    (lambda d: survx.auc_t(d["time"], d["status"], d["risk"], 2.0, se=True, level=1.5), survx.InvalidInputError, "level must be a number between 0 and 1"),
+    (lambda d: survx.auc_t(d["time"], d["status"], d["risk"], np.inf, se=True), survx.InvalidInputError, "t must be finite numbers"),
+    (lambda d: survx.calibration(d["time"], d["status"], d["risk"], 2.0, groups=0), survx.InvalidInputError, "groups must be a whole number >= 2"),
     (lambda d: survx.calibration([], [], [], 2.0), survx.InvalidInputError, "time is empty"),
 ])
 def test_precise_errors(call, exc, text):
@@ -111,3 +111,31 @@ def test_no_events_of_the_cause_gives_missing_values_not_an_error_as_in_r():
     assert np.isnan(survx.auc_t(d["time"], z, d["risk"], 2.0))
     cal = survx.calibration(d["time"], z, d["risk"], 2.0)
     assert np.isnan(cal.attrs["ici"]) and cal.attrs["smooth"] is None
+
+
+def test_calibration_without_a_curve():
+    r = np.random.default_rng(4)
+    risk = r.uniform(0.05, 0.9, 400)
+    time, status = r.exponential(-2 / np.log1p(-risk)), r.integers(0, 5, 400) > 0
+    a, b = (survx.calibration(time, status, risk, 2, smoother=k) for k in ("spline", "none"))
+    assert all(np.array_equal(a[k], b[k]) for k in a.names) and np.array_equal(a.attrs["oe"], b.attrs["oe"]) and a.attrs["error"] == b.attrs["error"]
+    assert b.attrs["smooth"] is None and np.isnan([b.attrs[k] for k in ("ici", "e50", "e90")]).all()
+    for more, text in ((dict(band=50, rng=1), "'band' is the band of the smooth"), (dict(bandwidth=0.1), "belongs to smoother")):
+        with pytest.raises(survx.SurvXError, match=text):
+            survx.calibration(time, status, risk, 2, smoother="none", **more)
+
+
+def test_order_of_many_times_that_differ_in_their_last_digits_only():
+    """The sort of the core looks at the first bits of the times first: times that agree in them, ties, 0 and very different scales give the estimate of a comparison sort."""
+    r = np.random.default_rng(11)
+    n = 6000
+    for time in (1 + r.integers(0, 900, n) * 2.0**-52, np.where(r.uniform(size=n) < 0.5, 1e-300, 1e300) * (1 + r.integers(0, 40, n) * 2.0**-50), np.floor(r.exponential(size=n) * 9)):
+        event = r.integers(0, 2, n)
+        f = survx.km("Event(t, e, timefix=FALSE) ~ 1", {"t": time, "e": event}).to_frame()
+        u, at = np.unique(time, return_inverse=True)
+        d, left = np.bincount(at, event), np.bincount(at)
+        at_risk = n - np.r_[0, np.cumsum(left)[:-1]]
+        S = np.cumprod(1 - d / at_risk)
+        got = f[f["time"].isin(u)]
+        np.testing.assert_allclose(got["surv"], S[np.searchsorted(u, got["time"])], rtol=1e-12, atol=1e-14)
+        assert len(got) > 5

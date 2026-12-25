@@ -13,6 +13,8 @@
 //   minimal depth and its threshold: Ishwaran et al. (2010), eq. 6 and sec. 2.4;
 //   partial dependence: Friedman (2001), sec. 8.2; individual conditional expectation: Goldstein et al. (2015);
 //   proximity: Shi & Horvath (2006), sec. 2.
+//   order of the rows of a proximity map: average linkage by the recurrence of Lance & Williams (1967), port of
+//     stats::hclust(method = "average") of R (src/library/stats/src/hclust.f).
 #pragma once
 
 #include "survcore/rforest.hpp"
@@ -233,7 +235,11 @@ inline void weighted_predict(const Forest& f, const Data& dat, const int* leaf, 
     const int* row_leaf = new_leaf + static_cast<std::size_t>(i) * f.ntree;
     double* o = out + static_cast<std::size_t>(i) * width;
     const int used = forest_weights(mem, f.ntree, row_leaf, code, n, i, oob, alpha);
-    if (!used) { std::fill(o, o + width, std::numeric_limits<double>::quiet_NaN()); return; }
+    if (!used) {                                                   // no tree leaves the row out: neither an estimate nor values of the trees
+      std::fill(o, o + width, std::numeric_limits<double>::quiet_NaN());
+      if (tree_out) for (int b = 0; b < f.ntree; ++b) tree_out[static_cast<std::size_t>(b) * m + i] = std::numeric_limits<double>::quiet_NaN();
+      return;
+    }
     if (type == W_WEIGHTS) { std::copy(alpha.begin(), alpha.end(), o); return; }
     if (type == W_QUANTILE) {
       for (int k = 0; k < ngrid; ++k) {
@@ -253,7 +259,8 @@ inline void weighted_predict(const Forest& f, const Data& dat, const int* leaf, 
         while (g < ngrid && grid[g] < x) o[g++] = s;
         double d = 0.0, c = 0.0;
         for (; a < n && dat.y(byy[a], 0) == x; ++a) { c += alpha[byy[a]]; if (dat.y(byy[a], 1) > 0) d += alpha[byy[a]]; }
-        if (d > 0 && atrisk > 0) s *= std::max(0.0, 1.0 - d / atrisk);
+        // the weights sum to 1 and none is below 1 / (trees x rows): a remainder below 1e-12 is the rounding error of the subtractions, not a subject
+        if (d > 0) s = atrisk - d > 1e-12 ? s * (1.0 - d / atrisk) : 0.0;
         atrisk -= c;
       }
       while (g < ngrid) o[g++] = s;
@@ -393,20 +400,42 @@ inline double error_value(int measure, int n, int d, const double* pred, const d
                           int cause) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   if (measure == M_CINDEX) {
-    // 1 - C of Harrell et al. (1982) as in Ishwaran et al. (2008), sec. 5: pairs ordered by time; ties in the prediction 1/2
-    double conc = 0.0, pairs = 0.0;
+    // 1 - C of Harrell et al. (1982) as in Ishwaran et al. (2008), sec. 5: pairs ordered by time; ties in the prediction 1/2.
+    // The subjects enter a tree of cumulative counts (Fenwick 1994) over the ranks of the predictions from the latest time to
+    // the earliest; a case is compared with those already in it: later times, and censorings at its own time. O(n log n).
+    struct Member { double t, r; int s, rank; };
+    std::vector<Member> v;
+    v.reserve(n);
     for (int i = 0; i < n; ++i) {
-      const double ri = pred[static_cast<std::size_t>(i) * d + col], ti = y[static_cast<std::size_t>(i) * q];
-      const int si = static_cast<int>(y[static_cast<std::size_t>(i) * q + 1]);
-      if (std::isnan(ri) || si != cause) continue;
-      for (int j = 0; j < n; ++j) {
-        const double rj = pred[static_cast<std::size_t>(j) * d + col], tj = y[static_cast<std::size_t>(j) * q];
-        const int sj = static_cast<int>(y[static_cast<std::size_t>(j) * q + 1]);
-        if (j == i || std::isnan(rj)) continue;
-        if (!(ti < tj || (ti == tj && sj == 0))) continue;
-        pairs += 1.0;
-        conc += ri > rj ? 1.0 : (ri == rj ? 0.5 : 0.0);
+      const double r = pred[static_cast<std::size_t>(i) * d + col];
+      if (!std::isnan(r)) v.push_back({y[static_cast<std::size_t>(i) * q], r, static_cast<int>(y[static_cast<std::size_t>(i) * q + 1]), 0});
+    }
+    const int m = static_cast<int>(v.size());
+    std::vector<double> level(m);
+    for (int i = 0; i < m; ++i) level[i] = v[i].r;
+    std::sort(level.begin(), level.end());
+    level.erase(std::unique(level.begin(), level.end()), level.end());
+    for (Member& a : v) a.rank = static_cast<int>(std::lower_bound(level.begin(), level.end(), a.r) - level.begin()) + 1;
+    std::sort(v.begin(), v.end(), [](const Member& a, const Member& b) { return a.t != b.t ? a.t > b.t : (a.s == 0) > (b.s == 0); });
+    std::vector<int> count(level.size() + 1, 0), same(level.size() + 1, 0);
+    auto enter = [&](int k) { ++same[k]; for (; k < static_cast<int>(count.size()); k += k & -k) ++count[k]; };
+    double conc = 0.0, pairs = 0.0;
+    int in = 0;
+    for (int a = 0; a < m;) {
+      int b = a;
+      for (; b < m && v[b].t == v[a].t && v[b].s == 0; ++b) enter(v[b].rank);
+      in += b - a;
+      int e = b;
+      for (; e < m && v[e].t == v[a].t; ++e) {
+        if (v[e].s != cause) continue;
+        double below = 0.0;
+        for (int k = v[e].rank - 1; k > 0; k -= k & -k) below += count[k];
+        pairs += in;
+        conc += below + 0.5 * same[v[e].rank];
       }
+      for (int c = b; c < e; ++c) enter(v[c].rank);
+      in += e - b;
+      a = e;
     }
     return pairs > 0 ? 1.0 - conc / pairs : nan;
   }
@@ -626,7 +655,7 @@ inline void importance_variance(int K, int p, const double* sub, const double* f
 }
 
 // minimal depth of every covariate, averaged over the trees (a covariate not used has the depth of the tree), and the mean of
-// the null distribution of a weak covariate with the tree-averaged node counts (Ishwaran et al. 2010, eq. 6)
+// the null distribution of a weak covariate with the tree-averaged counts of split nodes (Ishwaran et al. 2010, eqs. 3 and 6)
 inline void minimal_depth(const Forest& f, int p, double* depth, double* threshold) {
   std::fill(depth, depth + p, 0.0);
   std::vector<double> count;
@@ -639,8 +668,8 @@ inline void minimal_depth(const Forest& f, int p, double* depth, double* thresho
     for (int h = 0; h < nn; ++h) {
       D = std::max(D, dep[h]);
       if (static_cast<std::size_t>(dep[h]) >= count.size()) count.resize(dep[h] + 1, 0.0);
+      if (t.var[h] == -1) continue;                      // a terminal node has theta = 0: only the nodes that are split count (p. 208, before eq. 3)
       count[dep[h]] += 1.0 / f.ntree;
-      if (t.var[h] == -1) continue;
       dep[t.left[h]] = dep[t.right[h]] = dep[h] + 1;
       auto mark = [&](int v) { if (first[v] < 0 || dep[h] < first[v]) first[v] = dep[h]; };
       if (t.var[h] >= 0) mark(t.var[h]);
@@ -705,6 +734,49 @@ inline void proximity(const int* leaf, int n, int B, const int* code, bool oob, 
       prox[static_cast<std::size_t>(i) * n + j] = i == j ? 1.0 : (tot ? static_cast<double>(same) / tot : std::numeric_limits<double>::quiet_NaN());
     }
   });
+}
+
+// the leaves of the average-linkage tree of the dissimilarities D (n x n, symmetric, overwritten), from left to right
+inline void linkage_order(int n, double* D, int* out) {
+  const double inf = std::numeric_limits<double>::infinity();
+  auto at = [&](int i, int j) -> double& { return D[static_cast<std::size_t>(std::min(i, j)) * n + std::max(i, j)]; };
+  std::vector<int> near(n, 0), size(n, 1), node(n), left(n), right(n);
+  std::vector<double> dist(n, inf);
+  std::vector<char> live(n, 1);
+  auto nearest = [&](int i) {                                    // among the later clusters, the first one on ties
+    dist[i] = inf;
+    for (int j = i + 1; j < n; ++j)
+      if (live[j] && at(i, j) < dist[i]) { dist[i] = at(i, j); near[i] = j; }
+  };
+  for (int i = 0; i < n; ++i) { node[i] = -i - 1; nearest(i); }  // negative: one row; m >= 0: the cluster of merger m
+  for (int m = 0; m + 1 < n; ++m) {
+    int a = -1;
+    for (int i = 0; i + 1 < n; ++i)
+      if (live[i] && (a < 0 || dist[i] < dist[a])) a = i;
+    const int b = near[a];
+    live[b] = 0;
+    int l = node[a], r = node[b];                                // a single row stands left of a cluster, an earlier cluster left of a later one
+    if ((l >= 0 && r < 0) || (l >= 0 && r >= 0 && l > r)) std::swap(l, r);
+    left[m] = l; right[m] = r; node[a] = m;
+    dist[a] = inf;
+    for (int k = 0; k < n; ++k) {
+      if (!live[k] || k == a) continue;
+      const double d = (size[a] * at(a, k) + size[b] * at(b, k)) / (size[a] + size[b]);
+      at(a, k) = d;
+      if (a < k) { if (d < dist[a]) { dist[a] = d; near[a] = k; } }
+      else if (d < dist[k]) { dist[k] = d; near[k] = a; }
+    }
+    size[a] += size[b];
+    for (int i = 0; i + 1 < n; ++i)
+      if (live[i] && i != a && (near[i] == a || near[i] == b)) nearest(i);
+  }
+  std::vector<int> todo(1, n > 1 ? n - 2 : -1);
+  for (int k = 0; !todo.empty();) {
+    const int t = todo.back();
+    todo.pop_back();
+    if (t < 0) out[k++] = -t - 1;
+    else { todo.push_back(right[t]); todo.push_back(left[t]); }
+  }
 }
 
 }  // namespace rf

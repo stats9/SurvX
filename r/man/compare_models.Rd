@@ -35,17 +35,19 @@ the folds.}
 \item{formula}{\code{Event(time, status) ~ covariates}, given to every model. \code{strata()}, \code{cluster()},
 \code{offset()} and \code{frailty()} are passed on; a model that cannot use a term is left out with a warning.}
 
-\item{data}{a data frame. Rows with missing values in the variables of \code{formula} are removed.}
+\item{data}{a data frame. Rows with missing values in the variables of \code{formula} are removed (with \code{.}, of all columns).}
 
 \item{models}{a list of models: each element is \code{sx_model()} or a named \code{function(formula, data)} that returns a
-fit with a \code{predict(fit, newdata, times, cause)} method giving the cumulative incidence. A name of the list replaces
+model of this package, a model of another package that \code{\link{assess}} knows (\code{coxph}, \code{CauseSpecificCox}, \code{rfsrc}, ...), or any fit whose class has a
+method \code{predict(fit, newdata, times, cause)} giving the cumulative incidence or is registered with \code{\link{assess_register}}
+(see the section on models that are not of this package in \code{\link{assess}}). A name of the list replaces
 the name of the model. \code{NULL} (default): direct models with a Gompertz baseline (PH and PO links, joint and
 weighted), with two or more causes the constrained PH model with a Weibull \eqn{G}, the Fine-Gray model and the
 cause-specific Cox model.}
 
-\item{times}{time horizons.}
+\item{times}{time horizons, positive; a time beyond the last observed time is computed with a warning, because it cannot be interpreted.}
 
-\item{cause}{cause of interest.}
+\item{cause}{cause of interest, a whole number.}
 
 \item{folds}{number of cross-validation folds (less than 2: apparent performance only). The folds are stratified by the
 event status; with \code{cluster()} or \code{frailty()} they keep every cluster whole.}
@@ -61,7 +63,7 @@ seeded by \code{seed} and leaves R's generator alone. The Python package uses th
 generator, so the same \code{seed} gives the same draws there. The two choices give different
 results.}
 
-\item{groups}{number of risk groups for the calibration error.}
+\item{groups}{number of risk groups for the calibration error, 2 or more.}
 
 \item{measures}{\code{"auto"} (default) or one or several of \code{"brier"} (Brier score with IPA), \code{"ibs"}
 (integrated Brier score, needs two or more \code{times}), \code{"auc"} and \code{"calibration"} (calibration error,
@@ -142,6 +144,9 @@ models with a full likelihood of the same data (see Value).
   \item{\code{model '...' is left out: it could not be fitted: ...}}{the model failed on the full data; the reason of its
     function follows (for example a term it does not take, or a single-event model with competing risks).}
   \item{\code{no model could be compared. ...}}{every model was left out; the message gives the reason for each.}
+  \item{\code{UNRELIABLE VALUES at time ...}}{a time beyond the last observed time; give times within the follow-up.}
+  \item{\code{a term of the formula has no value in ... row(s)}}{a transformation such as \code{log(x)} is not defined for some rows.}
+  \item{\code{fewer subjects than folds}, \code{fewer clusters than folds}}{give fewer \code{folds}.}
   \item{\code{failed in k fold(s)}}{the model failed in some training sets; its cross-validated columns are \code{NA}.
     Use fewer folds or a simpler model.}
   \item{\code{not converged in k fold(s)}}{the predictions of those folds are used; check the model before relying on them.}
@@ -171,7 +176,8 @@ models with a full likelihood of the same data (see Value).
 \code{\link{directcif}}, \code{\link{parsurv}}, \code{\link{cure}}, \code{\link{fg_path}} (\eqn{\lambda} chosen again in
 every training set) and \code{\link{rforest}}; it is also accepted by \code{model_scan(models = )}. A function may return
 a model of any package with a \code{predict(fit, newdata, times, cause)} method. The result has \code{print},
-\code{summary}, \code{plot}, \code{as.data.frame} and \code{\link{sx_references}}.
+\code{summary}, \code{plot}, \code{as.data.frame}, \code{\link{sx_references}} and \code{\link{report}(x, file)} (one HTML file with the summary,
+the figures, the cross-validated and apparent measures, the methods in words, the settings, the call and the references).
 }
 
 \section{Columns of the table}{
@@ -204,7 +210,9 @@ model and is kept in \code{x@integrated} (\code{as.data.frame(x, what = "integra
 The printed differences are those from the model with the lowest Brier score. \code{as.data.frame(x, what = "differences")}
 gives every pair of models for the Brier score, the AUC and the integrated Brier score, cross-validated (\code{data = "cv"})
 and apparent: the difference (model minus the reference of the pair, the one with the lower Brier score), its standard
-error, the p-value of the paired test and the p-value adjusted for the number of pairs (Holm 1979). Measures of
+error, the p-value of the paired test and the p-value adjusted for the number of pairs (Holm 1979). Two models with the same
+predictions (for example \code{\link{cox}} and \code{\link{fg}} with one event type) differ by rounding only: a difference and a
+standard error of at most 1e-10 are set to 0, the p-value is missing and \code{the same} is printed. Measures of
 calibration have no test of a difference. When one model is a special case of another (the same family with more terms, or
 a more general distribution) and both have a likelihood, the likelihood-ratio test of the full-data fits is printed and is
 returned by \code{as.data.frame(x, what = "lr")}; use it for such pairs, because the paired tests of performance
@@ -239,6 +247,7 @@ cm <- compare_models(Event(time, status) ~ x, d, times = c(1, 2), folds = 3,
                                    "my model" = function(f, d) csc(f, d)))
 cm
 as.data.frame(cm)
+report(cm, file = tempfile(fileext = ".html"))
 }
 \references{
 \emph{Cross-validation:}
@@ -259,7 +268,7 @@ Blanche P, Kattan MW, Gerds TA (2019). The c-index is not proper for the evaluat
 All references: \code{sx_references("compare_models")}.
 }
 \seealso{
-\code{\link{model_scan}}, \code{\link{brier_score}}, \code{\link{assess}},
+\code{\link{model_scan}}, \code{\link{report}}, \code{\link{brier_score}}, \code{\link{assess}},
 \code{\link{decision_curve}}, \code{\link{directcif}}, \code{\link{fg}}, \code{\link{csc}},
 \code{vignette("prediction", "SurvX")}.
 }

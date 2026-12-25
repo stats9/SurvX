@@ -41,7 +41,7 @@ pseudo-observations that the sandwich leaves out; the derivatives of the Aalen-J
 tied times are allowed. Several times, case weights, clusters and the restricted means are extensions of the published single-time form
 (checked by simulation); cost proportional to the square of the number of subjects times the number of times.}
 
-\item{max_iter, tol}{iteration limit and relative convergence tolerance of the iteratively reweighted least squares.}
+\item{max_iter, tol}{iteration limit and relative convergence tolerance of the iteratively reweighted least squares, which take Newton steps near the solution.}
 }
 \value{
 An S7 object of class \code{PseudoGLMFit}: \code{coefficients}, \code{vcov}, the pseudo-observations
@@ -70,7 +70,8 @@ The estimating equation is \eqn{\sum_i x_i\,\mu'(\eta_i)\,(\theta_i - \mu_i) = 0
 with \eqn{\mu_i = g^{-1}(\eta_i)}{mu_i = g^-1(eta_i)}. The sandwich variance of Liang and Zeger is reported to be
 conservative for pseudo-observations (Overgaard et al., 2017, 2018); in the Monte Carlo studies of the package (moderate
 censoring, constant hazards) no conservative bias was seen. The leave-one-out
-estimates are computed exactly in the core (cost proportional to the square of the number of subjects), not approximated.
+estimates are computed exactly in the core (cost proportional to the number of subjects times the number of times), not approximated.
+A covariate far from 0 or on a very large or small scale is centred and scaled for the computation; the results are on the scale of the data.
 }
 \section{Interpreting the coefficients}{
 
@@ -110,6 +111,8 @@ higher with the marker above the median (95\% CI 2.1 to 14.3; regression on pseu
   \item{\code{times must be one or more positive numbers}}{give the times at which the measure is modelled.}
   \item{\code{link = ... needs a measure in (0, 1)}}{\code{"logit"} and \code{"cloglog"} are for \code{"cuminc"} and
     \code{"survival"}.}
+  \item{\code{no event of cause ... up to time ...}}{the measure does not vary up to the largest of \code{times}: choose later times, or
+    check \code{cause}.}
   \item{\code{strata() is not available in pseudo_glm()}}{use a covariate.}
   \item{\code{no valid fit was reached}}{the fitted mean left the range of the link (for example a log link with risks
     near 1); use the identity link or fewer covariates.}
@@ -121,7 +124,7 @@ higher with the marker above the median (95\% CI 2.1 to 14.3; regression on pseu
 
 \describe{
   \item{Generics}{\code{print}, \code{summary}, \code{coef}, \code{vcov}, \code{confint}, \code{nobs}, \code{predict} (at the
-    fit times), \code{\link{estimates}}, \code{as.data.frame}, \code{plot} (forest plot; \code{interval}, \code{reference}, \code{col}, \code{lwd} and the five texts \code{title}, \code{subtitle},
+    fit times), \code{\link{estimates}}, \code{as.data.frame}, \code{plot} (forest plot; \code{interval}, \code{reference}, \code{col}, \code{lty}, \code{lwd} and the five texts \code{title}, \code{subtitle},
     \code{xlab}, \code{ylab}, \code{caption} are arguments), \code{formula}, \code{model.matrix}.}
   \item{Prediction performance}{\code{\link{assess}} with \code{times} equal to the fit times.}
   \item{Sources}{\code{\link{sx_references}(fit)}.}

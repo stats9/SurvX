@@ -49,31 +49,72 @@ struct SepInput {
   const double* t = nullptr;   // sensitivity function of method 3 (ADR-024), null: none
 };
 
-// binary pooled logistic model of the outcome on the selected rows; returns the coefficients (bookkeeping around mlogit_fit,
-// whose two-level case is the logistic regression used by the sources, sec. 6.2 of the first source)
-inline void sep_logit(const SepInput& in, const double* X, std::size_t p, const std::vector<std::size_t>& rows, const int* out,
-                      std::vector<double>& b, int& iterations) {
-  const std::size_t m = rows.size();
-  std::vector<double> Xs(m * p), cw(m);
-  std::vector<int> ys(m);
-  for (std::size_t r = 0; r < m; ++r) {
+// Rows of one binary pooled logistic model, with the design on a common scale (condition_design()); built once for all sets of weights.
+struct SepModel {
+  std::size_t p = 0;
+  std::vector<std::size_t> subject;
+  std::vector<int> out;
+  DesignScale cs;
+  std::vector<double> X, start;                              // start: starting value on the scale of the fit (empty: 0)
+  const double* design() const { return cs.data(X.data()); }
+};
+
+inline void sep_model(std::size_t p, const double* X, const std::vector<std::size_t>& rows, const int* sub, const int* out, const double* start, SepModel& m) {
+  m.p = p;
+  const std::size_t n = rows.size();
+  m.X.resize(n * p); m.subject.resize(n); m.out.resize(n);
+  for (std::size_t r = 0; r < n; ++r) {
     const std::size_t i = rows[r];
-    for (std::size_t j = 0; j < p; ++j) Xs[r * p + j] = X[i * p + j];
-    ys[r] = out[i];
-    cw[r] = in.w ? in.w[static_cast<std::size_t>(in.sub[i])] : 1.0;
+    for (std::size_t j = 0; j < p; ++j) m.X[r * p + j] = X[i * p + j];
+    m.subject[r] = sub ? static_cast<std::size_t>(sub[i]) : i;
+    m.out[r] = out[i];
   }
-  std::vector<double> P;
-  mlogit_fit(m, p, 2, Xs.data(), ys.data(), P, iterations, cw.data(), &b);
+  m.cs = condition_design(n, p, m.X.data());
+  m.start.clear();
+  if (start) { m.start.assign(start, start + p); design_to_scaled(m.cs, m.start.data()); }
 }
 
-// fitted hazards on the grid (nsub x nk rows of G, row-major)
+// fit with the weights w of the subjects (null: 1); returns the coefficients and, on request, the fitted probabilities (bookkeeping around
+// mlogit_newton(), whose two-level case is the logistic regression used by the sources, sec. 6.2 of the first source)
+inline void sep_logit(const SepModel& m, const double* w, std::vector<double>& b, int& iterations, std::vector<double>* P = nullptr) {
+  const std::size_t n = m.subject.size();
+  std::vector<double> cw, own;
+  if (w) { cw.resize(n); for (std::size_t r = 0; r < n; ++r) cw[r] = w[m.subject[r]]; }
+  std::vector<double>& pr = P ? *P : own;
+  mlogit_newton(n, m.p, 2, m.design(), m.out.data(), pr, iterations, w ? cw.data() : nullptr, b, m.start.empty() ? nullptr : m.start.data());
+  design_from_scaled(m.cs, b.data());
+}
+
+// fitted hazards on the grid (nsub x nk rows of G, row-major); skip: subjects whose hazards are not needed (weight 0), left at 0
 inline void sep_predict(std::size_t nsub, std::size_t nk, std::size_t p, const double* G, const std::vector<double>& b,
-                        std::vector<double>& h) {
+                        std::vector<double>& h, const double* skip = nullptr) {
   h.assign(nsub * nk, 0.0);
-  for (std::size_t q = 0; q < nsub * nk; ++q) {
-    double eta = 0.0;
-    for (std::size_t j = 0; j < p; ++j) eta += G[q * p + j] * b[j];
-    h[q] = 1.0 / (1.0 + std::exp(-eta));
+  for (std::size_t i = 0; i < nsub; ++i) {
+    if (skip && skip[i] == 0.0) continue;
+    for (std::size_t q = i * nk; q < (i + 1) * nk; ++q) {
+      double eta = 0.0;
+      for (std::size_t j = 0; j < p; ++j) eta += G[q * p + j] * b[j];
+      const double u = exp_nonpos(-std::fabs(eta));
+      h[q] = eta > 0.0 ? 1.0 / (1.0 + u) : u / (1.0 + u);
+    }
+  }
+}
+
+// the models of one data set
+struct SepModels { SepModel y, d, c, a; bool any_c = false; };
+inline void sep_models(const SepInput& in, int method, const double* sy, const double* sd, const double* sc, const double* sa, SepModels& m) {
+  std::vector<std::size_t> ry, rd, rc;
+  for (std::size_t r = 0; r < in.nrow; ++r) {
+    rc.push_back(r);
+    if (in.c[r] == 0) { rd.push_back(r); if (in.d[r] == 0) ry.push_back(r); } else m.any_c = true;
+  }
+  sep_model(in.py, in.Xy, ry, in.sub, in.y, sy, m.y);
+  sep_model(in.pd, in.Xd, rd, in.sub, in.d, sd, m.d);
+  if (method != 1 && m.any_c) sep_model(in.pc, in.Xc, rc, in.sub, in.c, sc, m.c);
+  if (method != 1 && in.pa > 0) {
+    std::vector<std::size_t> ra(in.nsub);
+    for (std::size_t i = 0; i < in.nsub; ++i) ra[i] = i;
+    sep_model(in.pa, in.Xa, ra, nullptr, in.a, sa, m.a);
   }
 }
 
@@ -82,8 +123,8 @@ inline void sep_predict(std::size_t nsub, std::size_t nk, std::size_t p, const d
 // coef_a (pa): coefficients of the treatment model (NaN when not fitted).
 // wmax[3]: largest weight (times the treatment weight over its mean in the arm) of methods 1, 2, 3 (Inf if a weight is not finite; NaN for method 1 and for a method not computed). Returns 0, or -5 when a hazard model has no event or no
 // non-event, -6 when a treatment arm has no subject (checked here because the rows are already split), -7 when the sensitivity function
-// gives a hazard outside [0, 1] on a row at risk (ADR-024).
-inline int sep_estimate(const SepInput& in, int method, double* cif, double* coef_y, double* coef_d, double* coef_c, double* coef_a,
+// gives a hazard outside [0, 1] on a row at risk (ADR-024), -8 when an arm has no event of interest (methods 0 and 3).
+inline int sep_estimate(const SepInput& in, const SepModels& mod, int method, double* cif, double* coef_y, double* coef_d, double* coef_c, double* coef_a,
                         int* iterations, double* wmax) {
   const std::size_t n = in.nsub, K = in.nk;
   auto wt = [&](std::size_t i) { return in.w ? in.w[i] : 1.0; };
@@ -91,36 +132,42 @@ inline int sep_estimate(const SepInput& in, int method, double* cif, double* coe
   for (std::size_t i = 0; i < n; ++i) arm[in.a[i]] += wt(i);
   if (!(arm[0] > 0.0) || !(arm[1] > 0.0)) return -6;
 
-  // rows of the three hazard models and a check that each has both outcomes (weighted)
-  std::vector<std::size_t> ry, rd, rc;
+  // each hazard model needs both outcomes (weighted)
   double ey[2] = {0, 0}, ed[2] = {0, 0}, ec[2] = {0, 0};
   for (std::size_t r = 0; r < in.nrow; ++r) {
     const double ww = wt(static_cast<std::size_t>(in.sub[r]));
     if (!(ww > 0.0)) continue;
-    rc.push_back(r); ec[in.c[r]] += ww;
-    if (in.c[r] == 0) { rd.push_back(r); ed[in.d[r]] += ww; if (in.d[r] == 0) { ry.push_back(r); ey[in.y[r]] += ww; } }
+    ec[in.c[r]] += ww;
+    if (in.c[r] == 0) { ed[in.d[r]] += ww; if (in.d[r] == 0) ey[in.y[r]] += ww; }
   }
   if (!(ey[0] > 0.0) || !(ey[1] > 0.0) || !(ed[0] > 0.0) || !(ed[1] > 0.0)) return -5;
+  if (method == 0 || method == 3) {                           // method 3 averages weighted events of the arm aD: an arm without one has no estimate
+    double ea[2] = {0.0, 0.0};
+    for (std::size_t r = 0; r < in.nrow; ++r)
+      if (in.c[r] == 0 && in.d[r] == 0 && in.y[r] == 1) ea[in.a[in.sub[r]]] += wt(static_cast<std::size_t>(in.sub[r]));
+    if (!(ea[0] > 0.0) || !(ea[1] > 0.0)) return -8;
+  }
   const bool need_c = method != 1 && ec[1] > 0.0;
   const double nan = std::numeric_limits<double>::quiet_NaN();
   if (wmax) for (int j = 0; j < 3; ++j) wmax[j] = nan;
 
   std::vector<double> by, bd, bc;
   int itv[3] = {0, 0, 0};
-  sep_logit(in, in.Xy, in.py, ry, in.y, by, itv[0]);
-  sep_logit(in, in.Xd, in.pd, rd, in.d, bd, itv[1]);
-  if (need_c) sep_logit(in, in.Xc, in.pc, rc, in.c, bc, itv[2]);
+  sep_logit(mod.y, in.w, by, itv[0]);
+  sep_logit(mod.d, in.w, bd, itv[1]);
+  if (need_c) sep_logit(mod.c, in.w, bc, itv[2]);
   for (std::size_t j = 0; j < in.py; ++j) coef_y[j] = by[j];
   for (std::size_t j = 0; j < in.pd; ++j) coef_d[j] = bd[j];
   if (coef_c) for (std::size_t j = 0; j < in.pc; ++j) coef_c[j] = need_c ? bc[j] : std::numeric_limits<double>::quiet_NaN();
   if (iterations) for (int j = 0; j < 3; ++j) iterations[j] = itv[j];
 
   std::vector<double> hy[2], hd[2], hc[2];
-  sep_predict(n, K, in.py, in.Xy0, by, hy[0]);
-  sep_predict(n, K, in.py, in.Xy1, by, hy[1]);
-  sep_predict(n, K, in.pd, in.Xd0, bd, hd[0]);
-  sep_predict(n, K, in.pd, in.Xd1, bd, hd[1]);
-  if (need_c) { sep_predict(n, K, in.pc, in.Xc0, bc, hc[0]); sep_predict(n, K, in.pc, in.Xc1, bc, hc[1]); }
+  const double* skip = in.t ? nullptr : in.w;                 // the sensitivity function is checked for every subject
+  sep_predict(n, K, in.py, in.Xy0, by, hy[0], skip);
+  sep_predict(n, K, in.py, in.Xy1, by, hy[1], skip);
+  sep_predict(n, K, in.pd, in.Xd0, bd, hd[0], skip);
+  sep_predict(n, K, in.pd, in.Xd1, bd, hd[1], skip);
+  if (need_c) { sep_predict(n, K, in.pc, in.Xc0, bc, hc[0], skip); sep_predict(n, K, in.pc, in.Xc1, bc, hc[1], skip); }
 
   // treatment weights v_i (ADR-023); v = w when there is no treatment model
   std::vector<double> v(n);
@@ -128,9 +175,7 @@ inline int sep_estimate(const SepInput& in, int method, double* cif, double* coe
   if (method != 1 && in.pa > 0) {
     std::vector<double> P, ba;
     int ita = 0;
-    std::vector<double> cw(n);
-    for (std::size_t i = 0; i < n; ++i) cw[i] = wt(i);
-    mlogit_fit(n, in.pa, 2, in.Xa, in.a, P, ita, cw.data(), &ba);
+    sep_logit(mod.a, in.w, ba, ita, &P);
     if (coef_a) for (std::size_t j = 0; j < in.pa; ++j) coef_a[j] = ba[j];
     for (std::size_t i = 0; i < n; ++i) v[i] = wt(i) / P[i * 2 + static_cast<std::size_t>(in.a[i])];
   } else if (coef_a) {

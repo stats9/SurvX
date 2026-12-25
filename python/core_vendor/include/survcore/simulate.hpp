@@ -34,19 +34,56 @@ namespace sim {
 
 inline double unif(std::uint64_t& s) { return (static_cast<double>(splitmix64(s) >> 11) + 0.5) * (1.0 / 9007199254740992.0); }
 
+// of each piece of a piecewise exponential baseline: H0 at its start, its rate relative to the first and the logarithm of the rate
+struct PwTable { std::vector<double> before, rate, logr; };
+
 struct CsModel {
   int K = 1;                                    // number of causes
   std::vector<ParSpec> sp;                      // one specification per cause
   std::vector<std::vector<double>> th;          // parameters of each cause, length sp[k].npar()
   std::vector<int> xoff;                        // first covariate column of each cause
+  std::vector<PwTable> pw;                      // set by prepare(); without it, or for an empty table, the general formulas are used
 };
+
+// the tables of the piecewise exponential causes with proportional hazards and one set of rates (Friedman 1982, Ann Stat 10:101-113: H0(t) =
+// sum_j rate_j x exposure of [0, t] in piece j; the sum over the complete pieces is kept): O(log J) per evaluation in place of J exponentials
+inline void prepare(CsModel& m) {
+  m.pw.assign(m.K, PwTable());
+  for (int k = 0; k < m.K; ++k) {
+    const ParSpec& sp = m.sp[k];
+    if (sp.dist != PD_PWEXP || sp.link != 0 || sp.anc) continue;
+    const double* sh = m.th[k].data() + 1 + sp.p;
+    PwTable& w = m.pw[k];
+    double A = 0.0, lo = 0.0;
+    for (std::size_t j = 0; j <= sp.knots.size(); ++j) {
+      w.logr.push_back(j ? sh[j - 1] : 0.0); w.rate.push_back(std::exp(w.logr.back())); w.before.push_back(A);
+      if (j < sp.knots.size()) { A += w.rate[j] * (sp.knots[j] - lo); lo = sp.knots[j]; }
+    }
+  }
+}
+
+inline bool has_table(const CsModel& m, int k) { return !m.pw.empty() && !m.pw[k].rate.empty(); }
+
+// par_hazard() of cause k at time t
+inline ParQ cause_hazard(const CsModel& m, int k, const double* xrow, double t) {
+  const double* x = xrow + m.xoff[k];
+  if (!has_table(m, k) || !(t > 0.0) || !std::isfinite(t)) return par_hazard(m.sp[k], m.th[k], x, t);
+  const PwTable& w = m.pw[k];
+  const std::vector<double>& c = m.sp[k].knots;
+  const std::size_t j = static_cast<std::size_t>(std::lower_bound(c.begin(), c.end(), t) - c.begin());
+  const double u = par_u(m.sp[k], x, m.th[k]);
+  ParQ q;
+  q.H = std::exp(u) * (w.before[j] + w.rate[j] * (t - (j ? c[j - 1] : 0.0)));
+  q.logh = u + w.logr[j];
+  return q;
+}
 
 // cumulative hazard of the whole model at t (sum over the causes) and its derivative with respect to log t, sum_k h_k(t) t
 inline void total_cumhaz(const CsModel& m, const double* xrow, double t, double* H, double* dH) {
   double h = 0.0, hs = 0.0;
   const double lt = std::log(t);
   for (int k = 0; k < m.K; ++k) {
-    const ParQ q = par_hazard(m.sp[k], m.th[k], xrow + m.xoff[k], t);
+    const ParQ q = cause_hazard(m, k, xrow, t);
     h += q.H;
     if (dH) hs += std::exp(q.logh + lt);
   }
@@ -79,6 +116,20 @@ inline double invert_cumhaz(Hfun HF, double e) {
     x = xn;
   }
   return std::exp(x);
+}
+
+// the time at which the cumulative hazard of a piecewise exponential cause with a table equals e: the piece in which H0(t) exp(u) = e lies, solved exactly
+inline double table_time(const CsModel& m, int k, const double* xrow, double e) {
+  const PwTable& w = m.pw[k];
+  const double A = e / std::exp(par_u(m.sp[k], xrow + m.xoff[k], m.th[k]));
+  const std::size_t j = static_cast<std::size_t>(std::upper_bound(w.before.begin(), w.before.end(), A) - w.before.begin()) - 1;
+  const double t = (j ? m.sp[k].knots[j - 1] : 0.0) + (A - w.before[j]) / w.rate[j];
+  return t <= std::exp(40.0) ? t : std::numeric_limits<double>::infinity();      // the horizon of par_quantile()
+}
+
+// par_quantile() of cause k
+inline double cause_quantile(const CsModel& m, int k, const double* xrow, double prob) {
+  return has_table(m, k) ? table_time(m, k, xrow, -std::log1p(-prob)) : par_quantile(m.sp[k], m.th[k], xrow + m.xoff[k], prob);
 }
 
 // one cause with a closed-form quantile (exponential, Weibull, Gompertz, log-normal, log-logistic): the exact inverse of the survival function
@@ -157,12 +208,12 @@ inline void generate_cs(std::size_t n, const CsModel& m, const double* X, std::s
       ucen = unif(si);
     } else {
       const double e = -std::log(unif(si));
-      T = invert_cumhaz([&](double t, double* H, double* dH) { total_cumhaz(m, xi, t, H, dH); }, e);
+      T = m.K == 1 && has_table(m, 0) ? table_time(m, 0, xi, e) : invert_cumhaz([&](double t, double* H, double* dH) { total_cumhaz(m, xi, t, H, dH); }, e);
       uc = unif(si); ucen = unif(si);
     }
     if (!closed && std::isfinite(T)) {                                  // cause with probability h_k(T) / sum_j h_j(T), Beyersmann et al. (2009) eq. (2)
       double mx = -inf;
-      for (int k = 0; k < m.K; ++k) { lh[k] = par_hazard(m.sp[k], m.th[k], xi + m.xoff[k], T).logh; if (lh[k] > mx) mx = lh[k]; }
+      for (int k = 0; k < m.K; ++k) { lh[k] = cause_hazard(m, k, xi, T).logh; if (lh[k] > mx) mx = lh[k]; }
       double tot = 0.0;
       for (int k = 0; k < m.K; ++k) { lh[k] = std::exp(lh[k] - mx); tot += lh[k]; }
       double acc = 0.0; ck = m.K;
@@ -242,7 +293,7 @@ inline void generate_piece(std::size_t n, const CsModel& m, const double* X, std
     if (!(std::isfinite(T) && T <= b)) { time[i] = inf; cause[i] = 0; continue; }
     if (T <= a) T = std::nextafter(a, inf);
     double mx = -inf;
-    for (int k = 0; k < m.K; ++k) { lh[k] = par_hazard(m.sp[k], m.th[k], xi + m.xoff[k], T).logh; if (lh[k] > mx) mx = lh[k]; }
+    for (int k = 0; k < m.K; ++k) { lh[k] = cause_hazard(m, k, xi, T).logh; if (lh[k] > mx) mx = lh[k]; }
     double tot = 0.0;
     for (int k = 0; k < m.K; ++k) { lh[k] = std::exp(lh[k] - mx); tot += lh[k]; }
     double acc = 0.0; int ck = m.K;
@@ -310,8 +361,8 @@ inline void generate_sd(std::size_t n, const CsModel& m, int jb, int pb, const d
     double T; int ck;
     if (ua < f1) {                                                              // cause 1: time from F_1(t | x) / F_1(infinity | x)
       const double q = one_minus_pow(ub * f1, 1.0 / r) / p0;                    // G(t)
-      T = par_quantile(m.sp[0], m.th[0], xi + m.xoff[0], q < 1.0 ? q : 1.0 - 1e-16); ck = 1;
-    } else { T = par_quantile(m.sp[1], m.th[1], xi + m.xoff[1], ub); ck = 2; }
+      T = cause_quantile(m, 0, xi, q < 1.0 ? q : 1.0 - 1e-16); ck = 1;
+    } else { T = cause_quantile(m, 1, xi, ub); ck = 2; }
     double C = inf;
     if (cens) C = closed_form(*cens) ? par_quantile(cens->sp[0], cens->th[0], xi + cens->xoff[0], ucen)
                                      : invert_cumhaz([&](double t, double* H, double* dH) { total_cumhaz(*cens, xi, t, H, dH); }, -std::log(ucen));
@@ -618,8 +669,8 @@ inline bool generate_cure(std::size_t n, bool mixture, const CsModel& m, const d
     const double pi = expit_stable(lin);
     double T;
     if (uc < pi) T = inf;
-    else if (mixture || !(pi > 1e-300)) T = par_quantile(m.sp[0], m.th[0], X + i * ldx + m.xoff[0], ut);
-    else { double pr = std::log(uc) / std::log(pi); if (!(pr < 1.0)) pr = 1.0 - 1e-16; if (pr < 0.0) pr = 0.0; T = par_quantile(m.sp[0], m.th[0], X + i * ldx + m.xoff[0], pr); }
+    else if (mixture || !(pi > 1e-300)) T = cause_quantile(m, 0, X + i * ldx, ut);
+    else { double pr = std::log(uc) / std::log(pi); if (!(pr < 1.0)) pr = 1.0 - 1e-16; if (pr < 0.0) pr = 0.0; T = cause_quantile(m, 0, X + i * ldx, pr); }
     tlat[i] = T; clat[i] = inf;
     if (std::isfinite(T) && T <= tau) { time[i] = T; cause[i] = 1; } else { time[i] = tau; cause[i] = 0; }
   }

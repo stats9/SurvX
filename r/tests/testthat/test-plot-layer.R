@@ -181,3 +181,38 @@ test_that("hazard_np warns when the log limits are far above a small estimate, a
                       warning = function(c) { w2 <<- c(w2, conditionMessage(c)); invokeRestart("muffleWarning") })
   expect_false(any(grepl("100 times the estimate", w2)))
 })
+
+test_that("the curves of a figure differ in their line types, in both engines, and lty changes them", {
+  skip_if_not_installed("ggplot2")
+  expect_equal(.sx_lty(4L), c(1L, 2L, 4L, 3L)); expect_equal(.sx_lty(3L, skip = 2L), c(1L, 4L, 3L)); expect_equal(.sx_lty(3L, "dashed"), rep("dashed", 3L)); expect_equal(.sx_lty_c("33", c(2L, 1L)), c("33", "dashed", "solid"))
+  look <- function(n, k) length(unique(paste(rep_len(seq_len(k), n), .sx_lty(n, ncol = k))))   # colour and type together
+  expect_equal(look(24L, 8L), 24L); expect_equal(look(24L, 6L), 24L); expect_equal(look(24L, 10L), 24L)
+  set.seed(4); n <- 240L
+  d <- data.frame(x = stats::rnorm(n), g = factor(rep(c("A", "B", "C"), 80L)), time = stats::rexp(n) + 0.01, status = rep_len(c(1L, 2L, 0L, 1L), n))
+  d$dead <- as.integer(d$status > 0L)
+  a <- aj(Event(time, status) ~ g, d); a1 <- aj(Event(time, status) ~ 1, d); cx <- cox(Event(time, dead) ~ x + g, d)
+  w <- parsurv(Event(time, dead) ~ x, d, baseline = "weibull")
+  figures <- list(cif = a, km = km(Event(time, dead) ~ g, d, band = "ep"), hazard = hazard_np(Event(time, dead) ~ g, d),
+                  rmtl = rmtl(Event(time, status) ~ g, d, tau = c(0.5, 1)), adjusted = adjusted_risk(cx, d, treatment = "g", times = 1),
+                  decision = decision_curve(list(m1 = cx, m2 = w, m3 = cox(Event(time, dead) ~ 1 + x, d)), data = d, t = 1),
+                  assess = assess(list(m1 = cx, m2 = w, m3 = cox(Event(time, dead) ~ 1 + x, d)), data = d, times = c(0.5, 1)))
+  types <- function(p) {
+    b <- ggplot2::ggplot_build(p)$data
+    unique(unlist(lapply(b, function(l) if (all(c("linetype", "group", "y") %in% names(l)) && length(unique(l$group)) >= 3L) as.character(unique(l$linetype)))))
+  }
+  grDevices::pdf(NULL); on.exit(grDevices::dev.off())
+  for (nm in names(figures)) {
+    f <- figures[[nm]]; arg <- if (nm == "assess") list(what = "brier") else list()
+    p <- do.call(ggplot2::autoplot, c(list(f), arg))
+    expect_gte(length(types(p)), 3L)
+    expect_true("6" %in% types(do.call(ggplot2::autoplot, c(list(f), arg, list(lty = 6)))), info = nm)
+    expect_no_error(do.call(plot, c(list(f), arg))); expect_no_error(do.call(plot, c(list(f), arg, list(lty = c("solid", "33")))))
+    expect_error(do.call(plot, c(list(f), arg, list(lty = "wavy"))), "line types"); expect_error(do.call(plot, c(list(f), arg, list(lty = -1))), "line types")
+  }
+  expect_no_error(hazard_plot(w, lty = "dotdash")); expect_no_error(cif_plot(a, layout = "overlay", lty = c("solid", "33")))
+  p <- cif_plot(a1, layout = "overlay", engine = "ggplot2")        # one curve per cause: colour and line type by cause, with a legend
+  expect_length(types(p) %||% unique(ggplot2::ggplot_build(p)$data[[length(ggplot2::ggplot_build(p)$data)]]$linetype), 2L)
+  expect_equal(p$theme$legend.position, "bottom")
+  s <- cif_plot(a1, layout = "stacked", col = c("red", "blue"), engine = "ggplot2")
+  expect_setequal(unique(ggplot2::ggplot_build(s)$data[[1L]]$fill), c("red", "blue"))
+})

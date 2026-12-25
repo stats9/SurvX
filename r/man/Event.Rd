@@ -28,8 +28,8 @@ time-varying covariates in \code{\link{cox}} and \code{\link{csc}}. Supported by
 other functions stop with a message.}
 
 \item{timefix}{\code{TRUE} (default): times that differ only by floating-point rounding (relative
-difference below about \eqn{1.5 \times 10^{-8}}) are treated as tied, exactly as
-\pkg{survival} does in \code{coxph()} and \code{survfit()}. Such near-ties arise when times are
+difference of the two times at most about \eqn{1.5 \times 10^{-8}}) are treated as tied, for the
+same reason as in \code{coxph()} and \code{survfit()} of \pkg{survival}. Such near-ties arise when times are
 computed (differences of dates divided by 365.25, for example). \code{FALSE} keeps the times as
 they are, as \pkg{cmprsk} and \pkg{prodlim} do.}
 }
@@ -57,10 +57,15 @@ correctly. Treating competing events as censored and using \code{\link{km}} over
 probability of the event (Putter, Fiocco and Geskus 2007).
 
 Rows with a missing value of \code{time} or \code{status} are removed by the model functions.
-The time-fixing rule is that of \code{survival::aeqSurv}: the distinct values of \code{time} and
-\code{entry} are sorted, and a value is merged into the previous one when the gap is at most
-\eqn{\sqrt{\epsilon}} (\eqn{\epsilon} the machine precision), in absolute value or relative to the
-mean absolute time.
+With \code{timefix = TRUE} the distinct values of \code{time} and \code{entry} are sorted, and two
+values \eqn{a < b} become one when \eqn{b - a \le \sqrt{\epsilon}\, b} (\eqn{\epsilon} the machine
+precision; next to an exact 0, when \eqn{b} is below about \eqn{2 \times 10^{-12}} of the median
+time). The rule depends only on the two times, so the result is the same in any unit of time and
+is not changed by a very long follow-up of one subject. \code{survival::aeqSurv} compares the gap
+with \eqn{\sqrt{\epsilon}} and with the mean time instead: with times in ordinary units both rules
+tie the same values, but when all times are very small, or one is about \eqn{10^8} times larger
+than the others, \code{coxph()} and \code{survfit()} also tie times that are distinct, and their
+results then agree with those of this package only with \code{timefix = FALSE}.
 }
 \section{Messages}{
 

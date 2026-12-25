@@ -1,6 +1,6 @@
 // survcore C API: penalised Fine-Gray regression (plan R10c, ADR-033). Descent and sources: survcore/penfg.hpp.
 // The pseudo-likelihoods are those of sc_fg_fit (ADR-012, ADR-013): forward-backward scan without delayed entry
-// (finegray_scan.hpp), weighted counting-process rows with delayed entry (expand.hpp, Geskus 2011; Zhang, Zhang & Fine 2011),
+// (finegray_scan.hpp), weighted risk sets with delayed entry (finegray_entry.hpp, Geskus 2011; Zhang, Zhang & Fine 2011),
 // Cox models for the censoring and entry times (fg_cens_cox.hpp, fg_cov_entry.hpp).
 // EXTENSIONS of the sources (ADR-033, project rule 10c): penalisation with these data modifiers; the cross-validated log
 // pseudo-likelihood, Simon et al. (2011) eq. (11) applied to the Fine-Gray pseudo-likelihood; the ridge initial values of the
@@ -11,10 +11,10 @@
 #include <limits>
 #include <memory>
 #include <vector>
-#include "survcore/cox.hpp"
-#include "survcore/expand.hpp"
 #include "survcore/fg_cens_cox.hpp"
 #include "survcore/fg_cov_entry.hpp"
+#include "survcore/finegray_columns.hpp"
+#include "survcore/finegray_entry.hpp"
 #include "survcore/finegray_scan.hpp"
 #include "survcore/penfg.hpp"
 #include "survcore/scaling.hpp"
@@ -41,7 +41,8 @@ struct PenData : PenFamily {
   std::vector<char> constant;                       // columns without variation in these rows
   int ng = 1, err = 0;
   std::vector<double> gamma_c;                      // censoring model without entry
-  FGRows rows;                                      // expanded data (delayed entry without censoring model)
+  mutable std::unique_ptr<FineGrayScan> base;       // sorted once, shared by the models of all sets of columns
+  mutable std::unique_ptr<FineGrayEntryScan> ebase; // the same with delayed entry
 
   PenData(const PathIn& in_, const std::vector<std::size_t>& idx, bool standardize) : in(in_) {
     n = idx.size();
@@ -92,73 +93,72 @@ struct PenData : PenFamily {
       for (std::size_t j = 0; j < p; ++j)
         X[i * p + j] = constant[j] ? 0.0 : (in.X[idx[i] * p + j] - center[j]) / scale[j];
     if (in.pc) {
-      const ColumnScale cz = scale_columns(n, in.pc, Zc.data());
+      const ColumnScale cz = centre_columns(n, in.pc, Zc.data());
       if (cz.any) Zc = cz.X;
-      if (in.pt) { const ColumnScale ct = scale_columns(n, in.pt, Zt.data()); if (ct.any) Zt = ct.X; }
+      if (in.pt) { const ColumnScale ct = centre_columns(n, in.pt, Zt.data()); if (ct.any) Zt = ct.X; }
       if (!in.entry) {
         CensCoxFit cf = fit_censoring_cox(n, in.pc, time.data(), status.data(), Zc.data(), w.data(),
                                           in.cens_group ? cgrp.data() : nullptr, in.max_iter, in.tol);
         if (cf.fit.var.n != in.pc || (cf.fit.flags & (FIT_NONFINITE | FIT_INFO_NOT_PD | FIT_MAX_ITER))) err = -4;
         else gamma_c = cf.fit.beta;
       }
-    } else if (in.entry) {
-      rows = fg_expand_ext(n, time.data(), status.data(), entry.data(), in.cause, in.weights ? w.data() : nullptr,
-                           in.cens_group ? cgrp.data() : nullptr, static_cast<std::size_t>(ng), in.entry_weights == 1 ? 1 : 0);
-      FGRows r;                                      // rows of positive weight only
-      for (std::size_t k = 0; k < rows.id.size(); ++k)
-        if (rows.w[k] > 0.0) {
-          r.id.push_back(rows.id[k]); r.start.push_back(rows.start[k]); r.stop.push_back(rows.stop[k]);
-          r.status.push_back(rows.status[k]); r.w.push_back(rows.w[k]);
-        }
-      rows = std::move(r);
-      if (rows.id.empty()) err = -3;
     }
   }
 
   std::unique_ptr<PenModel> model(const std::vector<std::size_t>& cols) const override;
+
+  // the likelihood along a path: by columns for the scan without delayed entry, from the models of the sets of columns otherwise
+  std::unique_ptr<PathLik> path() const {
+    if (in.entry || in.pc) return std::unique_ptr<PathLik>(new FamilyPath(*this, in.p));
+    if (cols.empty()) {
+      cols.resize(n * in.p);
+      for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < in.p; ++j) cols[j * n + i] = X[i * in.p + j];
+    }
+    return std::unique_ptr<PathLik>(new FineGrayColumns(n, in.p, time.data(), status.data(), cols.data(), in.cause, w.data(),
+                                                        in.offset ? off.data() : nullptr, in.strata ? strata.data() : nullptr,
+                                                        in.cens_group ? cgrp.data() : nullptr));
+  }
+  mutable std::vector<double> cols;                 // X, one column after the other
 };
 
 // the model objects keep pointers to their data: the holder owns the columns
 struct Holder : PenModel {
-  std::vector<double> X, off;
-  std::vector<int> strata;
+  std::vector<double> X;
   std::unique_ptr<FineGrayScan> scan;
+  std::unique_ptr<FineGrayEntryScan> es;
   std::unique_ptr<FineGrayCensCox> cc;
   std::unique_ptr<FineGrayCovEntry> ce;
-  std::unique_ptr<CoxModel> cox;
   void eval(const std::vector<double>& beta, Eval& out, bool need_hess) const override {
-    if (scan) scan->eval(beta, out, need_hess);
+    if (scan && !need_hess) scan->eval_by_subject(beta, out);
+    else if (scan) scan->eval(beta, out, need_hess);
     else if (cc) cc->eval(beta, out, need_hess);
     else if (ce) ce->eval(beta, out, need_hess);
-    else cox->eval(beta, out, need_hess);
+    else if (need_hess) es->eval(beta, out, true);
+    else es->eval_by_subject(beta, out);
   }
 };
 
 std::unique_ptr<PenModel> PenData::model(const std::vector<std::size_t>& cols) const {
   std::unique_ptr<Holder> h(new Holder());
   const std::size_t p = in.p, k = cols.size();
-  const bool expanded = in.entry && !in.pc;
-  const std::size_t m = expanded ? rows.id.size() : n;
-  h->X.resize(m * k);
-  for (std::size_t r = 0; r < m; ++r) {
-    const std::size_t i = expanded ? static_cast<std::size_t>(rows.id[r]) : r;
-    for (std::size_t a = 0; a < k; ++a) h->X[r * k + a] = X[i * p + cols[a]];
-  }
+  h->X.resize(n * k);
+  for (std::size_t i = 0; i < n; ++i)
+    for (std::size_t a = 0; a < k; ++a) h->X[i * k + a] = X[i * p + cols[a]];
   const double* o = in.offset ? off.data() : nullptr;
   const int* s = in.strata ? strata.data() : nullptr;
   const int* g = in.cens_group ? cgrp.data() : nullptr;
-  if (expanded) {
-    if (o) { h->off.resize(m); for (std::size_t r = 0; r < m; ++r) h->off[r] = off[static_cast<std::size_t>(rows.id[r])]; }
-    if (s) { h->strata.resize(m); for (std::size_t r = 0; r < m; ++r) h->strata[r] = strata[static_cast<std::size_t>(rows.id[r])]; }
-    h->cox.reset(new CoxModel(m, k, rows.stop.data(), rows.status.data(), h->X.data(), rows.w.data(), BRESLOW, rows.start.data(),
-                              s ? h->strata.data() : nullptr, o ? h->off.data() : nullptr));
+  if (in.entry && !in.pc) {
+    if (!ebase) ebase.reset(new FineGrayEntryScan(n, k, entry.data(), time.data(), status.data(), h->X.data(), in.cause, w.data(), o, s, g, in.entry_weights == 1 ? 1 : 0));
+    h->es.reset(new FineGrayEntryScan(*ebase, k, h->X.data()));
   } else if (in.pc && in.entry) {
     h->ce.reset(new FineGrayCovEntry(n, k, in.pc, in.pt, time.data(), status.data(), entry.data(), h->X.data(), Zc.data(),
                                      in.pt ? Zt.data() : nullptr, in.cause, w.data(), o, in.max_iter, in.tol));
   } else if (in.pc) {
     h->cc.reset(new FineGrayCensCox(n, k, in.pc, time.data(), status.data(), h->X.data(), Zc.data(), in.cause, w.data(), o, s, g, gamma_c));
   } else {
-    h->scan.reset(new FineGrayScan(n, k, time.data(), status.data(), h->X.data(), in.cause, w.data(), o, s, g));
+    if (!base) base.reset(new FineGrayScan(n, k, time.data(), status.data(), h->X.data(), in.cause, w.data(), o, s, g));
+    h->scan.reset(new FineGrayScan(*base, k, h->X.data()));
   }
   return std::unique_ptr<PenModel>(h.release());
 }
@@ -197,7 +197,8 @@ bool ridge_initial(const PenData& d, const PathIn& in, std::vector<double>& out)
   Penalty r;
   r.type = PEN_RIDGE;
   std::vector<char> fixed(d.constant.begin(), d.constant.end());
-  PenSolver s(d, in.p, d.N, r, std::vector<double>(in.p, 1.0), fixed, in.max_iter, in.tol);
+  std::unique_ptr<PathLik> lik = d.path();
+  PenSolver s(*lik, in.p, d.N, r, std::vector<double>(in.p, 1.0), fixed, in.max_iter, in.tol);
   const double top = s.lambda_max();
   if (!(top > 0.0)) return false;
   PenPoint pt;
@@ -248,7 +249,8 @@ int fit_path(const PenData& d, const PathIn& in, const Spec& sp, const std::vect
              std::vector<PenPoint>& path, std::vector<double>& q, std::vector<double>& init_std) {
   std::vector<char> fixed;
   if (int rc = penalty_setup(d, in, sp, q, fixed, init_std)) return rc;
-  PenSolver s(d, in.p, d.N, sp.pen, q, fixed, in.max_iter, in.tol);
+  std::unique_ptr<PathLik> lik = d.path();
+  PenSolver s(*lik, in.p, d.N, sp.pen, q, fixed, in.max_iter, in.tol);
   PenPoint pt;
   pt.beta.assign(in.p, 0.0);
   path.clear();
@@ -317,6 +319,7 @@ int sc_fg_path(int n, int p, const double* entry, const double* time, const int*
   std::vector<std::size_t> idx;                                          // rows of positive weight
   for (std::size_t i = 0; i < N; ++i) if (!weights || weights[i] > 0.0) idx.push_back(i);
   if (idx.empty()) return -3;
+  std::stable_sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });   // the scans read the rows in memory order
   PenData full(in, idx, standardize == 1);
   if (int rc = data_error(full)) return rc;
   for (std::size_t j = 0; j < P; ++j) if (full.constant[j]) { *bad_col = static_cast<int>(j); return -6; }
@@ -325,7 +328,8 @@ int sc_fg_path(int n, int p, const double* entry, const double* time, const int*
   std::vector<double> q, init_std;
   std::vector<char> fixed;
   if (int rc = penalty_setup(full, in, sp, q, fixed, init_std)) return rc;
-  PenSolver solver(full, P, full.N, sp.pen, q, fixed, max_iter, tol);
+  std::unique_ptr<PathLik> lik = full.path();
+  PenSolver solver(*lik, P, full.N, sp.pen, q, fixed, max_iter, tol);
   std::vector<double> grid;
   if (lambda_in) grid.assign(lambda_in, lambda_in + NL);
   else {
@@ -370,7 +374,7 @@ int sc_fg_path(int n, int p, const double* entry, const double* time, const int*
   // cross-validation: CV_k = l(beta_{-k}) - l_{-k}(beta_{-k}) (Simon et al. 2011, eq. (11), after van Houwelingen et al. 2006)
   const std::size_t K = static_cast<std::size_t>(nfold);
   std::vector<double> part(K * NL, 0.0);
-  std::vector<double> g, b(P);
+  std::vector<double> b(P);
   for (std::size_t k = 0; k < K; ++k) {
     std::vector<std::size_t> tr;
     for (std::size_t i : idx) if (foldid[i] != static_cast<int>(k) + 1) tr.push_back(i);
@@ -382,7 +386,7 @@ int sc_fg_path(int n, int p, const double* entry, const double* time, const int*
     if (int rc = fit_path(d, in, sp, grid, false, pk, qk, ik)) return rc;
     for (std::size_t l = 0; l < NL; ++l) {
       for (std::size_t j = 0; j < P; ++j) b[j] = pk[l].beta[j] / d.scale[j] * full.scale[j];
-      part[k * NL + l] = solver.loglik_and_grad(b, g) - pk[l].ll;
+      part[k * NL + l] = solver.loglik(b) - pk[l].ll;
     }
   }
   int imax = -1;

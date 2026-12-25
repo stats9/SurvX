@@ -111,7 +111,7 @@ test_that("link_test() refuses what it cannot test, with a precise message", {
   fnc <- suppressWarnings(directcif(Event(time, status) ~ x, data = d, link = "GOR", max_iter = 1L))
   expect_false(fnc@converged)
   expect_error(link_test(fnc), "did not converge")
-  expect_error(link_test(directcif(Event(time, status) ~ x, data = d, link = "GOR"), null = "GOR"), "should be one of")
+  expect_error(link_test(directcif(Event(time, status) ~ x, data = d, link = "GOR"), null = "GOR"), "must be one of")
 })
 
 test_that("print and references of the result", {
@@ -123,4 +123,12 @@ test_that("print and references of the result", {
   refs <- utils::capture.output(print(r <- sx_references(lt)))
   expect_true(any(grepl("Jeong JH, Fine JP \\(2007\\)", r)))
   expect_true(any(grepl("Klein JP, Moeschberger ML \\(2003\\)", r)))
+})
+
+test_that("origin and unit of the covariates and the unit of time change no statistic", {
+  d <- sim_dc_joint(400)
+  tab <- function(D) as.matrix(as.data.frame(link_test(directcif(Event(time, status) ~ x + z, data = D, link = "GOR")))[, c("wald", "lr", "score")])
+  r0 <- tab(d)
+  for (D in list(transform(d, z = z + 1e6), transform(d, z = z * 1e-8), transform(d, time = time * 1e9)))
+    expect_equal(tab(D), r0, tolerance = 1e-5)
 })

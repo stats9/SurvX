@@ -1,0 +1,178 @@
+---
+title: "2. Absolute risk when events compete"
+order: 2
+---
+
+## The question
+
+A patient asks: "What is the chance that I die of my liver disease within five years?" Some patients receive a
+liver transplant first, and can then no longer die *without* a transplant. The two events compete, and the answer
+is the **cumulative incidence** of death, not one minus a Kaplan-Meier curve that treats transplantation as
+censoring.
+
+## The data
+
+`pbc` (from the R package survival) holds the Mayo Clinic trial in primary biliary cholangitis (Therneau and Grambsch 2000).
+The 312 randomised patients are used; status 1 is transplantation, 2 is death.
+
+```{python}
+import numpy as np
+import pandas as pd
+import survx
+
+pd.set_option("display.width", 110, "display.max_columns", None)
+```
+
+```{python}
+d = pd.read_csv("../data/pbc.csv")
+d = d[d["trt"].notna()].copy()                       # the randomised patients
+d["years"] = d["time"] / 365.25
+d["age10"] = (d["age"] - 50) / 10
+d["edema"] = d["edema"].astype(str)
+print(d["status"].value_counts().sort_index())
+```
+
+## Without covariates
+
+```{python}
+a = survx.aj("Event(years, status) ~ 1", d)
+print(a.summary(times=[1, 3, 5]))
+```
+
+## Two regression questions
+
+A covariate can act on the **rate** of an event among those still at risk, or on the **risk** (the cumulative
+incidence). `csc()` models a Cox model for the rate of every cause; `fg()` models the incidence of one cause (Fine
+and Gray 1999).
+
+```{python}
+f = "Event(years, status) ~ age10 + log(bili) + albumin"
+by_rate = survx.csc(f, d)
+by_risk = survx.fg(f, d, cause=2)
+print(by_rate)
+print(by_risk)
+```
+
+Older patients have a higher rate of death and a *lower* rate of transplantation; bilirubin raises both rates. The
+subdistribution hazard ratio of `fg()` describes what this adds up to for the incidence of death.
+
+## The answer for a patient
+
+Two patients aged 50, with albumin 3.5 g/dl and bilirubin 1 or 6 mg/dl:
+
+```{python}
+new = pd.DataFrame({"age10": 0.0, "bili": [1.0, 6.0], "albumin": 3.5})
+print(by_risk.predict(new, times=[1, 3, 5]))
+print(by_rate.predict(new, times=[1, 3, 5], cause=2))
+```
+
+```{python}
+#| fig-cap: "Predicted cumulative incidence of death from the two models, with 95% bootstrap intervals."
+survx.cif_plot({"Fine-Gray": by_risk, "cause-specific Cox": by_rate}, newdata=new, cause=2, B=100, rng=1,
+               labels=["FG, bili 1", "FG, bili 6", "csc, bili 1", "csc, bili 6"], xlab="Years",
+               title="Death without transplantation");
+```
+
+The models agree closely. The numbers behind the figure come from `cif_data()` with the same arguments.
+
+*A sentence for a report:* "For a 50-year-old patient with albumin 3.5 g/dl, the predicted 5-year incidence of
+death before transplantation was 13% with bilirubin 1 mg/dl and 52% with bilirubin 6 mg/dl (Fine-Gray model)."
+
+### Incidences of both causes must not exceed one
+
+Cause-specific models give coherent incidences by construction. Fine-Gray models fitted separately per cause do
+not guarantee it; `cif_coherent()` combines them and changes only the subjects whose sum is above one.
+
+```{python}
+transplant = survx.fg(f, d, cause=1)
+cc = survx.cif_coherent({1: transplant, 2: by_risk}, newdata=new, times=5, rng=1, B=500)
+print(cc)
+```
+
+Here nothing needed changing.
+
+## The risk at one time point
+
+When only the 5-year risk matters, two methods model it directly, without a model of the whole curve:
+
+```{python}
+print(survx.cifreg_binom(f, d, time=5, cause=2))                     # binomial regression, censoring weights
+print(survx.pseudo_glm(f, d, times=5, cause=2, link="logit"))        # pseudo-observations
+```
+
+Both give **odds ratios of having died by 5 years** (Scheike, Zhang and Gerds 2008; Andersen, Klein and Rosthoj
+2003). They use less information than a model of the whole follow-up, so their intervals are wider.
+
+## Risk for a patient who is still alive later
+
+A risk computed at diagnosis is out of date after two years without an event. The landmark method restricts to
+those still at risk at each landmark time and computes the risk over the next window (van Houwelingen 2007):
+
+```{python}
+lm = survx.landmark("Event(years, status) ~ edema", d, landmarks=[0, 1, 2, 3], horizon=5)
+print(lm.summary(times=5))                 # incidence within the next 5 years, by edema at the landmark
+```
+
+For a patient without edema at diagnosis the 5-year incidence of death is 21%, for one with severe edema (value 1)
+93%. Among those still at risk after one year the figures are 23% and 83%. The severe group is very small (one
+patient still at risk at 5 years), and its estimates are correspondingly uncertain.
+
+## Which model? A simulation with known truth
+
+400 patients, one binary covariate, two causes, censoring uniform on 2 to 8. The incidence of cause 1 at x = 1 was
+estimated by `fg`, `csc` and by one minus Kaplan-Meier with the competing events censored, in three mechanisms. The
+script `r/vignettes/precompute/absolute_risk_sim.R` (1000 replicates) produced the table.
+
+```{python}
+#| echo: false
+s = pd.read_csv("../precomputed/absolute_risk_sim.csv")
+s.pivot_table(index=["scenario", "method"], columns="term", values=["bias", "rmse"], sort=False).round(3)
+```
+
+* **One minus Kaplan-Meier overstates the risk in every mechanism**, by up to 0.37 (on a probability scale) at
+  time 5. It is not an estimate of anything a patient can experience.
+* Each model is unbiased when its own assumption holds, and biased by up to 0.03 when the other one holds.
+* When an effect fades with time, **neither model holds**; `csc` happens to be closer here. With such data, check
+  `ph_test()` and `time_effects()`.
+
+Neither `fg` nor `csc` dominates. Choose by the question (risk or rate), and check the assumption.
+
+## When not to use these methods
+
+* For the biological effect of a factor on an event, the rate (cause-specific hazard; Prentice et al. 1978) is the quantity, not the
+  subdistribution hazard ratio.
+* With very few events of a cause (19 transplantations here), effects for that cause are imprecise.
+* Predictions beyond the last event are flat; see the document on parametric models of the incidence.
+* A transplant is a treatment decision: the incidence of death "without transplantation" depends on transplant
+  policy and does not transfer to a setting with another policy.
+* These models are not validated by being fitted; see the document on assessing predictions.
+
+## Using your own data
+
+1. Code status 0 = censored, 1, 2, ... = causes; name the cause of interest.
+2. Report the incidence of every cause at stated times, then effects.
+3. Use `csc()` for rates and coherent risks, `fg()` for direct effects on one incidence, and compare both.
+4. Delayed entry, weights, clusters and strata: `Event(time, status, entry = )` and the arguments of `help(survx.fg)`.
+
+## References
+
+Andersen PK, Klein JP, Rosthoj S (2003). Generalised linear models for correlated pseudo-observations.
+*Biometrika* 90:15-27.
+
+Fine JP, Gray RJ (1999). A proportional hazards model for the subdistribution of a competing risk. *Journal of the
+American Statistical Association* 94:496-509.
+
+Prentice RL, Kalbfleisch JD, Peterson AV, et al. (1978). The analysis of failure times in the presence of
+competing risks. *Biometrics* 34:541-554.
+
+Scheike TH, Zhang MJ, Gerds TA (2008). Predicting cumulative incidence probability by direct binomial regression.
+*Biometrika* 95:205-220.
+
+Therneau TM, Grambsch PM (2000). *Modeling Survival Data: Extending the Cox Model*. Springer.
+
+van Houwelingen HC (2007). Dynamic prediction by landmarking in event history analysis. *Scandinavian Journal of
+Statistics* 34:70-85.
+
+```{python}
+survx.show_versions();
+```

@@ -177,6 +177,39 @@ test_that("the kernel-smoothed hazard matches the formula of Ramlau-Hansen with 
   expect_no_error(with_null_device({ plot(auto); plot(auto, type = "cumhaz") }))
 })
 
+test_that("hazard_np(): summary, table, print and refused calls", {
+  d <- sim_surv(entry = TRUE)
+  h <- hazard_np(Event(time, status, entry = entry) ~ x, d)
+  at <- c(0.5, 1, 2)
+  s <- summary(h, times = at)
+  for (g in names(s@tables)) {
+    own <- d[as.character(d$x) == g, ]
+    na <- function(v) vapply(at, function(t) sum(vapply(unique(own$time[own$status == 1 & own$time <= t]), v, numeric(1), own = own)), numeric(1))
+    risk <- function(u, own) sum(own$entry < u & own$time >= u); dead <- function(u, own) sum(own$time == u & own$status == 1)
+    expect_equal(s@tables[[g]]$cumhaz, na(function(u, own) dead(u, own) / risk(u, own)), tolerance = 1e-12)
+    expect_equal(s@tables[[g]]$se^2, na(function(u, own) dead(u, own) / risk(u, own)^2), tolerance = 1e-12)
+    expect_equal(s@tables[[g]]$n.risk, vapply(at, risk, numeric(1), own = own))
+  }
+  expect_output(print(s), "cumulative hazard")
+  expect_equal(nrow(as.data.frame(h)), 201 * length(h@hazard))
+  expect_equal(as.data.frame(h, type = "cumhaz")$cumhaz, unlist(lapply(h@cumhaz, `[[`, "cumhaz"), use.names = FALSE))
+  d <- sim_surv()
+  last <- max(d$time[d$status == 1])
+  expect_error(hazard_np(Event(time, status) ~ 1, d, bw = 0.51 * last), "at most half of the last event time")
+  expect_s3_class(as.data.frame(hazard_np(Event(time, status) ~ 1, d, bw = 0.49 * last)), "data.frame")
+  expect_output(print(hazard_np(Event(time, status) ~ 1, d, bw = last, boundary = FALSE)), "no boundary correction(.|\n)*was given")
+  expect_error(hazard_np(Event(time, status) ~ 1, d, bw = c(1, 2)), "one positive number")
+  expect_error(hazard_np(Event(time, 0 * status) ~ 1, d), "no events")
+  none <- hazard_np(Event(time, status) ~ 1, d, smooth = FALSE)
+  expect_output(print(none), "No smoothed hazard")
+  expect_error(as.data.frame(none), "no smoothed hazard was computed")
+  expect_false(any(grepl("boundary", capture.output(print(none)))))
+  # every event at time 0 or a first event at 0 with few subjects: no range for a smoothed curve
+  expect_null(hazard_np(Event(time, status) ~ 1, data.frame(time = c(0, 0, 1, 2, 3), status = 1L))@bandwidth)
+  skip_if_not_installed("ggplot2")
+  expect_error(ggplot2::autoplot(h, cause = 5), "cause must be one of")
+})
+
 test_that("printing, plotting and delayed entry guards", {
   d <- sim_surv(entry = TRUE)
   f <- parsurv(Event(time, status, entry = entry) ~ x + z, d)
@@ -330,4 +363,28 @@ test_that("predict() refuses times for quantities that do not depend on time, an
   expect_error(predict(fit, nd, type = "quantile", times = 1), "times is not used with type = \"quantile\"")
   expect_error(predict(fit, nd, type = "survival", times = 1, p = 0.5), "p is used only with type")
   expect_true(is.finite(unlist(predict(fit, nd, type = "quantile", p = 0.5))[1L]))
+})
+
+test_that("hazard_plot(): names of the models, times, new data and refused calls", {
+  d <- sim_cr(200, seed = 4); d$e <- as.integer(d$status > 0); d$x2 <- ifelse(seq_len(200) == 3, NA, d$x)
+  w <- parsurv(Event(time, e) ~ x, d); k <- csc(Event(time, status) ~ x, d, baseline = "weibull")
+  draw <- function(...) with_null_device(hazard_plot(...))
+  expect_identical(unique(draw(list(w, w, parsurv(Event(time, e) ~ x, d, baseline = "exponential")))$model), c("Weibull PH (model 1)", "Weibull PH (model 2)", "exponential PH"))
+  expect_identical(unique(draw(list(A = w, w))$model), c("A", "Weibull PH"))
+  expect_error(draw(list(a = w, a = w)), "names of the models must differ")
+  expect_error(draw(list(a = w, b = k)), "different event types ('a': one event type, 'b': 2 causes)", fixed = TRUE)
+  s <- draw(list(a = w, b = k), type = "survival")                          # the survival from all causes is one quantity in both
+  expect_identical(unique(s$model), c("a", "b"))
+  expect_warning(draw(list(a = w, b = parsurv(Event(time, e) ~ x2, d))), "'b' was not fitted to the times and events of 'a'", fixed = TRUE)
+  expect_silent(draw(list(a = w, b = parsurv(Event(time, e) ~ x2, d)), reference = FALSE))
+  expect_error(draw(w, newdata = d[0, ]), "newdata has no rows")
+  expect_error(draw(w, newdata = data.frame(x = c(1, NA, NA))), "missing values in row(s) 2, 3", fixed = TRUE)
+  expect_error(draw(k, newdata = data.frame(x = c(NA, 1))), "missing values in row(s) 1", fixed = TRUE)
+  expect_error(draw(w, times = 0), "at least two different values larger than 0")
+  expect_error(draw(w, times = 2, type = "cumhaz"), "at least two different values")
+  expect_identical(unique(draw(k, cause = c(1, 1))$cause), 1L)
+  expect_identical(draw(w, times = c(2, 1, 1))$time, c(1, 2))
+  skip_if_not_installed("ggplot2")
+  p <- hazard_plot(w, type = "cumhaz", times = c(1, 2), engine = "ggplot2")          # the reference ends with the times of the figure
+  expect_identical(max(p$layers[[1L]]$data$x), 2)
 })

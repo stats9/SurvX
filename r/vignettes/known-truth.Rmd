@@ -113,8 +113,9 @@ Beyersmann J, Latouche A, Buchholz A, Schumacher M (2009). Simulating competing 
 Morris TP, White IR, Crowther MJ (2019). Using simulation studies to evaluate statistical methods. *Statistics in
 Medicine* 38:2074-2102.
 
+All sources of the methods: `sx_references("sim_surv")`.
+
 ```{r session}
-sx_references("sim_surv")
 sessionInfo()
 ```
 

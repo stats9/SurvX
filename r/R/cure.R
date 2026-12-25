@@ -24,7 +24,7 @@
 #'   covariates of the latency (the timing of the event among those who will have it), and may contain
 #'   \code{cluster(id)}: a robust variance with the scores summed within the clusters \code{id}.
 #'   \code{strata()}, \code{frailty()}, \code{tt()} and \code{offset()} are not available.
-#' @param data a data frame. Rows with missing values are removed.
+#' @param data a data frame. Rows with a missing value in a variable of either formula are removed.
 #' @param cure one-sided formula with the covariates of the cured fraction, for example
 #'   \code{~ age + stage}. \code{NULL} (default) uses the covariates of \code{formula}; \code{~ 1}
 #'   gives one cured fraction for everybody. The two sets may differ, overlap or coincide. Ordinary
@@ -61,13 +61,15 @@
 #' }
 #' \subsection{Estimation}{
 #' Maximum likelihood by Newton-Raphson with exact derivatives (those of \code{\link{parsurv}} for
-#' the latency; numerical for the generalized gamma); standard errors from the inverse observed
+#' the latency); standard errors from the inverse observed
 #' information. With delayed entry every contribution is divided by \eqn{S(entry \mid x, z)}.
 #' Starting values: the latency fitted to the event times alone, and the logit of the Kaplan-Meier
 #' estimate at the last time for the cured fraction (both weighted when \code{weights} are given).
 #' The likelihood can have several maxima when covariates enter the cured fraction; without \code{init} the
 #' fit is therefore also started with the cure coefficients at -1 and at +1 (standardised covariates, cure
-#' intercept at most -6), and the converged fit with the highest log-likelihood is kept.
+#' intercept at most -6), and the converged fit with the highest log-likelihood is kept. In samples of 4000
+#' subjects or more these two additional starts are first followed in a subsample of about 2000 subjects (every
+#' \eqn{k}-th in the order of the times); every fit that is kept is a maximum of the likelihood of all subjects.
 #' }
 #' \subsection{Weights and robust variance}{
 #' With \code{weights}, every subject contributes \eqn{w_i} times its log-likelihood; whole-number weights
@@ -118,10 +120,14 @@
 #'     latency and of the cured fraction, or fit \code{cure()} in each stratum.}
 #'   \item{\code{the formula of the cured fraction may contain ordinary covariates only}}{\code{cluster()}
 #'     belongs in the main formula; \code{strata()}, \code{tt()} and \code{frailty()} are not available.}
+#'   \item{\code{every subject has the event}}{without censored subjects there is no information on a cured fraction;
+#'     use \code{\link{parsurv}}.}
 #'   \item{\code{weights must be finite and non-negative} (or numeric, or one per row)}{check the
 #'     vector given to \code{weights}.}
 #'   \item{\code{WARNING: the fit did NOT converge}}{often no plateau (the cured fraction drifts to 0)
 #'     or too few events. Check the Kaplan-Meier curve; try a simpler latency or \code{cure = ~ 1}.}
+#'   \item{\code{a parameter is diverging or drifts on a flat likelihood}}{the likelihood keeps increasing towards a
+#'     cured fraction of 0 or 1, or a covariate effect without limit: these data do not determine it.}
 #'   \item{A cured fraction near 0 or 1 with a huge standard error}{the cured fraction is not
 #'     identified by these data.}
 #' }
@@ -155,7 +161,10 @@
 #' that code to \eqn{4 \times 10^{-9}} (relative); whole-number weights give the fit of replicated rows
 #' (\eqn{2 \times 10^{-16}}); \code{flexsurvcure} with the same weights reaches the same or a lower
 #' maximum (differences \eqn{\le 8 \times 10^{-6}}), cured fractions within \eqn{9 \times 10^{-6}}, and is
-#' about 100 times slower (\eqn{n} = 10000: 0.04 s against 3.4 s).
+#' about 50 to 100 times slower (\eqn{n} = 10000: 0.05 s against 3 s).
+#' With covariates in both parts (Weibull and log-normal, mixture and non-mixture, with delayed entry and with case weights;
+#' \eqn{n} = 500 to 50000), the Python packages \code{lifelines} and \code{survml} give the same coefficients to
+#' \eqn{7 \times 10^{-5}} and standard errors to \eqn{10^{-5}} (the tolerance of their optimisers).
 #' @section Editing the figure and drawing it yourself:
 #' The texts of the figure are arguments (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}; a string
 #' replaces the text of the package, \code{NULL} removes it). The ggplot2 figure (\code{ggplot2::autoplot()}, or
@@ -179,7 +188,7 @@
 #'     \code{"cured"} (the cured fraction; no \code{times}); \code{se = TRUE} adds delta-method
 #'     standard errors \cr
 #'   \code{plot(fit, ...)} \tab fitted population survival against Kaplan-Meier, with the cured fraction; \code{legend}, \code{reference}
-#'     (the Kaplan-Meier curve), \code{col}, \code{lwd}; every text (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}) is the package text when not given, a string to replace it or \code{NULL} to remove it \cr
+#'     (the Kaplan-Meier curve; case weights are not used in either curve), \code{cured} (the line at the average cured fraction), \code{times} (positive), \code{col}, \code{lwd}; every text (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}) is the package text when not given, a string to replace it or \code{NULL} to remove it \cr
 #'   \code{residuals(fit, type)} \tab Cox-Snell, martingale, deviance \cr
 #' }
 #' @references
@@ -255,19 +264,32 @@ cure <- function(formula, data, cure = NULL, baseline = "weibull", scale = NULL,
   dist <- .par_dist(baseline); scale <- .par_scale(dist, scale)
   if (!is.logical(robust) || length(robust) != 1L || is.na(robust)) stop("robust must be TRUE or FALSE", call. = FALSE)
   if (missing(data) || is.null(data)) data <- environment(formula)
+  if (!is.null(cure)) {
+    if (length(cure) != 2L) stop("cure must be a one-sided formula, e.g. ~ age", call. = FALSE)
+    if ("." %in% all.vars(cure)) stop("'.' is not available in the formula of the cured fraction: write the covariates, e.g. ~ age + stage", call. = FALSE)
+    if (!all(vapply(attr(stats::terms(cure, specials = c("strata", "cluster", "tt", "frailty")), "specials"), is.null, logical(1))))
+      stop("the formula of the cured fraction may contain ordinary covariates only: strata(), cluster(), tt() and frailty() are ",
+           "not allowed there (cluster() belongs in the main formula)", call. = FALSE)
+    if (is.data.frame(data)) {                     # rows with a missing covariate of the cured fraction are removed, as those of `formula`
+      m0 <- stats::model.frame(.sx_no_offset(stats::terms(cure)), data, na.action = stats::na.pass)
+      if (length(m0) && nrow(m0) == nrow(data) && !all(ok <- stats::complete.cases(m0))) {
+        if (length(weights) == nrow(data)) weights <- weights[ok]
+        data <- data[ok, , drop = FALSE]
+        if (!nrow(data)) stop("every row has a missing covariate of the cured fraction", call. = FALSE)
+      }
+    }
+  }
   f <- .sx_frame(formula, data, entry_ok = TRUE, what = "cure()", specials_ok = TRUE)
   if (!is.null(f$strata))
     stop("strata() is not available in cure(): give the stratum variable as a covariate of the latency and of the cured ",
          "fraction (cure = ~ ...), or fit cure() separately in each stratum", call. = FALSE)
   if (any(f$status > 1L)) stop("cure() is for one event (status 0/1)", call. = FALSE)
   if (any(f$time <= 0)) stop("times must be positive for parametric models", call. = FALSE)
+  if (all(f$status == 1L))
+    stop("cure(): every subject has the event; without censored subjects there is no information on a cured fraction ",
+         "(its estimate is 0). Use parsurv()", call. = FALSE)
   # covariates of the cured fraction, on the rows kept by the model frame of `formula`
   cf <- if (is.null(cure)) stats::delete.response(f$terms) else .sx_no_offset(stats::terms(cure))
-  if (length(attr(cf, "response")) && attr(cf, "response") != 0L) stop("cure must be a one-sided formula, e.g. ~ age", call. = FALSE)
-  if (!is.null(cure) && !all(vapply(attr(stats::terms(cure, specials = c("strata", "cluster", "tt", "frailty")), "specials"),
-                                    is.null, logical(1))))
-    stop("the formula of the cured fraction may contain ordinary covariates only: strata(), cluster(), tt() and frailty() are ",
-         "not allowed there (cluster() belongs in the main formula)", call. = FALSE)
   mfc <- stats::model.frame(cf, data = data, na.action = stats::na.pass)
   omit <- attr(f$mf, "na.action")
   if (!is.null(omit)) mfc <- mfc[-omit, , drop = FALSE]
@@ -277,10 +299,12 @@ cure <- function(formula, data, cure = NULL, baseline = "weibull", scale = NULL,
   cc <- attr(Xc, "contrasts")
   Xc <- Xc[, colnames(Xc) != "(Intercept)", drop = FALSE]
   .sx_check_collinear(Xc, "covariates of the cured fraction")
-  w <- .par_weights(weights, .sx_frame_rows(f, data))
+  w <- .par_weights(weights, .sx_frame_rows(f, data), if (is.data.frame(data)) nrow(data))
   clu <- if (is.null(f$cluster)) NULL else as.integer(factor(f$cluster)) - 1L
   rob <- robust || !is.null(clu)
   kn <- .par_knots(dist, f$time, f$status, df, knots, cuts)
+  # the terms of the model frame: with the types of the variables and the data-dependent bases (splines, poly(), scale()) of the fit, for predict()
+  ct <- stats::delete.response(attr(mfc, "terms"))
   r <- .cure_fit(f$time, f$status, f$entry, f$X, Xc, dist, scale, kn, type == "mixture", init, max_iter, tol, w, clu, rob)
   CureFit(model_call = cl, settings = .sx_settings(), terms = f$terms, xlevels = f$xlevels, contrasts = f$contrasts,
           coefficients = r$theta, vcov = r$var, loglik = r$loglik, n = length(f$time),
@@ -288,7 +312,7 @@ cure <- function(formula, data, cure = NULL, baseline = "weibull", scale = NULL,
           flags = as.integer(r$flags), time = f$time, status = f$status, X = f$X,
           dist = dist, scale = scale, dist_code = .par_dists[[dist]], aft = as.integer(scale == "AFT"),
           entry = f$entry, knots = kn, mixture = type == "mixture", Xc = Xc,
-          cure_terms = stats::delete.response(cf), cure_xlevels = stats::.getXlevels(cf, mfc), cure_contrasts = cc,
+          cure_terms = ct, cure_xlevels = stats::.getXlevels(cf, mfc), cure_contrasts = cc,
           n_latency = as.integer(1L + ncol(f$X) + .nshape(dist, kn)),
           weights = w, cluster = f$cluster, robust = rob, vcov_model = r$var_model)
 }
@@ -326,10 +350,11 @@ cure <- function(formula, data, cure = NULL, baseline = "weibull", scale = NULL,
 # covariate rows of new data for the latency and the cured fraction
 .cure_newX <- function(object, newdata) {
   if (is.null(newdata)) return(list(Xl = object@X, Xc = object@Xc))
-  Xl <- .sx_newX(object, newdata)
-  mf <- stats::model.frame(object@cure_terms, newdata, na.action = stats::na.pass, xlev = object@cure_xlevels)
-  Xc <- stats::model.matrix(object@cure_terms, mf, contrasts.arg = object@cure_contrasts)
-  list(Xl = Xl, Xc = Xc[, colnames(Xc) != "(Intercept)", drop = FALSE])
+  Xl <- .sx_some_rows(.sx_newX(object, newdata))
+  miss <- .sx_newdata_lacks(all.vars(object@cure_terms), newdata, environment(object@cure_terms), attr(object@terms, "sx_columns"))
+  if (length(miss)) stop("newdata does not have the variable(s) of the cured fraction: ", paste0("'", miss, "'", collapse = ", "), call. = FALSE)
+  list(Xl = Xl, Xc = .sx_newX_terms(object@cure_terms, newdata, object@cure_xlevels, object@cure_contrasts,
+                                    attr(object@cure_terms, "dataClasses"), "the cured fraction"))
 }
 
 .cure_predict_X <- function(object, Xl, Xc, at, type, se, level, average = FALSE) {
@@ -467,29 +492,43 @@ S7::method(summary, CureFit) <- function(object, level = 0.95, ...) {
              text = c(.render_cure(object, level, TRUE), "", .method_lines(.method_keys(object))))
 }
 
+# arguments of the figure of a cure model: refused with the reason where they have no meaning; the time grid
+.cure_plot_grid <- function(x, times, dots) {
+  bad <- intersect(names(dots), c("newdata", "level", "conf.int", "type", "se"))
+  if (length(bad))
+    stop("plot() of a cure model has no argument ", paste(bad, collapse = ", "), ": it draws the survival averaged over the subjects of the fit; ",
+         "use predict(fit, newdata, times, type, se, level) for the curves of given covariate values", call. = FALSE)
+  if (is.null(times)) return(.sx_seq(0, max(x@time), 201L)[-1L])
+  tg <- sort(unique(times[times > 0]))
+  if (!length(tg) || !all(is.finite(tg))) stop("plot(): times must have at least one finite value larger than 0", call. = FALSE)
+  tg
+}
+.cure_plot_sub <- function(x) paste0("Fitted survival averaged over the subjects (", if (x@mixture) "mixture" else "non-mixture",
+                                     " cure model), with the Kaplan-Meier estimate")
+
 # fitted marginal survival (average over the subjects) with the Kaplan-Meier estimate, and the
-# average cured fraction as a dashed line
-S7::method(plot, CureFit) <- function(x, times = NULL, col = "#0072B2", lwd = 2, legend = TRUE, reference = TRUE,
+# average cured fraction as a dotted line
+S7::method(plot, CureFit) <- function(x, times = NULL, col = "#0072B2", lwd = 2, legend = TRUE, reference = TRUE, cured = TRUE,
                                       title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto,
                                       main = NULL, cex = 0.85, ...) {
   .sx_check_args()
   .sx_method_cause(list(...), x, "plot()")
   if (is.null(title) || inherits(title, "sx_auto")) { if (!is.null(main)) title <- main }       # `main` is the earlier name of `title`
-  tg <- if (is.null(times)) .sx_seq(0, max(x@time), 201L)[-1L] else times
+  tg <- .cure_plot_grid(x, times, list(...))
   S <- .cure_predict_X(x, x@X, x@Xc, tg, "survival", FALSE, 0.95, average = TRUE)[1L, ]
   pc <- .sx_reduce("mean", .cure_predict_X(x, x@X, x@Xc, 1, "cured", FALSE, 0.95))
-  lb <- .sx_text_set(list(title = NULL, sub = "Fitted survival averaged over the subjects (mixture cure model), with the Kaplan-Meier estimate",
+  lb <- .sx_text_set(list(title = NULL, sub = .cure_plot_sub(x),
                           xlab = "Time", ylab = "Survival probability"), title, subtitle, xlab, ylab, caption)
-  leg <- if (isTRUE(legend)) c(if (reference) "Kaplan-Meier", "cure model", "cured fraction") else NULL
+  leg <- if (isTRUE(legend)) c(if (reference) "Kaplan-Meier", "cure model", if (cured) "cured fraction") else NULL
   op <- graphics::par(cex = cex); on.exit(graphics::par(op))
   .sx_base_margins(lb, leg, 0.85)
   inc <- .na_increments(x@time, x@status, 1L, x@entry)
   km_t <- c(0, inc$time); km_s <- c(1, .sx_np_curve_inc(inc$d, inc$Y, "km"))
-  .sx_canvas(list(...), km_t, km_s, type = if (reference) "s" else "n", col = "grey40", ylim = c(0, 1), xlim = c(0, max(tg)),
+  .sx_canvas(list(...), km_t, km_s, type = if (reference) "s" else "n", col = "grey40", lty = 2, ylim = c(0, 1), xlim = c(0, max(tg)),
                  xlab = if (is.null(lb$xlab)) "" else lb$xlab, ylab = if (is.null(lb$ylab)) "" else lb$ylab, las = 1, bty = "l")
   graphics::lines(c(0, tg), c(1, S), col = col, lwd = lwd)
-  graphics::abline(h = pc, lty = 2, col = col)
-  if (!is.null(leg)) .sx_legend_below(leg, col = c(if (reference) "grey40", col, col), lty = c(if (reference) 1, 1, 2), lwd = c(if (reference) 1, lwd, 1), cex = 0.85)
+  if (cured) graphics::abline(h = pc, lty = 3, col = col)
+  if (!is.null(leg)) .sx_legend_below(leg, col = c(if (reference) "grey40", col, if (cured) col), lty = c(if (reference) 2, 1, if (cured) 3), lwd = c(if (reference) 1, lwd, if (cured) 1), cex = 0.85)
   .sx_decorate(lb, leg, 0.85)
   invisible(x)
 }

@@ -24,14 +24,16 @@ curves per cause.}
 
 \item{bw}{bandwidth of the smoother, in time units. \code{NULL} (default) chooses it by
 cross-validation, separately for every curve. A larger bandwidth gives a smoother but more biased
-curve; try a few values if the automatic choice looks too wiggly or too flat.}
+curve; try a few values if the automatic choice looks too wiggly or too flat. With \code{boundary = TRUE} it can be at
+most half of the last event time of every curve.}
 
 \item{boundary}{\code{TRUE} (default): boundary kernels near the ends of follow-up, so that the
-estimate is not biased downwards at time zero.}
+estimate is not biased downwards at time zero. \code{FALSE}: the plain kernel everywhere, whose estimate within one
+bandwidth of time zero and of the last event time is too small.}
 
 \item{level}{confidence level of the pointwise intervals.}
 
-\item{grid}{number of time points at which the smoothed hazard is computed.}
+\item{grid}{number of time points at which the smoothed hazard is computed (at most 1000000).}
 
 \item{conf.type}{the pointwise intervals of the smoothed hazard: \code{"linear"} (default),
 \eqn{\hat h \pm z\, \mathrm{se}} cut at 0, or \code{"log"}, \eqn{\hat h \exp(\pm z\, \mathrm{se}/\hat h)} (both
@@ -40,7 +42,10 @@ Klein and Moeschberger 2003, sec. 6.2). See Details. The limits of the cumulativ
 \value{
 An S7 object of class \code{HazardFit}: \code{fit@cumhaz} and \code{fit@hazard} are lists of data
 frames (one per group and cause) with the estimates and limits; \code{fit@bandwidth} holds the
-bandwidths. Methods: \code{print}, and \code{plot(fit, type = c("hazard", "cumhaz"))}.
+bandwidths. Methods: \code{print}; \code{summary(fit, times)}, the numbers at risk and the cumulative hazard with its
+limits at the given times (default: about five round times over the follow-up); \code{as.data.frame(fit, type)}, all
+curves in one data frame, with \code{type = "hazard"} (default) or \code{"cumhaz"}; and
+\code{plot(fit, type = c("hazard", "cumhaz"))}.
 }
 \description{
 Estimates, without any model, the cumulative hazard (Nelson-Aalen) and the hazard rate itself
@@ -103,16 +108,19 @@ one bandwidth. Compare a few bandwidths (\code{bw}) to see which features are st
   \item Warning "with conf.type = \"log\" the upper limit is more than 100 times the estimate": the estimate is small next to its
     standard error at some times, so the log limits there say nothing (the formula gives them; it is not an error of the program);
     use \code{conf.type = "linear"}, whose upper limit is at most \eqn{\hat h + z\,\mathrm{se}}, or a larger \code{bw}.
-  \item A group or cause with fewer than two event times has a cumulative hazard but no smoothed
-    hazard; \code{plot(fit)} then stops with "nothing to plot" if no curve could be smoothed.
-  \item \code{predict()} and \code{as.data.frame()} stop with a message: the curves are in
-    \code{fit@cumhaz} and \code{fit@hazard}.
+  \item "bw must be at most half of the last event time with boundary = TRUE": the boundary kernels of the two ends of
+    follow-up would overlap, and the estimate would be far too small. Give a smaller \code{bw}, or \code{boundary = FALSE}.
+  \item "there are no events in the data": neither quantity can be estimated.
+  \item A group or cause with fewer than two event times, or whose first event time is 0 and whose risk set is small
+    afterwards, has a cumulative hazard but no smoothed hazard; \code{plot(fit)} then stops with "nothing to plot" if no
+    curve could be smoothed, and \code{plot(fit, type = "cumhaz")} draws the cumulative hazard.
+  \item \code{predict()}, \code{coef()} and the other generics of a regression model stop with a message.
 }
 }
 
 \section{Works with}{
 
-\code{print}, \code{plot}, \code{\link{hazard_plot}} (which overlays the same estimate on fitted
+\code{print}, \code{summary}, \code{as.data.frame}, \code{plot}, \code{\link{hazard_plot}} (which overlays the same estimate on fitted
 parametric models), \code{\link{dist_plot}}, and \code{sx_references(fit)}. It is a description of
 the data, not a model: \code{predict}, \code{\link{assess}} and the other evaluators refuse it with
 a message.
@@ -123,6 +131,11 @@ a message.
 In the validation suite of the package (\url{https://github.com/stats9/SurvX}, directory
 \code{validation}), the Nelson-Aalen cumulative hazard agrees with
 \code{survival::survfit(..., ctype = 1)} to rounding error (\eqn{10^{-15}}) on 81 data sets.
+At a given bandwidth the smoothed hazard agrees with \code{muhaz::muhaz} (boundary kernels at both ends or none) to
+\eqn{10^{-15}} without tied times; \code{muhaz} takes tied events one after the other and replaces negative estimates by 0,
+and agrees when both are repeated. Its own global bandwidth is much smaller (median 0.08 against 0.67 with 200
+subjects and a Weibull hazard, where the integrated squared error of the estimate was 7 times larger), because its pilot estimate is
+little smoothed. The standard errors and limits have no counterpart there.
 }
 
 \section{Editing the figure and drawing it yourself}{
@@ -141,6 +154,8 @@ hz <- hazard_np(Event(time, status) ~ arm, d)
 hz                                # bandwidths chosen
 plot(hz)                          # a rising hazard: Weibull with shape > 1
 plot(hz, type = "cumhaz")
+summary(hz, times = 1:3)          # cumulative hazard at 1, 2 and 3
+head(as.data.frame(hz))           # the smoothed curves as a table
 
 ## a fixed, wider bandwidth for a smoother curve
 plot(hazard_np(Event(time, status) ~ 1, d, bw = 1.5))

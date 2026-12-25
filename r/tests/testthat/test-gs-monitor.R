@@ -97,7 +97,7 @@ test_that("arguments are checked with clear messages", {
   expect_error(curtail_bounds(10, 100, gamma = 0.4), "between 0.5 and 1")
   expect_error(curtail_bounds(10, 100, gamma = 1), "between 0.5 and 1")
   expect_error(curtail_bounds(110, 100), "below 'events_final'")
-  expect_error(cond_power(1, 10, 100, type = "x"), "arg")
+  expect_error(cond_power(1, 10, 100, type = "x"), "type must be one of")
   # two-sided conditional boundary uses the null; accept columns absent without hr
   expect_false("z_accept" %in% names(curtail_bounds(10, 100, sides = 1)))
   expect_true("z_accept" %in% names(curtail_bounds(10, 100, sides = 1, type = "predictive")))
@@ -439,4 +439,25 @@ test_that("non-binding futility: size under the null hypothesis follows the rule
   skip_if_not_installed("gsDesign")
   x <- gsDesign::gsDesign(k = 3, test.type = 4, alpha = 0.025, beta = 0.1, sfu = gsDesign::sfLDOF, sfl = gsDesign::sfHSD, sflpar = -2)
   expect_equal(d@result$expected_h0[["events"]] / d@result$events_final, x$en[1] / x$n.I[3], tolerance = 1e-4)
+})
+
+test_that("arguments of another type or procedure are refused and the final events are kept", {
+  d <- gs_design(hr = 0.7, k = 3)
+  g <- function(...) gs_derived(d, z = 1, ...)
+  expect_error(g(hr = 0.7, alpha = 0.02, beta = 0.1, margin = 1.3), "'margin' has no meaning with type = \"one_sided\"")
+  expect_error(g(type = "two_sided", hr = 0.7, alpha = 0.02, beta = 0.1), "'alpha' has no meaning")
+  expect_error(g(type = "two_sided", hr = 0.7, beta = 0.1, procedure = 1), "'beta' has no meaning")
+  expect_error(g(type = "equivalence", hr = 0.7, margin = 1.3, alpha = 0.05), "'hr' has no meaning")
+  expect_error(g(type = "two_sided", hr = 0.7, beta = 0.1, procedure = 1:2), "procedure.* must be")
+  x <- cond_power(z = 1.2, events = 100, events_final = 200, type = "predictive")
+  expect_equal(attr(x, "events_final"), 200)
+  skip_if_not_installed("ggplot2")
+  expect_match(monitor_plot(x, engine = "ggplot2")$labels$title, "Predictive power")
+})
+
+test_that("the base figures of the monitoring and adaptive functions return their input invisibly", {
+  grDevices::pdf(NULL); on.exit(grDevices::dev.off())
+  r <- gs_rci(gs_design(hr = 0.7, power = 0.9, alpha = 0.05, sides = 2, k = 3), z = c(0.8, 1.9))
+  expect_invisible(monitor_plot(r))
+  expect_invisible(adaptive_plot(adaptive_logrank(c(1.1, 2.4), c(60, 160), design = adaptive_design("inverse_normal", alpha = 0.025, futility = 1))))
 })

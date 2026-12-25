@@ -23,7 +23,8 @@
 #'   are pooled into one competing event). The covariates \eqn{L} are measured at baseline and are
 #'   the common causes of the two events (and of treatment and the events). Terms may contain the
 #'   treatment and the interval index \code{k} (for example \code{trt:k}, a treatment effect that changes
-#'   with time, as in the example of Stensrud et al. 2020, sec. 6.2).
+#'   with time, as in the example of Stensrud et al. 2020, sec. 6.2). A treatment that is a factor or text
+#'   enters the models as the 0/1 variable \eqn{a}.
 #' @param data a data frame with one row per subject.
 #' @param treatment the name of the treatment variable (a column of \code{data}) with exactly two
 #'   values; the first level (as \code{factor()} orders it, or the smaller value) is the reference,
@@ -49,7 +50,7 @@
 #'   neither the treatment nor \code{k}.
 #' @param time_terms a one-sided formula in \code{k}, the interval index: the time function of the
 #'   pooled logistic hazards. Default \code{~ poly(k, 3)}, the cubic polynomial of the example of the
-#'   source; \code{~ factor(k)} gives one intercept per interval.
+#'   source (at least 4 intervals); \code{~ factor(k)} gives one intercept per interval, \code{~ 1} a constant hazard.
 #' @param censoring the model of the censoring hazard of the weighted estimators (a one-sided formula, pooled
 #'   logistic with \code{time_terms} added). Default: the terms of the hazard models. Not used when no
 #'   subject is censored or by \code{"gformula"}.
@@ -168,6 +169,8 @@
 #'     receive almost always one treatment; the weighted estimators are unstable there.}
 #'   \item{\code{the largest weight of a weighted estimator is ...}}{very large weights; consider a coarser grid or a
 #'     simpler censoring model, and compare with the g-formula.}
+#'   \item{\code{no subject with ... has the competing event within the grid}}{an arm without events of one kind: the hazard is
+#'     estimated as 0 there and the effects that rest on it mean nothing; \code{"ipw_y"} needs events of interest in both arms and stops.}
 #'   \item{\code{no subject is followed in ...}}{intervals of the grid after the end of follow-up; shorten \code{breaks}.}
 #'   \item{\code{with id, the rows of each subject must be contiguous intervals (start, stop]}}{counting-process data must
 #'     start at 0 and have no gaps.}
@@ -175,7 +178,7 @@
 #' }
 #' @section Works with:
 #' \describe{
-#'   \item{Generics}{\code{print}, \code{summary}, \code{as.data.frame(x, what)}, \code{plot}, \code{autoplot}, \code{report},
+#'   \item{Generics}{\code{print}, \code{summary}, \code{as.data.frame(x, what)}, \code{plot} and \code{autoplot} (\code{method}, \code{interval}, \code{col}, \code{lty}, \code{lwd}, \code{legend} and the texts), \code{report},
 #'     \code{\link{sx_references}(x)}.}
 #'   \item{Refused, with a message}{\code{coef}, \code{vcov}, \code{predict}, \code{residuals}, \code{\link{estimates}} and the
 #'     prediction measures (\code{\link{assess}}): the result is a set of population-average cumulative incidences, not a
@@ -202,10 +205,10 @@
 #' Methods:
 #' \tabular{ll}{
 #'   \code{print(x)}, \code{summary(x)} \tab estimates, effects, assumptions \cr
-#'   \code{plot(x)}, \code{autoplot(x)} \tab cumulative incidence under the four combinations; \code{legend}, \code{col}, \code{lwd};
+#'   \code{plot(x)}, \code{autoplot(x)} \tab cumulative incidence under the four combinations with pointwise bands (\code{interval}), one panel for each \code{method}; \code{legend}, \code{col}, \code{lwd};
 #'     the five texts \code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption} are the package text, a string or \code{NULL} \cr
 #'   \code{as.data.frame(x, what)} \tab \code{"risk"}, \code{"effect"} or \code{"curve"} \cr
-#'   \code{report(x, file)} \tab a self-contained HTML report: tables, figure, methods, assumptions, references \cr
+#'   \code{report(x)}, \code{report(x, file)} \tab a self-contained HTML report, shown only or kept in \code{file}: tables, figure, methods, assumptions, references \cr
 #'   \code{\link{sx_references}(x)} \tab the references of the methods \cr
 #' }
 #' @references
@@ -278,7 +281,8 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
   if (!is.logical(randomized) || length(randomized) != 1L || is.na(randomized)) stop("randomized must be TRUE or FALSE", call. = FALSE)
   if (randomized && !is.null(ps_formula)) stop("ps_formula is the treatment model of randomized = FALSE; a randomised treatment needs none", call. = FALSE)
   if (!inherits(time_terms, "formula") || length(time_terms) != 2L) stop("time_terms must be a one-sided formula in k, for example ~ poly(k, 3)", call. = FALSE)
-  if (!identical(all.vars(time_terms), "k")) stop("time_terms must be a formula in the interval index k only, for example ~ poly(k, 3) or ~ factor(k)", call. = FALSE)
+  if (!all(all.vars(time_terms) == "k")) stop("time_terms must be a formula in the interval index k only, for example ~ poly(k, 3) or ~ factor(k)", call. = FALSE)
+  time_terms <- .sep_terms(time_terms, NULL, "time_terms")
   if (!is.null(censoring) && (!inherits(censoring, "formula") || length(censoring) != 2L))
     stop("censoring must be a one-sided formula, for example ~ age + sex", call. = FALSE)
   if (!is.numeric(level) || length(level) != 1L || is.na(level) || !(level > 0 && level < 1)) stop("level must be between 0 and 1", call. = FALSE)
@@ -288,6 +292,7 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
   seed <- .resolve_seed(seed, rng, need = B > 0L)
   if (!is.null(weights) && (!is.numeric(weights) || length(weights) != nrow(data) || anyNA(weights) || any(!is.finite(weights)) || any(weights < 0)))
     stop("weights must be finite non-negative numbers, one per row of data", call. = FALSE)
+  if (!is.null(weights) && !any(.sx_cmp("gt", weights, 0))) stop("weights: at least one weight must be above 0", call. = FALSE)
   if (!is.null(id) && (!is.character(id) || length(id) != 1L || !id %in% names(data)))
     stop("id: the name of the column of data that identifies the subjects, for example id = \"patient\"", call. = FALSE)
 
@@ -301,11 +306,20 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
   }
 
   # ---- variables, complete cases, response
-  tf <- stats::terms(formula)
-  .sx_no_offset(tf)
+  tf <- .sep_terms(formula, data[setdiff(names(data), id)], "formula")
+  formula <- stats::formula(tf)                                                  # with '.' written out
   rhs <- attr(tf, "term.labels")
   if ("k" %in% names(data) && "k" %in% all.vars(formula[[3L]]))
     stop("the name k is the interval index of the grid; rename the column 'k' of data", call. = FALSE)
+  if (!is.null(censoring)) censoring <- stats::formula(.sep_terms(censoring, data[setdiff(names(data), c(id, all.vars(formula[[2L]])))], "censoring"))
+  if (!is.null(ps_formula)) {
+    if (!inherits(ps_formula, "formula") || length(ps_formula) != 3L || !identical(all.vars(ps_formula[[2L]]), treatment))
+      stop("ps_formula must be a two-sided formula with the treatment on the left: treatment ~ covariates", call. = FALSE)
+    ps_formula <- stats::formula(.sep_terms(ps_formula, data[setdiff(names(data), c(id, all.vars(formula[[2L]])))], "ps_formula"))
+    if (treatment %in% all.vars(ps_formula[[3L]])) stop("ps_formula: the treatment cannot be a covariate of its own model", call. = FALSE)
+    if ("k" %in% all.vars(ps_formula[[3L]]))
+      stop("ps_formula: k is the interval index of the grid; the treatment model takes covariates at the start of follow-up only", call. = FALSE)
+  }
   psf <- NULL
   vars <- unique(c(all.vars(formula), treatment, id, if (!is.null(censoring)) all.vars(censoring),
                    if (!is.null(ps_formula)) all.vars(ps_formula)))
@@ -315,6 +329,8 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
   keep <- stats::complete.cases(data[, vars, drop = FALSE])
   if (!any(keep)) stop("no complete rows in data", call. = FALSE)
   d <- data[keep, , drop = FALSE]
+  # text as factors with the values of all subjects: the grids hold one treatment value, or other rows than the fit
+  for (v in setdiff(vars, id)) if (is.character(d[[v]])) d[[v]] <- factor(d[[v]])
   w <- if (is.null(weights)) NULL else as.double(weights[keep])
   y <- eval(formula[[2L]], d, environment(formula))
   if (!inherits(y, "SurvXEvent")) stop("the left-hand side of the formula must be Event(time, status)", call. = FALSE)
@@ -372,9 +388,10 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
   nk <- length(breaks) - 1L
   ex <- .sep_expand(time, status, cause, breaks)
   if (is.null(times)) times <- unique(breaks[-1L][as.integer(.sx_ew("pmax", .sx_ew("round", .sx_ew("mul", c(0.25, 0.5, 0.75, 1), nk)), 1))])
-  if (!is.numeric(times) || anyNA(times) || !all(times %in% breaks[-1L]))
-    stop("times must be end points of the intervals (values of breaks after the first)", call. = FALSE)
-  times <- sort(unique(as.double(times)))
+  # compared to 10 significant digits: 0.3 and the third of seq(0, 1, 0.1) differ in the last one
+  at <- if (is.numeric(times)) match(.sx_ew("signif", as.double(times), 10), .sx_ew("signif", breaks[-1L], 10)) else NA
+  if (!length(at) || anyNA(at)) stop("times must be end points of the intervals (values of breaks after the first)", call. = FALSE)
+  times <- breaks[-1L][sort(unique(at))]
 
   # ---- designs: hazards of Y and D on time_terms + treatment + covariates; counterfactual grids with A set to 0 and 1
   hz <- stats::reformulate(c(attr(stats::terms(time_terms), "term.labels"), treatment, rhs))
@@ -386,26 +403,28 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
     grid <- d[cover + 1L, , drop = FALSE]
   }
   rows$k <- ex$k; grid$k <- rep(seq_len(nk) - 1L, n)
-  mm <- .sep_design(hz, rows, grid, treatment, lev, "hazard models")
+  # a treatment given as a factor or text enters the models as the 0/1 variable a: an interaction such as trt:k then has one column, not one for each
+  # value, which together are collinear with time_terms
+  given <- grid; tl <- lev
+  if (!is.numeric(av)) {
+    tl <- c("0", "1")
+    rows[[treatment]] <- as.double(a[ex$sub + 1L]); grid[[treatment]] <- as.double(rep(a, each = nk))
+  }
+  mm <- .sep_design(hz, rows, grid, treatment, tl, "hazard models")
   pc <- 0L; mc <- NULL
   needc <- method != "gformula" && any(ex$c == 1L)
   if (needc) {
     cf <- if (is.null(censoring)) hz else
       stats::reformulate(c(attr(stats::terms(time_terms), "term.labels"), attr(stats::terms(censoring), "term.labels")))
-    mc <- .sep_design(cf, rows, grid, treatment, lev, "censoring model")
+    mc <- .sep_design(cf, rows, grid, treatment, tl, "censoring model")
     pc <- ncol(mc$X)
   }
   pa <- 0L; Xa <- NULL; ps <- NULL
   if (method != "gformula" && !randomized) {
-    psf <- if (!is.null(ps_formula)) {
-      if (!inherits(ps_formula, "formula") || length(ps_formula) != 3L || !identical(all.vars(ps_formula[[2L]]), treatment))
-        stop("ps_formula must be a two-sided formula with the treatment on the left: treatment ~ covariates", call. = FALSE)
-      ps_formula
-    } else {
+    psf <- if (!is.null(ps_formula)) ps_formula else {
       lab <- rhs[!vapply(rhs, function(l) any(c(treatment, "k", tv) %in% all.vars(str2lang(l))), logical(1))]
       stats::reformulate(if (length(lab)) lab else "1", response = treatment)
     }
-    .sx_no_offset(stats::terms(psf))
     Xa <- stats::model.matrix(stats::delete.response(stats::terms(psf)), stats::model.frame(stats::delete.response(stats::terms(psf)), base))
     .sx_check_collinear(Xa, "terms of the treatment model", skip = which(colnames(Xa) == "(Intercept)"))
     pa <- ncol(Xa)
@@ -418,10 +437,10 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
   tsens <- NULL
   if (!is.null(sensitivity)) {
     tsens <- unlist(lapply(0:1, function(ay) {
-      v <- if (is.function(sensitivity)) sensitivity(k = grid$k, a_y = ay, data = grid) else rep(as.double(sensitivity), nrow(grid))
+      v <- if (is.function(sensitivity)) sensitivity(k = given$k, a_y = ay, data = given) else rep(as.double(sensitivity), nrow(grid))
       if (!is.numeric(v) || length(v) != nrow(grid) || anyNA(v) || any(!is.finite(v)))
         stop("sensitivity(k, a_y, data) must return ", nrow(grid), " finite numbers (one per row of data: subject and interval); a_y = ",
-             ay, " gave ", if (is.numeric(v)) paste(length(v), "values", if (anyNA(v) || any(!is.finite(v))) "with missing or infinite ones")
+             ay, " gave ", if (is.numeric(v)) paste0(length(v), " values", if (anyNA(v) || any(!is.finite(v))) " with missing or infinite ones")
              else class(v)[1L], call. = FALSE)
       as.double(v)
     }))
@@ -438,14 +457,11 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
   boot <- NULL; ok <- 0L
   if (B > 0L) {
     draws <- .sx_resample(n, B, seed)
-    res <- vector("list", B)
-    for (b in seq_len(B)) {
-      cnt <- tabulate(draws[b, ], n)
-      wb <- if (is.null(w)) as.double(cnt) else .sx_ew("mul", as.double(cnt), w)
-      r <- .sep_call(inp, wb)
-      if (r$rc == 0L && all(is.finite(r$cif))) res[[b]] <- r$cif
+    res <- list()
+    for (s in split(seq_len(B), (seq_len(B) - 1L) %/% 25L)) {          # 25 samples in one call of the core; an interrupt is possible between the calls
+      cnt <- vapply(s, function(b) tabulate(draws[b, ], n), integer(n))
+      res <- c(res, .sep_boot(inp, w, cnt, fit))
     }
-    res <- Filter(Negate(is.null), res)
     ok <- length(res)
     if (ok < max(10L, B %/% 2L)) warning("only ", ok, " of ", B, " bootstrap samples could be fitted; no intervals", call. = FALSE)
     else boot <- res
@@ -458,6 +474,10 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
   if (length(empty))
     warning("no subject is followed in ", length(empty), " interval(s) of the grid (from ", format(breaks[min(empty)]),
             "); the estimates there extrapolate time_terms: end breaks at the last follow-up time", call. = FALSE)
+  hit <- function(v) lev[!(0:1 %in% a[ex$sub[v == 1L] + 1L])]                # arms without an event of a kind
+  for (z in list(list(hit(ex$y), "the event of interest"), list(hit(ex$d), "the competing event"))) if (length(z[[1L]]))
+    warning("no subject with ", treatment, " = ", z[[1L]], " has ", z[[2L]], " within the grid: its hazard is estimated as 0 there, and the effects that rest on it ",
+            "cannot be estimated from these data", call. = FALSE)
   if (!is.null(ps) && (.sx_cmp("lt", ps[["min"]], 0.025) || .sx_cmp("gt", ps[["max"]], 0.975)))
     warning("some predicted treatment probabilities are near 0 or 1 (", .num(ps[["min"]], 3L), " to ", .num(ps[["max"]], 3L),
             "): positivity is doubtful and the weighted estimators are unstable; compare with method = \"gformula\"", call. = FALSE)
@@ -479,6 +499,20 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
                  B = B, ok = ok, level = level, n = n)
 }
 
+# terms of one of the formulas; functions of the outcome models that have no meaning here are refused by name
+.sep_terms <- function(f, data, what) {
+  tt <- if (is.null(data)) stats::terms(f, specials = c("strata", "cluster", "frailty", "tt")) else
+    stats::terms(f, specials = c("strata", "cluster", "frailty", "tt"), data = data)
+  .sx_no_offset(tt)
+  s <- names(Filter(Negate(is.null), attr(tt, "specials")))
+  if (length(s))
+    stop(s[1L], "() is not supported in ", what, " of separable_effects(): ",
+         switch(s[1L], strata = "the pooled logistic models have no strata; enter the variable as a covariate, factor() for a number",
+                cluster = "the intervals come from a bootstrap of the subjects", frailty = "the pooled logistic models have no random effect",
+                tt = "for an effect that changes with time use an interaction with the interval index, for example trt:k"), call. = FALSE)
+  tt
+}
+
 # person-interval rows of the core (sc_sep_expand)
 .sep_expand <- function(time, status, cause, breaks) {
   n <- length(time); nb <- length(breaks)
@@ -495,12 +529,14 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
 
 # fitting rows X and counterfactual grid rows X0, X1 (treatment set to the first and second value) of a one-sided formula
 .sep_design <- function(f, rows, grid, treatment, lev, what) {
-  mf <- stats::model.frame(f, rows)
+  mf <- tryCatch(stats::model.frame(f, rows), error = function(e)
+    stop("the ", what, " cannot be evaluated on the intervals with subjects at risk (", conditionMessage(e), "); a polynomial of degree 3 in time_terms needs at least ",
+         "4 such intervals: use ~ poly(k, 2) or ~ factor(k), with two intervals ~ k and with one ~ 1", call. = FALSE))
   tr <- stats::terms(mf)
   X <- stats::model.matrix(tr, mf)
   .sx_check_collinear(X, paste("terms of the", what), skip = which(colnames(X) == "(Intercept)"))
   g <- function(l) {
-    G <- tryCatch(stats::model.matrix(tr, stats::model.frame(tr, .ar_setarm(grid, treatment, l))), error = function(e)
+    G <- tryCatch(stats::model.matrix(tr, stats::model.frame(tr, .ar_setarm(grid, treatment, l), xlev = stats::.getXlevels(tr, mf))), error = function(e)
       stop("the ", what, " cannot be evaluated on the grid of intervals (", conditionMessage(e), "); with time_terms = ~ factor(k) ",
            "every interval of breaks needs subjects at risk", call. = FALSE))
     if (!identical(colnames(G), colnames(X))) stop("the ", what, " cannot be evaluated on the grid", call. = FALSE)
@@ -523,10 +559,27 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
   r
 }
 
+# the estimates of several bootstrap samples (sc_sep_boot), a list of those that could be fitted; cnt: how often each subject (row) was drawn in each
+# sample (column); fit: the fit of the data, whose coefficients are the starting values
+.sep_boot <- function(inp, w, cnt, fit) {
+  ex <- inp$ex; py <- inp$py; nk <- inp$nk; pc <- inp$pc; pa <- inp$pa; nb <- ncol(cnt); size <- if (inp$code == 0L) 12L * nk else 4L * nk
+  r <- .C("SX_sep_boot", length(ex$k), as.integer(inp$n), as.integer(nk), ex$sub, ex$k, ex$y, ex$d, ex$c, as.integer(inp$a),
+          as.integer(py), inp$X, inp$X0, inp$X1, as.integer(py), inp$X, inp$X0, inp$X1,
+          as.integer(pc), inp$C, inp$C0, inp$C1, as.integer(pa), inp$A, as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w),
+          as.integer(inp$code), as.integer(!is.null(inp$ts)), if (is.null(inp$ts)) double(1) else inp$ts,
+          fit$coef_y, fit$coef_d, fit$coef_c, fit$coef_a, as.integer(nb), cnt, cif = double(nb * size), rcs = integer(nb), rc = integer(1),
+          NAOK = TRUE, PACKAGE = "SurvX")
+  .sx_rc(r$rc, "separable_effects(): bootstrap")
+  out <- lapply(seq_len(nb), function(b) r$cif[(b - 1L) * size + seq_len(size)])
+  out[r$rcs == 0L & vapply(out, function(v) all(is.finite(v)), logical(1))]
+}
+
 .sep_rc <- function(rc) {
   stop(switch(as.character(rc),
     "-5" = "a hazard model has no event, or no subject without the event, among its rows (too few events of the cause or of the competing event in an arm)",
     "-6" = "a treatment arm has no subject",
+    "-8" = paste("one arm has no event of interest within the grid: \"ipw_y\" weights the events of the arm a_D, so that it has no estimate; use method = \"ipw_d\" or",
+                 "\"gformula\""),
     "-7" = paste("sensitivity: the hazard of the event of interest plus or minus t falls outside [0, 1] for some subjects and intervals;",
                  "t is a difference of two probabilities (Stensrud et al. 2021, sec. 7.3) and must keep the adjusted hazard a probability: use a smaller t"),
     "-3" = "the person-interval rows are inconsistent (internal error)",
@@ -666,30 +719,46 @@ S7::method(as.data.frame, SurvXSeparable) <- function(x, row.names = NULL, optio
   switch(what, risk = x@estimates[x@estimates$time %in% x@times, , drop = FALSE], effect = x@effects, curve = x@estimates)
 }
 
+# the methods of a figure: one or several of those of the result
+.sx_shown <- function(method, have) {
+  if (is.null(method)) return(have)
+  if (!is.character(method) || !length(method) || !all(method %in% have))
+    stop("method must be one or several of the methods of the result: ", paste0("\"", have, "\"", collapse = ", "), call. = FALSE)
+  unique(method)
+}
+
 .sep_curve <- function(x, method) {
   cv <- x@estimates[x@estimates$method == method, , drop = FALSE]
   do.call(rbind, lapply(split(cv, paste(cv$a_y, cv$a_d)), function(z)
-    data.frame(time = c(0, z$time), risk = c(0, z$risk), combination = paste0("(a_Y, a_D) = (", z$a_y[1L], ", ", z$a_d[1L], ")"))))
+    data.frame(time = c(0, z$time), risk = c(0, z$risk), lower = c(0, z$lower), upper = c(0, z$upper), combination = paste0("(a_Y, a_D) = (", z$a_y[1L], ", ", z$a_d[1L], ")"))))
 }
 
-S7::method(plot, SurvXSeparable) <- function(x, method = NULL, col = NULL, lwd = 2, legend = TRUE,
+S7::method(plot, SurvXSeparable) <- function(x, method = NULL, col = NULL, lty = NULL, lwd = 2, interval = TRUE, legend = TRUE,
                                              title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, ...) {
   .sx_check_args()
-  ms <- method %||% unique(x@estimates$method)
-  col <- col %||% c("#0072B2", "#56B4E9", "#E69F00", "#D55E00")
-  lb <- .sx_text_set(list(title = NULL, sub = paste0("Cumulative incidence of cause ", x@cause, " under the four treatment combinations (separable effects)"),
+  ms <- .sx_shown(method, unique(x@estimates$method))
+  bands <- interval && any(is.finite(x@estimates$lower))
+  col <- rep_len(col %||% c("#0072B2", "#56B4E9", "#E69F00", "#D55E00"), 4L); lty <- .sx_lty(4L, lty)
+  lb <- .sx_text_set(list(title = NULL, sub = paste0("Cumulative incidence of cause ", x@cause, " under the four treatment combinations (separable effects)",
+                                                      if (bands) ", pointwise intervals"),
                           xlab = "Time", ylab = paste0("Cumulative incidence, cause ", x@cause)), title, subtitle, xlab, ylab, caption)
   leg <- if (isTRUE(legend)) c(unique(.sep_curve(x, ms[1L])$combination)) else NULL
   op <- graphics::par(mfrow = c(1L, length(ms)), mar = c(4, 4.2, 2.6, 1)); on.exit(graphics::par(op))
   .sx_outer_open(lb, leg)
+  shown <- x@estimates[x@estimates$method %in% ms, , drop = FALSE]
+  yl <- c(0, max(c(shown$risk, if (bands) shown$upper), na.rm = TRUE))              # one scale, so that the methods can be compared
   for (m in ms) {
     cv <- .sep_curve(x, m); cb <- unique(cv$combination)
-    .sx_canvas(list(...), NA, xlim = c(0, max(cv$time)), ylim = c(0, max(cv$risk, na.rm = TRUE)), xlab = if (is.null(lb$xlab)) "" else lb$xlab,
+    .sx_canvas(list(...), NA, xlim = c(0, max(cv$time)), ylim = yl, xlab = if (is.null(lb$xlab)) "" else lb$xlab,
                    ylab = if (is.null(lb$ylab)) "" else lb$ylab)
-    for (i in seq_along(cb)) { z <- cv[cv$combination == cb[i], ]; graphics::lines(z$time, z$risk, type = "s", lwd = lwd, col = col[i], lty = c(1, 2, 2, 1)[i]) }
+    if (bands) for (i in seq_along(cb)) {
+      z <- cv[cv$combination == cb[i], ]; ux <- .sx_stair_x(z$time)
+      graphics::polygon(c(ux, rev(ux)), c(.sx_stair_y(z$lower), rev(.sx_stair_y(z$upper))), col = grDevices::adjustcolor(col[i], 0.12), border = NA)
+    }
+    for (i in seq_along(cb)) { z <- cv[cv$combination == cb[i], ]; graphics::lines(z$time, z$risk, type = "s", lwd = lwd, col = col[i], lty = lty[i]) }
     graphics::title(c(gformula = "g-formula", ipw_d = "weighted (hazard of the competing event)", ipw_y = "weighted (hazard of cause)")[[m]], cex.main = 0.9, font.main = 1)
   }
-  .sx_outer_close(lb, leg, 0.8, col = col[seq_along(leg)], lwd = lwd, lty = c(1, 2, 2, 1)[seq_along(leg)])
+  .sx_outer_close(lb, leg, 0.8, col = col[seq_along(leg)], lwd = lwd, lty = lty[seq_along(leg)])
   invisible(x)
 }
 
@@ -699,7 +768,7 @@ S7::method(autoplot, SurvXSeparable) <- function(object, ...) .separable_autoplo
 # the assumptions, the call and the references (layout as the report of adjusted_risk(); no computation)
 S7::method(report, SurvXSeparable) <- function(x, file = NULL, width = 9, height = 4.5, ...) {
   .sx_check_args()
-  if (is.null(file)) stop("file must be given, for example file = tempfile(fileext = \".html\")", call. = FALSE)
+  file <- .rp_file(file, width, height)
   esc <- function(s) gsub(">", "&gt;", gsub("<", "&lt;", gsub("&", "&amp;", s)))
   tf <- tempfile(fileext = ".png")
   grDevices::png(tf, width = width, height = height, units = "in", res = 110)
@@ -755,6 +824,5 @@ S7::method(report, SurvXSeparable) <- function(x, file = NULL, width = 9, height
             "<h2>Code</h2>", paste0("<pre>", esc(paste(deparse(x@model_call), collapse = "\n")), "</pre>"),
             "<h2>References</h2>", paste0("<p>", esc(.scan_refs(.method_keys(x))), "</p>"), "</body></html>")
   writeLines(html, file, useBytes = TRUE)
-  message("report written to ", normalizePath(file, mustWork = FALSE))
-  invisible(file)
+  .rp_done(file)
 }

@@ -71,7 +71,7 @@ test_that("arguments are validated", {
   d <- sim_band()
   expect_error(aj(Event(time, status) ~ 1, d, band = "ep", B = 50), "B must be a whole number >= 100")
   expect_error(aj(Event(time, status) ~ 1, d, band = "ep", band_range = c(2, 1)), "band_range")
-  expect_error(aj(Event(time, status) ~ 1, d, band = "xx"), "should be one of")
+  expect_error(aj(Event(time, status) ~ 1, d, band = "xx"), "must be one of")
   expect_error(aj(Event(time, status) ~ 1, d, band = "ep", rng = "core", B = 100), "whole number as seed")
   expect_error(km(Event(time, st) ~ 1, transform(d, st = status == 1), band = "ep", B = 10), "B must be")
 })
@@ -152,6 +152,10 @@ test_that("aj(test = 'ks') gives the Kolmogorov-Smirnov type test and the band o
   fr <- aj(Event(time, status) ~ g, d, test = "ks", band_range = c(0.2, 0.8), B = 150, seed = 2, rng = "core")
   u <- attr(fr@tests, "diff_band")$curves
   expect_true(all(u$time >= 0.2 & u$time <= 0.8))
+  # the printed column says what the band is and how it is read
+  shown <- capture.output(print(aj(Event(time, status) ~ g, d, test = "ks", B = 200, level = 0.9, seed = 1, rng = "core")))
+  expect_true(any(grepl("90% band of the difference", shown, fixed = TRUE)))
+  expect_true(any(grepl("Band: difference of the curves F(", shown, fixed = TRUE)))
   # refusals
   d3 <- d; d3$g <- gl(3, 80)
   expect_error(aj(Event(time, status) ~ g, d3, test = "ks"), "exactly two groups")

@@ -16,7 +16,8 @@ roc_compare(
 \item{a, b}{results of \code{\link{roc_curve}} with one predictor each.}
 
 \item{paired}{\code{TRUE} when the two analyses are of the same subjects in the same order, \code{FALSE} when the
-samples are independent; the default (\code{NULL}) is \code{TRUE} when both binary outcomes are identical.}
+samples are independent; the default (\code{NULL}) is \code{TRUE} when both binary outcomes are identical. Two
+time-dependent analyses are taken as independent, with a warning when their numbers of subjects and events agree.}
 
 \item{level}{confidence level.}
 

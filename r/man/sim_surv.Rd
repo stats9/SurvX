@@ -34,7 +34,7 @@ sim_surv(
 )
 }
 \arguments{
-\item{n}{number of subjects. Omit it when \code{data} is given (then \code{n = nrow(data)}).}
+\item{n}{number of subjects, at most 1e8. Omit it when \code{data} is given (then \code{n = nrow(data)}).}
 
 \item{causes}{the event processes. Besides the elements listed below, a cause may have \code{offset} (a one-sided formula: a known term of
 the linear predictor with coefficient one; with \code{scale = "cif"} as \code{directcif(cause_offset = )}), \code{anc} (cause-specific
@@ -46,7 +46,7 @@ processes are given as: one list, or a named list of lists for several causes (t
 1, 2, ... in the order given). Each list has the elements \code{baseline} (\code{"exponential"}, \code{"weibull"} (default),
 \code{"gompertz"}, \code{"lognormal"}, \code{"loglogistic"}, \code{"gengamma"}, \code{"rp"}, \code{"pwexp"}), \code{scale} (\code{"PH"},
 \code{"AFT"}, \code{"PO"} or \code{"additive"}; default PH for the exponential, Weibull, Gompertz, \code{rp} and \code{pwexp}, AFT for the others), \code{formula}
-(one-sided, over the columns of \code{data}), \code{coef} (one value per covariate column, named or in order), and the baseline
+(one-sided, over the columns of \code{data}, written out: a dot and \code{offset()} are refused), \code{coef} (one value per covariate column, named or in order), and the baseline
 parameters on their natural scale: \code{rate} (PH: the baseline hazard multiplier, \eqn{H(t) = rate \cdot t^{shape}} for the Weibull),
 \code{shape} (Weibull PH: \eqn{\kappa}{kappa}; Weibull AFT: \eqn{\kappa = 1/\sigma}{kappa = 1/sigma}, the shape of the hazard; Gompertz: the rate
 of change of the hazard, any sign; log-normal, log-logistic and generalised gamma: \eqn{\sigma}{sigma}), \code{location} (AFT: the
@@ -208,11 +208,11 @@ uses the treatment are refused. The assignment of the treatment is randomised (\
 
 \item{truth}{\code{TRUE} (default) computes the true cumulative incidence, survival and restricted mean; \code{FALSE} skips it.}
 
-\item{times}{times at which the truth is evaluated (increasing). Default: 50 equally spaced times up to \code{tmax}.}
+\item{times}{times at which the truth is evaluated (increasing). Default: 50 equally spaced times up to \code{tmax} (100 with a hazard function of time and covariates).}
 
 \item{tmax}{largest time of the truth; default \code{tau} if finite, else the 0.99 quantile of the generated event times.}
 
-\item{truth_at}{a data frame of covariate values at which the truth is computed (one row each); default: the distinct covariate rows of
+\item{truth_at}{a data frame of covariate values at which the truth is computed (one row each, at least one); default: the distinct covariate rows of
 \code{data} (at most 50; more need this argument), or one row without covariates.}
 
 \item{seed, rng}{random numbers as in \code{\link{power_surv}}: \code{rng = "R"} (default) uses R's generator (\code{seed = NULL}: the
@@ -296,8 +296,8 @@ reproducible example: cause-specific hazards, a proportional subdistribution haz
 cumulative incidence (\code{\link{directcif}}, joint or constrained, links PH, PO and generalized odds rate) or competing events in
 discrete time (the data structure of \code{\link{separable_effects}}).
 \strong{Use something else when} the data should come from a model that is not one of these (see the sections below), when power for a planned
-trial is wanted (\code{\link{power_surv}} with \code{method = "simulation"}), or when new data should come from a model already fitted (not
-offered yet).
+trial is wanted (\code{\link{power_surv}} with \code{method = "simulation"}), or when new data should come
+from a model already fitted (\code{\link{simulate_fit}}).
 }
 \section{Details}{
 
@@ -524,6 +524,9 @@ several markers are not named; a column name is already used; or the combination
 \code{... must take exactly two values}; \code{covariate(s) ... depend on the treatment}; \code{separable effects need ... at least two causes};
 with the scales \code{"subdistribution"}, \code{"cif"} and \code{"cif_conditional"} the model is not given by the two hazards and the
 request is refused; \code{'separable' asks for a truth} (not with \code{truth = FALSE}).
+\code{the covariate name(s) ... are used for the outcome of the simulated data}: a covariate may not be named \code{time} or \code{status}.
+\code{'truth_at': ... has the value(s) ..., which do not occur in the data}: give levels that the covariate has.
+\code{'cor' must be a correlation above -1 and below 1}.
 \code{'time_covariates' ... needs scale = "discrete"}; \code{'time_covariates' must be a named list}; \code{the name(s) ... are taken};
 \code{'type' must be "binary" or "normal"}; \code{... is not drawn yet} (use \code{name_lag} or reorder);
 \code{... depends on the treatment: say with component}; \code{the value at time 0 precedes the treatment};

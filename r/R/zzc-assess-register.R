@@ -6,9 +6,9 @@
 #' Register the predicted risks of a model class for assess()
 #'
 #' @description
-#' \code{assess()} takes models of this package, \code{\link{risk_input}} objects and models of the packages it knows (through
-#' \pkg{riskRegression}'s \code{predictRisk()}). For any other class of model, \code{predict = } can be given in each call; \code{assess_register()}
-#' stores that function once for the class, so that \code{assess(fit, ...)} works with an object of the class like with any other source.
+#' \code{assess()} takes models of this package, \code{\link{risk_input}} objects, models of the packages it knows (through
+#' \pkg{riskRegression}'s \code{predictRisk()}) and any class with a method \code{predict(object, newdata, times, cause)} that gives the risk. For any other class of model, \code{predict = } can be given in each call; \code{assess_register()}
+#' stores that function once for the class, so that \code{assess(fit, ...)}, \code{\link{compare_models}} and \code{\link{model_scan}} work with an object of the class like with any other source.
 #' \code{assess_unregister()} removes the entry and \code{assess_registered()} lists the classes registered.
 #'
 #' \strong{Use it when} models of a class that \code{\link{assess}} does not know (a model of another package or one written
@@ -43,6 +43,7 @@ assess_register <- function(class, predict, score = NULL, replace = FALSE) {
   .sx_check_args()
   if (!is.character(class) || length(class) != 1L || is.na(class) || !nzchar(class)) stop("assess_register(): class must be one class name", call. = FALSE)
   if (!is.function(predict)) stop("assess_register(): predict must be a function(object, newdata, times, cause) that returns the predicted risks", call. = FALSE)
+  if (is.null(formals(args(predict)))) stop("assess_register(): predict takes no argument; it must be a function(object, newdata, times, cause)", call. = FALSE)
   if (!is.null(score) && !is.function(score)) stop("assess_register(): score must be NULL or a function(object, newdata, cause)", call. = FALSE)
   if (exists(class, envir = .assess_registry, inherits = FALSE) && !isTRUE(replace))
     stop("assess_register(): the class '", class, "' is already registered; use replace = TRUE to replace it, or assess_unregister() first", call. = FALSE)
@@ -54,7 +55,7 @@ assess_register <- function(class, predict, score = NULL, replace = FALSE) {
 #' @export
 assess_unregister <- function(class) {
   .sx_check_args()
-  if (!is.character(class) || length(class) != 1L || is.na(class)) stop("assess_unregister(): class must be one class name", call. = FALSE)
+  if (!is.character(class) || length(class) != 1L || is.na(class) || !nzchar(class)) stop("assess_unregister(): class must be one class name", call. = FALSE)
   if (!exists(class, envir = .assess_registry, inherits = FALSE)) stop("assess_unregister(): the class '", class, "' is not registered", call. = FALSE)
   rm(list = class, envir = .assess_registry)
   invisible(sort(ls(.assess_registry)))

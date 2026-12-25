@@ -6,6 +6,7 @@
 #include <limits>
 #include <vector>
 
+#include "survcore/rounding.hpp"
 #include "survcore/summaries.hpp"
 
 namespace survcore {
@@ -30,7 +31,7 @@ namespace survcore {
 // ------------------------------------------------------------------------------------------------
 inline int power_events(int method, double hr, double p_alloc, double alpha, int sides, double power, double events, double vif,
                         double* out) {
-  const double za = qnorm_p(1.0 - alpha / static_cast<double>(sides));
+  const double za = qnorm_up(alpha / static_cast<double>(sides));
   double k;  // events = k * (z_a + z_b)^2
   if (method == 0 || method == 2) {
     const double l = std::log(hr);
@@ -84,9 +85,9 @@ inline int power_size(int method, double hr, double ratio, double sd_x, double r
   const double nt = known ? ev[0] / P : nan;
   const double nc = groups ? nt * (1.0 - q) : nan, ne = groups ? nt * q : nan;
   out[0] = ev[1]; out[1] = ev[0]; out[2] = nt; out[3] = nc; out[4] = ne; out[5] = P;
-  out[6] = std::ceil(ev[0]);
-  out[7] = std::ceil(nc); out[8] = std::ceil(ne);
-  out[9] = groups ? out[7] + out[8] : std::ceil(nt);
+  out[6] = ceil_near(ev[0]);
+  out[7] = ceil_near(nc); out[8] = ceil_near(ne);
+  out[9] = groups ? out[7] + out[8] : ceil_near(nt);
   return 0;
 }
 
@@ -307,7 +308,7 @@ inline int power_lakatos(std::size_t m, const double* dt, std::size_t ns, const 
     if (seq) seq[z * kLakatosSeqCols + 11] = r;
   }
   if (!(std::fabs(num) > 0.0)) return -3;
-  const double za = qnorm_p(1.0 - alpha / static_cast<double>(sides));
+  const double za = qnorm_up(alpha / static_cast<double>(sides));
   const double pev = q * PE + (1.0 - q) * PC;
   if (std::isnan(n_in)) {
     const double a = za * std::sqrt(v0) + qnorm_p(power) * std::sqrt(v1);

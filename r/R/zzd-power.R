@@ -85,7 +85,8 @@
 #' @param integration The probability of an event under uniform entry: \code{"exact"} (exact integral over the entry period) or
 #'   \code{"simpson"} (Simpson's rule of Schoenfeld 1983, eq. 2, which reproduces published tables).
 #' @param intervals \code{method = "lakatos"} only: number of intervals of equal length into which the trial is divided (with
-#'   \code{method = "simulation"} it is used only for the Lakatos value printed for comparison).
+#'   \code{method = "simulation"} it is used only for the Lakatos value printed for comparison). It is checked in every call, as are
+#'   \code{nsim}, \code{phi_size} and \code{phi_reps}.
 #' @param test \code{method = "simulation"} only: the analysis of each simulated trial. \code{"logrank"} (log-rank test),
 #'   \code{"cox_score"} (score test of the Cox model), \code{"cox_wald"} (Wald test of the Cox model, Efron ties, as
 #'   \code{\link{cox}}), \code{"gray"} (Gray's test) or \code{"fg_wald"} (Wald test of the Fine-Gray model with the robust
@@ -217,7 +218,10 @@
 #' \itemize{
 #'   \item With \code{design}: "'design' must be the result of gs_design()"; "'design' is a group-sequential design of the
 #'     log-rank statistic with proportional hazards; ... cannot be combined with it"; "'sides' differs from that of 'design'".
+#'     "unknown or unnamed arguments" and "with 'design', 'hr' (or 'n', 'events') must be one number" (\code{power_surv()}).
 #'     "'design' is an equivalence design ...": an equivalence design (\code{gs_design(equivalence = )}) is not accepted; change it in \code{gs_design()}.
+#'   \item "'power' must be larger than the type I error in the direction of the effect (alpha / sides)": such a power is reached without any effect.
+#'   \item "no event of the compared cause can occur by the analysis": the hazards, \code{accrual} and \code{followup} give a probability of 0.
 #'   \item "'hr' must differ from 1": there is no difference to detect.
 #'   \item "a hazard ratio that changes with time ... needs method = "lakatos" or "simulation""; "'noncompliance', 'dropin'
 #'     and 'strata' need method = "lakatos" or "simulation""; "type = ... is computed by method = "schoenfeld" only (...) or by
@@ -267,9 +271,9 @@
 #' and with an independent simulation analysed with \pkg{survival} and \pkg{cmprsk} within Monte Carlo error (largest |z| 1.84 in
 #' 15 comparisons), the mean events equal n times the exact probability of an event, and the type I error of every test at
 #' hazard ratio 1 is 0.047 to 0.054 (20000 trials). With \code{type = "rmst"} the closed forms of the restricted mean and
-#' standard deviation agree with numerical integrals to \eqn{2 	imes 10^{-14}}; Table 1 of Royston and Parmar (2013) is
+#' standard deviation agree with numerical integrals to \eqn{2 \times 10^{-14}}; Table 1 of Royston and Parmar (2013) is
 #' reproduced (14 designs: numbers of subjects within 4, horizons within 0.3 years); the Royston-Parmar estimator of each group
-#' equals \code{rstpm2::stpm2(df = 3)} (estimates \eqn{2 	imes 10^{-8}}, standard errors \eqn{10^{-6}}) and the Kaplan-Meier
+#' equals \code{rstpm2::stpm2(df = 3)} (estimates \eqn{2 \times 10^{-8}}, standard errors \eqn{10^{-6}}) and the Kaplan-Meier
 #' test equals \code{survRM2::rmst2}; \eqn{\phi} agrees with an independent implementation within Monte Carlo error (14 to 19
 #' times faster); the simulated power at the designed size is 88.7 to 91.0 percent for 90, and the type I error 0.049 to 0.054
 #' (10000 trials), as for independent code.
@@ -347,13 +351,14 @@ sample_size_surv <- function(power = 0.8, hr, type = c("logrank", "cox", "cause_
                              rng = c("R", "core"), tau = NULL, rmst_estimator = c("rp", "km"), phi_size = 10000L, phi_reps = 50L,
                              design = NULL) {
   .sx_check_args()
+  if (missing(hr)) stop("'hr' is required: the hazard ratio of the experimental to the control group", call. = FALSE)
   cl <- match.call()
   if (!is.null(design)) {
     .gs_guard(match.call(expand.dots = FALSE), "sample_size_surv")
     .pw_check_vec(power, "power", open01 = TRUE)
     if (length(power) != 1L) stop("with 'design', 'power' must be one number", call. = FALSE)
     sup <- list(alpha = !missing(alpha), sides = !missing(sides), ratio = !missing(ratio), survival = !is.null(survival),
-                accrual = !missing(accrual), followup = !is.null(followup), loss = !missing(loss))
+                accrual = !missing(accrual), followup = !is.null(followup), loss = !missing(loss), integration = !missing(integration))
     return(.gs_sample_size(cl, design, hr, power, alpha, sides, ratio, accrual, followup, survival, loss, match.arg(integration), sup))
   }
   type <- match.arg(type)
@@ -365,6 +370,7 @@ sample_size_surv <- function(power = 0.8, hr, type = c("logrank", "cox", "cause_
                     seed = seed, rng = match.arg(rng), tau = tau, rmst_estimator = match.arg(rmst_estimator), phi_size = phi_size,
                     phi_reps = phi_reps)
   .pw_check_vec(power, "power", open01 = TRUE)
+  .pw_check_power(power, s$alpha, s$sides)
   rows <- lapply(power, function(p) .pw_eval(s, power = p))
   .pw_object(cl, "sample_size", s, rows)
 }
@@ -373,12 +379,22 @@ sample_size_surv <- function(power = 0.8, hr, type = c("logrank", "cox", "cause_
 #' @export
 power_surv <- function(n = NULL, events = NULL, hr, ...) {
   .sx_check_args()
+  if (missing(hr)) stop("'hr' is required: the hazard ratio of the experimental to the control group", call. = FALSE)
   cl <- match.call()
   args <- list(...)
   if (!is.null(args$design)) {
     .gs_guard(as.call(c(list(as.name("power_surv")), args)), "power_surv")
     if (is.null(n) == is.null(events)) stop("give exactly one of 'n' and 'events'", call. = FALSE)
     nm <- names(args)
+    bad <- setdiff(nm, names(formals(sample_size_surv)))
+    if (length(bad) || is.null(nm) || any(nm == ""))
+      stop("power_surv(): unknown or unnamed arguments", if (length(bad)) paste0(": ", paste(bad, collapse = ", ")), call. = FALSE)
+    for (a in c("hr", "n", "events")) {
+      v <- get(a)
+      if (is.null(v)) next
+      .pw_check_vec(v, a)
+      if (length(v) != 1L) stop("with 'design', '", a, "' must be one number", call. = FALSE)
+    }
     sup <- list(ratio = "ratio" %in% nm, survival = "survival" %in% nm, accrual = "accrual" %in% nm, followup = "followup" %in% nm,
                 loss = "loss" %in% nm, integration = "integration" %in% nm)
     if (!is.null(args$alpha) || !is.null(args$sides)) stop("'alpha' and 'sides' are those of 'design'; make a design with the values you need", call. = FALSE)
@@ -425,6 +441,19 @@ power_surv <- function(n = NULL, events = NULL, hr, ...) {
   if (open01 && any(x <= 0 | x >= 1)) stop("'", what, "' must be between 0 and 1 (exclusive)", call. = FALSE)
   if (!open01 && any(x <= 0)) stop("'", what, "' must be positive", call. = FALSE)
   invisible(TRUE)
+}
+
+# a power at or below the one-sided type I error is reached without any effect: no size belongs to it
+.pw_check_power <- function(power, alpha, sides) {
+  if (any(.sx_cmp("le", power, rep(.sx_ew("div", alpha, as.double(sides)), length(power)))))
+    stop("'power' must be larger than the type I error in the direction of the effect (alpha / sides), which is the power without any effect", call. = FALSE)
+  invisible(TRUE)
+}
+
+.pw_whole <- function(x, what, lo, hi) {
+  if (!is.numeric(x) || length(x) != 1L || !is.finite(x) || x != round(x) || x < lo || x > hi)
+    stop("'", what, "' must be a whole number between ", format(lo), " and ", format(hi), call. = FALSE)
+  as.integer(x)
 }
 
 .pw_scalar <- function(x, what, lower = 0, strict = FALSE, upper = Inf) {
@@ -477,6 +506,10 @@ power_surv <- function(n = NULL, events = NULL, hr, ...) {
 .pw_settings <- function(hr, type, method, alpha, sides, ratio, accrual, followup, survival, competing, prob_event, loss,
                          noncompliance, dropin, hr_times, strata, rho, integration, intervals, sd_x = NULL, r2 = 0, test = NULL,
                          nsim = 1000L, seed = NULL, rng = "R", tau = NULL, rmst_estimator = "rp", phi_size = 10000L, phi_reps = 50L) {
+  force(rmst_estimator)                                                          # checked in every call, also where it has no effect
+  intervals <- .pw_whole(intervals, "intervals", 1, 1e6)
+  nsim <- .pw_whole(nsim, "nsim", 10, 1e7)
+  phi_size <- .pw_whole(phi_size, "phi_size", 10, 1e7); phi_reps <- .pw_whole(phi_reps, "phi_reps", 2, 1e5)
   if (type == "rmst")
     return(.pw_rmst_settings(hr, method, alpha, sides, ratio, accrual, followup, survival, competing, prob_event, loss, noncompliance,
                              dropin, hr_times, strata, rho, integration, sd_x, r2, test, nsim, seed, rng, tau, rmst_estimator, phi_size,
@@ -550,9 +583,7 @@ power_surv <- function(n = NULL, events = NULL, hr, ...) {
   s$followup <- .pw_scalar(if (is.null(followup)) stop("'followup' is needed with 'survival'", call. = FALSE) else followup, "followup")
   if (accrual + s$followup <= 0) stop("'accrual' + 'followup' must be positive", call. = FALSE)
   if (lak) {
-    if (!is.numeric(intervals) || length(intervals) != 1L || !is.finite(intervals) || intervals < 1 || intervals != round(intervals))
-      stop("'intervals' must be a whole number >= 1", call. = FALSE)
-    s$intervals <- as.integer(intervals)
+    s$intervals <- intervals
     if (!is.null(strata)) {
       if (!is.null(survival)) stop("with 'strata', give the hazards in strata$survival, not in 'survival'", call. = FALSE)
       if (!is.null(sd_x)) stop("'strata' with 'sd_x' is not available: give the hazard of the whole sample in 'survival'", call. = FALSE)
@@ -594,9 +625,7 @@ power_surv <- function(n = NULL, events = NULL, hr, ...) {
          if (type == "subdistribution") "test = \"fg_wald\"" else "test = \"cox_wald\" or \"cox_score\"", call. = FALSE)
   if (test == "fg_wald" && !is.null(strata))
     stop("test = \"fg_wald\" has no strata; use test = \"gray\" (stratified) or give no strata", call. = FALSE)
-  if (!is.numeric(nsim) || length(nsim) != 1L || !is.finite(nsim) || nsim < 10 || nsim > 1e7 || nsim != round(nsim))
-    stop("'nsim' must be a whole number between 10 and 1e7", call. = FALSE)
-  list(test, as.integer(nsim), .resolve_seed(seed, rng))
+  list(test, nsim, .resolve_seed(seed, rng))
 }
 
 # settings of type = "rmst" (Royston & Parmar 2013; docs/R8B_POWER_DESIGN.md section 9)
@@ -638,17 +667,12 @@ power_surv <- function(n = NULL, events = NULL, hr, ...) {
     if (any(tau > total)) stop("'tau' must not exceed accrual + followup (", format(total), "), the longest follow-up of the design", call. = FALSE)
     tau <- as.double(tau)
   }
-  whole <- function(x, what, lo, hi) {
-    if (!is.numeric(x) || length(x) != 1L || !is.finite(x) || x != round(x) || x < lo || x > hi)
-      stop("'", what, "' must be a whole number between ", format(lo), " and ", format(hi), call. = FALSE)
-    as.integer(x)
-  }
   s <- list(hr = as.double(hr), hr_times = if (!is.null(hr_times)) as.double(hr_times), type = "rmst", method = method, alpha = alpha,
             sides = as.integer(sides), ratio = ratio, q = .sx_ew("div", ratio, .sx_ew("add", ratio, 1)), accrual = accrual, loss = loss,
             noncompliance = 0, dropin = 0, rho = 0, r2 = 0, sd_x = NULL, integration = integration, prob_event = NULL,
             followup = followup, survival = .pw_hazard(survival, "survival"), competing = NULL, strata = NULL, intervals = NULL,
             test = NULL, nsim = NULL, seed = NULL, rng = rng, tau = tau, rmst_estimator = rmst_estimator,
-            phi_size = whole(phi_size, "phi_size", 10, 1e7), phi_reps = whole(phi_reps, "phi_reps", 2, 1e5))
+            phi_size = phi_size, phi_reps = phi_reps)
   if (method == "simulation") s[c("test", "nsim", "seed")] <- .pw_sim_settings("rmst", test, nsim, seed, rng, NULL, 0, 0, NULL)
   else {
     if (!is.null(test)) stop("'test' is used with method = \"simulation\" only (the closed forms give the test they are derived for)", call. = FALSE)
@@ -863,6 +887,8 @@ power_surv <- function(n = NULL, events = NULL, hr, ...) {
                         prob_event = .sx_ew("div", o[1L], nt)), details = L$details))
   }
   pr <- if (!is.null(s$prob_event) || !is.null(s$survival)) .pw_event_probs(s)
+  if (!is.null(pr) && all(pr == 0))
+    stop("no event of the compared cause can occur by the analysis (check the hazards, 'accrual' and 'followup')", call. = FALSE)
   if (!is.nan(n) && is.null(pr))
     stop("the power for a number of subjects needs the probability of an event: give 'survival' and 'followup', or 'prob_event'", call. = FALSE)
   o <- .pw_size_core(s, pr, power = if (is.nan(events) && is.nan(n)) power else NaN, events = events, n = n)
@@ -1047,10 +1073,11 @@ S7::method(as.data.frame, SurvXPower) <- function(x, ...) x@result
   sub <- paste0(test, "; ", .pw_how(s, s$method), "; ", if (s$sides == 2L) "two" else "one", "-sided alpha = ", format(s$alpha),
                 if (is.null(s$sd_x)) paste0("; hazard ratio ", if (length(s$hr) == 1L) format(.sx_signif(s$hr, 4L)) else "changing with time"))
   tgt <- r$power
+  hr_label <- if (is.null(s$sd_x)) "Hazard ratio (experimental over control)" else "Hazard ratio per unit of the covariate"
   if (what %in% c("n", "hr")) {
     d <- .pw_curve(x, what)
     ref <- if (what == "n") (if (by_events) r$events else r$n_total) else s$hr[1L]
-    return(list(x = d$x, y = d$power, xlab = if (what == "n") unit else "Hazard ratio (experimental over control)", ylab = "Power",
+    return(list(x = d$x, y = d$power, xlab = if (what == "n") unit else hr_label, ylab = "Power",
                 title = if (what == "n") paste0("Power against the ", tolower(unit)) else "Power against the hazard ratio",
                 sub = sub, logx = what == "hr", logy = FALSE, ylim = c(0, 1), point = c(ref, tgt),
                 hline = tgt, hlab = paste0("power ", format(.sx_signif(tgt, 3L))), nul = if (what == "hr") 1))
@@ -1061,7 +1088,7 @@ S7::method(as.data.frame, SurvXPower) <- function(x, ...) x@result
     lh <- .sx_ew("log", s$hr)
     g <- .sx_ew("exp", .sx_seq(.sx_ew("mul", lh, 2), .sx_ew("mul", lh, 0.4), pts))
     y <- vapply(g, function(h) { ss <- s; ss$hr <- h; .pw_size_at(ss, r, tgt) }, numeric(1))
-    return(list(x = g, y = y, xlab = "Hazard ratio (experimental over control)", ylab = unit,
+    return(list(x = g, y = y, xlab = hr_label, ylab = unit,
                 title = paste0(unit, " needed against the hazard ratio"), sub = paste0(sub, "; power ", format(.sx_signif(tgt, 3L))),
                 logx = TRUE, logy = TRUE, ylim = NULL, point = c(s$hr, if (by_events) r$events else r$n_total), hline = NULL, nul = NULL))
   }
@@ -1084,7 +1111,7 @@ S7::method(as.data.frame, SurvXPower) <- function(x, ...) x@result
   sp <- .pw_plot_spec(x, what); series <- sp$ylab
   sp <- .pw_labels(sp, title, subtitle, xlab, ylab)
   top <- 3.6 + .gs_top_extra(list(sub = sp$sub), 85)
-  op <- graphics::par(mar = c(5, 5.4, top, 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
+  op <- graphics::par(mar = c(.sx_foot_lines(), 5.4, top, 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
   lg <- paste0("", if (sp$logx) "x", if (sp$logy) "y")
   yl <- if (is.null(sp$ylim)) range(c(sp$y[is.finite(sp$y)], sp$point[2L])) else sp$ylim
   .sx_canvas(list(...), sp$x, sp$y, type = "n", xlab = "", ylab = if (is.null(sp$ylab)) "" else sp$ylab, ylim = yl, las = 1, log = lg)
@@ -1147,5 +1174,8 @@ S7::method(autoplot, SurvXPower) <- function(
     ylab = .sx_auto,
     caption = NULL,
     legend = TRUE, reference = TRUE, interval = TRUE, shade = TRUE,
-    ...) .sx_autoplot_caption(caption, layers = list(legend = legend, reference = reference, interval = interval, shade = shade), g = .pw_autoplot_impl(object, what = what, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, ...))
+    ...) {
+  .sx_check_args()
+  .sx_autoplot_caption(caption, layers = list(legend = legend, reference = reference, interval = interval, shade = shade), g = .pw_autoplot_impl(object, what = what, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, ...))
+}
 

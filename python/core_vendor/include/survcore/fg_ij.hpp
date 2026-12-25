@@ -21,8 +21,10 @@
 #include "parallel.hpp"
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <vector>
 #include "expand.hpp"
+#include "intervals.hpp"
 
 namespace survcore {
 
@@ -37,6 +39,7 @@ struct GroupW {
   std::vector<double> cgp, ckp;                     // geskus: prod_{idx<k} gfac, prod_{idx>=k} kfac
   std::vector<double> keyE, keyT, wv;
   WCum Wse, Wst;
+  double last = 0.0;                                // last observation of the group
   GroupW() : Wse({}, {}), Wst({}, {}) {}
   double b(double t) const { return Wse.lt(t) - Wst.lt(t); }
 };
@@ -49,6 +52,32 @@ struct GroupW {
 struct BaselineParts {
   std::vector<int> stratum;
   std::vector<double> time, dl, E, dH;
+  // Columns of dH. Without report times every slot is a column; with them a column is the sum over the slots after the previous report
+  // time up to its own (per stratum), and the slots after the last report time have none (col = -1).
+  std::vector<double> report;
+  std::vector<int> col;                    // slot -> column
+  std::vector<std::size_t> last;           // column -> its last slot
+  std::size_t R = 0;                       // number of columns: dH is n x R
+  void plan(const std::vector<std::vector<double>>& evt) {
+    stratum.clear(); time.clear(); col.clear(); last.clear();
+    for (std::size_t s = 0; s < evt.size(); ++s) {
+      const std::size_t off = time.size(), m = evt[s].size();
+      std::vector<char> end(m, report.empty() ? 1 : 0);
+      for (double t : report) {
+        const std::size_t k = static_cast<std::size_t>(std::upper_bound(evt[s].begin(), evt[s].end(), t) - evt[s].begin());
+        if (k > 0) end[k - 1] = 1;
+      }
+      for (std::size_t j = 0; j < m; ++j) { stratum.push_back(static_cast<int>(s)); time.push_back(evt[s][j]); col.push_back(-1); }
+      std::size_t from = 0;
+      for (std::size_t j = 0; j < m; ++j) {
+        if (!end[j]) continue;
+        for (std::size_t q = from; q <= j; ++q) col[off + q] = static_cast<int>(last.size());
+        last.push_back(off + j);
+        from = j + 1;
+      }
+    }
+    R = last.size();
+  }
 };
 
 // D: n x p row-major; row k = omega_k * Vinv * (score residual_k + weight term_k) (zero for rows of weight 0). The variance is
@@ -61,7 +90,7 @@ inline void fg_ij_influence(std::size_t n, std::size_t p, const double* entry, c
                             const double* X, const double* vin, const double* offset, const int* strata, const int* grp,
                             std::size_t ng, int kind, const std::vector<double>& beta, const double* Vinv, std::vector<double>& D,
                             const std::vector<double>* gt = nullptr, const std::vector<double>* gv = nullptr,
-                            BaselineParts* bh = nullptr, int nthreads = 1) {
+                            BaselineParts* bh = nullptr, int nthreads = 1, double max_range = 1000.0) {
   using fgij::GroupW;
   const double NaN = std::nan("");
   std::vector<double> v(n, 1.0), ent(n, 0.0), r(n, 0.0);
@@ -115,14 +144,18 @@ inline void fg_ij_influence(std::size_t n, std::size_t p, const double* entry, c
     GroupW& G = gw[g];
     if (G.mem.empty()) continue;
     std::vector<double> ke, kt, wv, kc, wc, kl, wl, kv, wvv;
-    for (std::size_t i : G.mem) {
-      ke.push_back(ent[i]); kt.push_back(time[i]); wv.push_back(v[i]);
-      if (status[i] == 0) { kc.push_back(time[i]); wc.push_back(v[i]); }
-      if (ent[i] > 0) { kl.push_back(ent[i]); wl.push_back(v[i]); }
-      if (status[i] != 0) { kv.push_back(time[i]); wvv.push_back(v[i]); }
+    for (std::size_t i : G.mem) wv.push_back(v[i]);
+    wv = grid_weights(wv);                                   // as fg_expand_ext: exact sums and differences
+    for (std::size_t c = 0; c < G.mem.size(); ++c) {
+      const std::size_t i = G.mem[c];
+      ke.push_back(ent[i]); kt.push_back(time[i]);
+      if (status[i] == 0) { kc.push_back(time[i]); wc.push_back(wv[c]); }
+      if (ent[i] > 0) { kl.push_back(ent[i]); wl.push_back(wv[c]); }
+      if (status[i] != 0) { kv.push_back(time[i]); wvv.push_back(wv[c]); }
     }
     G.Wse = WCum(ke, wv);
     G.Wst = WCum(kt, wv);
+    G.last = G.Wst.key.back();
     const WCum Wct(kc, wc), Wlt(kl, wl), Wev(kv, wvv);
     if (kind == 1) {
       std::vector<double> ct = kc, lt = kl;
@@ -182,7 +215,7 @@ inline void fg_ij_influence(std::size_t n, std::size_t p, const double* entry, c
   // weight of the extended row of subject i (competing event) at the event time t > time_i; it = count_lt(G.J, t)
   auto wext_at = [&](std::size_t i, double t, std::size_t it) -> double {
     const GroupW& G = gw[gr[i]];
-    if (kind == 1 && !(den[i] > 0)) return 0.0;
+    if (kind == 1 && (!(den[i] > 0) || t > G.last)) return 0.0;
     const std::size_t ix = ixs[i];
     if (G.badc[it] - G.badc[ix] > 0) return 0.0;
     double lw = G.cum[it] - G.cum[ix];
@@ -224,8 +257,105 @@ inline void fg_ij_influence(std::size_t n, std::size_t p, const double* entry, c
   auto xv = [&](std::size_t i, std::size_t a, std::size_t slot) {
     return a < p ? X[i * p + a] : X[i * p + a - p] * gslot[slot];
   };
+  // The weight of a competing subject is the product of a term of the slot and a term of the subject, W_i(t) = A_g(t) B_i, inside a stretch of
+  // the jumps of its group without a factor of zero (badc). The sums over the pairs (competing subject, later event time) are then prefix sums
+  // over the subjects and suffix sums over the slots, O(n + m) instead of O(n m). Exception: if log A varies by more than max_range in a group the
+  // product could leave the range of a double, and the pairs are visited one by one.
+  bool fast = true;
+  std::vector<double> Ag(NG * M, 0.0), Bi(n, 0.0);
+  for (std::size_t g = 0; g < NG && fast; ++g) {
+    const GroupW& G = gw[g];
+    if (G.mem.empty()) continue;
+    const auto mm = std::minmax_element(G.cum.begin(), G.cum.end());
+    if (!(*mm.second - *mm.first <= max_range)) { fast = false; break; }
+    const double ref = 0.5 * (*mm.first + *mm.second);
+    for (std::size_t s = 0; s < ns; ++s)
+      for (std::size_t ti = 0; ti < evt[s].size(); ++ti) {
+        const double t = evt[s][ti];
+        double w = 0.0;
+        if (!(kind == 1 && t > G.last)) w = std::exp(G.cum[jslot[g * M + soff[s] + ti]] - ref);
+        if (kind != 1) { const double bt = G.b(t); w = bt > 0 ? w * bt : 0.0; }
+        Ag[g * M + soff[s] + ti] = w;
+      }
+    for (std::size_t i : G.mem)
+      if (is_comp(i) && (kind == 1 ? den[i] > 0 : bx[i] > 0)) Bi[i] = std::exp(ref - G.cum[ixs[i]]) / (kind == 1 ? 1.0 : bx[i]);
+  }
+  auto stretch = [&](std::size_t g, std::size_t slot) { return gw[g].badc[jslot[g * M + slot]]; };
+  std::vector<std::vector<std::vector<std::size_t>>> comp(fast ? ns : 0, std::vector<std::vector<std::size_t>>(NG));     // stratum, group: by time
+  std::vector<std::size_t> lo_ev(n, 0), hi_ev(n, 0);                          // slots of the stratum with entry < t <= time: [lo_ev, hi_ev)
+  for (std::size_t i : act) { lo_ev[i] = first_after(str[i], ent[i]); hi_ev[i] = first_after(str[i], time[i]); }
+  if (fast)
+    for (std::size_t s = 0; s < ns; ++s) {
+      for (std::size_t i : sk[s]) if (Bi[i] > 0.0) comp[s][gr[i]].push_back(i);
+      for (auto& c : comp[s]) std::stable_sort(c.begin(), c.end(), [&](std::size_t x, std::size_t y) { return time[x] < time[y]; });
+    }
+  // per group and slot: the sums of v r W and of v r W x over the competing subjects of the stratum of the slot with X_i < t
+  std::vector<double> C0(fast ? NG * M : 0, 0.0), C1(fast ? NG * M * q : 0, 0.0);
   // pass 1: E(t) and dLambda0(t) of every slot
   std::vector<double> E(M * q, 0.0), dl(M, 0.0), S1(q);
+  if (fast) {
+    for (std::size_t s = 0; s < ns; ++s) {
+      const std::size_t m = evt[s].size();
+      std::vector<double> A0(m, 0.0), A1(m * p, 0.0);
+      if (entry) {                                                            // entry < t <= time, summed directly (no differences)
+        std::vector<Intervals::Item> items;
+        for (std::size_t i : sk[s]) if (lo_ev[i] < hi_ev[i]) items.push_back({i, lo_ev[i], hi_ev[i] - 1});
+        Intervals iv;
+        iv.build(m, items);
+        std::vector<double> A(m * (p + 1), 0.0);
+        iv.spread(p + 1, [&](std::size_t i, double* row) {
+          const double u = v[i] * r[i];
+          row[0] += u;
+          for (std::size_t a = 0; a < p; ++a) row[1 + a] += u * X[i * p + a];
+        }, A);
+        for (std::size_t ti = 0; ti < m; ++ti) {
+          A0[ti] = A[ti * (p + 1)];
+          for (std::size_t a = 0; a < p; ++a) A1[ti * p + a] = A[ti * (p + 1) + 1 + a];
+        }
+      } else {
+        for (std::size_t i : sk[s]) {
+          if (hi_ev[i] == 0) continue;
+          const std::size_t ti = hi_ev[i] - 1;
+          A0[ti] += v[i] * r[i];
+          for (std::size_t a = 0; a < p; ++a) A1[ti * p + a] += v[i] * r[i] * X[i * p + a];
+        }
+        for (std::size_t ti = m; ti-- > 1;) {
+          A0[ti - 1] += A0[ti];
+          for (std::size_t a = 0; a < p; ++a) A1[(ti - 1) * p + a] += A1[ti * p + a];
+        }
+      }
+      for (std::size_t g = 0; g < NG; ++g) {
+        const std::vector<std::size_t>& cm = comp[s][g];
+        if (cm.empty()) continue;
+        double c0 = 0.0;
+        std::vector<double> c1(p, 0.0);
+        std::size_t at = 0;
+        int where = -1;
+        for (std::size_t ti = 0; ti < m; ++ti) {
+          const std::size_t slot = soff[s] + ti;
+          const int st = stretch(g, slot);
+          if (st != where) { c0 = 0.0; std::fill(c1.begin(), c1.end(), 0.0); where = st; }
+          for (; at < cm.size() && time[cm[at]] < evt[s][ti]; ++at) {
+            const std::size_t i = cm[at];
+            if (gw[g].badc[ixs[i]] != st) continue;
+            const double u = v[i] * r[i] * Bi[i];
+            c0 += u;
+            for (std::size_t a = 0; a < p; ++a) c1[a] += u * X[i * p + a];
+          }
+          const double w = Ag[g * M + slot];
+          C0[g * M + slot] = w * c0;
+          A0[ti] += w * c0;
+          for (std::size_t a = 0; a < q; ++a) C1[(g * M + slot) * q + a] = w * c1[a % p] * (a < p ? 1.0 : gslot[slot]);
+          for (std::size_t a = 0; a < p; ++a) A1[ti * p + a] += w * c1[a];
+        }
+      }
+      for (std::size_t ti = 0; ti < m; ++ti) {
+        const std::size_t slot = soff[s] + ti;
+        for (std::size_t a = 0; a < q; ++a) E[slot * q + a] = A1[ti * p + a % p] / A0[ti] * (a < p ? 1.0 : gslot[slot]);
+        dl[slot] = dcnt[s][ti] / A0[ti];
+      }
+    }
+  } else
   for (std::size_t s = 0; s < ns; ++s)
     for (std::size_t ti = 0; ti < evt[s].size(); ++ti) {
       const double t = evt[s][ti];
@@ -246,6 +376,46 @@ inline void fg_ij_influence(std::size_t n, std::size_t p, const double* entry, c
     }
   // pass 2: score residuals (per unit weight)
   std::vector<double> res(n * q, 0.0);
+  // sum over the slots after X_i in its stretch of dl A_g h (x - E), h = 1 or g(t); times B_i the weighted part of the residual
+  std::vector<double> tailc(fast ? n * q : 0, 0.0);
+  if (fast) {
+    const std::size_t nh = gv ? 2 : 1;
+    auto hh = [&](std::size_t k, std::size_t slot) { return k == 0 ? 1.0 : gslot[slot]; };
+    for (std::size_t s = 0; s < ns; ++s) {
+      const std::size_t m = evt[s].size();
+      std::vector<double> P0((m + 1) * nh, 0.0), P1((m + 1) * q, 0.0);
+      for (std::size_t ti = 0; ti < m; ++ti) {
+        const std::size_t slot = soff[s] + ti;
+        for (std::size_t k = 0; k < nh; ++k) P0[(ti + 1) * nh + k] = P0[ti * nh + k] + dl[slot] * hh(k, slot);
+        for (std::size_t a = 0; a < q; ++a) P1[(ti + 1) * q + a] = P1[ti * q + a] + dl[slot] * E[slot * q + a];
+      }
+      for (std::size_t i : sk[s]) {
+        const std::size_t lo = lo_ev[i], hi = hi_ev[i];
+        for (std::size_t a = 0; a < q; ++a)
+          res[i * q + a] -= r[i] * (X[i * p + a % p] * (P0[hi * nh + a / p] - P0[lo * nh + a / p]) - (P1[hi * q + a] - P1[lo * q + a]));
+        if (status[i] == cause && hi > 0 && evt[s][hi - 1] == time[i])
+          for (std::size_t a = 0; a < q; ++a) res[i * q + a] += xv(i, a, soff[s] + hi - 1) - E[(soff[s] + hi - 1) * q + a];
+      }
+      for (std::size_t g = 0; g < NG; ++g) {
+        if (comp[s][g].empty()) continue;
+        std::vector<double> U0((m + 1) * nh, 0.0), U1((m + 1) * q, 0.0);
+        for (std::size_t ti = m; ti-- > 0;) {
+          const std::size_t slot = soff[s] + ti;
+          const double w = dl[slot] * Ag[g * M + slot], keep = ti + 1 < m && stretch(g, slot) == stretch(g, slot + 1) ? 1.0 : 0.0;
+          for (std::size_t k = 0; k < nh; ++k) U0[ti * nh + k] = keep * U0[(ti + 1) * nh + k] + w * hh(k, slot);
+          for (std::size_t a = 0; a < q; ++a) U1[ti * q + a] = keep * U1[(ti + 1) * q + a] + w * E[slot * q + a];
+        }
+        for (std::size_t i : comp[s][g]) {
+          const std::size_t f = hi_ev[i];
+          if (f >= m || stretch(g, soff[s] + f) != gw[g].badc[ixs[i]]) continue;
+          for (std::size_t a = 0; a < q; ++a) {
+            tailc[i * q + a] = r[i] * Bi[i] * (X[i * p + a % p] * U0[f * nh + a / p] - U1[f * q + a]);
+            res[i * q + a] -= tailc[i * q + a];
+          }
+        }
+      }
+    }
+  } else
   for (std::size_t s = 0; s < ns; ++s)
     for (std::size_t ti = 0; ti < evt[s].size(); ++ti) {
       const double t = evt[s][ti];
@@ -270,41 +440,17 @@ inline void fg_ij_influence(std::size_t n, std::size_t p, const double* entry, c
   std::stable_sort(sorder.begin(), sorder.end(), [&](std::size_t a, std::size_t b) { return slot_time[a] < slot_time[b]; });
   std::vector<double> sorted_time(M);
   for (std::size_t k = 0; k < M; ++k) sorted_time[k] = slot_time[sorder[k]];
-  // The rows of weight w of every competing subject in the slots only (M: all slots) contribute c = fill(i, slot, w); the
-  // derivative of the estimated weights in every case weight is added to out (n x qd).
-  auto term3 = [&](std::size_t q, std::size_t only, const auto& fill, std::vector<double>& t3) {
+  // The derivative of the estimated weights in every case weight is added to t3 (n x q). The contributions c (q values) of the rows of the
+  // competing subjects are collected by collect(g, diff, ct, cj) for a group g: added to diff at the first jump after X_i and subtracted at the first
+  // jump after the event time; for "zhang" also summed per slot (ct) and per subject (cj). collect returns false if there are none.
+  auto term3 = [&](std::size_t q, const auto& collect, std::vector<double>& t3) {
   for (std::size_t g = 0; g < NG; ++g) {
     GroupW& G = gw[g];
     if (G.mem.empty()) continue;
     const std::size_t nj = G.J.size();
     std::vector<double> diff((nj + 1) * q, 0.0), ct, cj;
     if (kind != 1) { ct.assign(M * q, 0.0); cj.assign(n * q, 0.0); }
-    bool any = false;
-    std::vector<double> c(q);
-    for (std::size_t i : G.mem) {
-      if (!is_comp(i)) continue;
-      const std::size_t s = str[i];
-      std::size_t t0 = first_after(s, time[i]), t1 = evt[s].size();
-      if (only < M) {
-        if (only < soff[s] + t0 || only >= soff[s] + t1) continue;
-        t0 = only - soff[s];
-        t1 = t0 + 1;
-      }
-      for (std::size_t ti = t0; ti < t1; ++ti) {
-        const std::size_t slot = soff[s] + ti;
-        const std::size_t it = jslot[g * M + slot], ix = ixs[i];
-        const double w = wext_at(i, evt[s][ti], it);
-        if (w == 0.0) continue;
-        fill(i, slot, w, c);
-        for (std::size_t a = 0; a < q; ++a) {
-          diff[ix * q + a] += c[a];
-          diff[it * q + a] -= c[a];
-          if (kind != 1) { ct[slot * q + a] += c[a]; cj[i * q + a] += c[a]; }
-        }
-        any = true;
-      }
-    }
-    if (!any) continue;
+    if (!collect(g, diff, ct, cj)) continue;
     std::vector<double> Q(nj * q, 0.0);                       // Q(s) = sum of the rows spanning jump s
     {
       std::vector<double> run(q, 0.0);
@@ -383,42 +529,165 @@ inline void fg_ij_influence(std::size_t n, std::size_t p, const double* entry, c
     }
   }
   };
-  term3(q, M, [&](std::size_t i, std::size_t slot, double w, std::vector<double>& c) {
-    const double coef = dl[slot] * v[i] * r[i] * w;
-    for (std::size_t a = 0; a < q; ++a) c[a] = coef * (xv(i, a, slot) - E[slot * q + a]);
-  }, t3);
+  // the pairs one by one: slots from <= slot < to; fill(i, slot, w, c) gives c, with colof only c[0] for the column colof(slot)
+  auto by_pairs = [&](std::size_t q, std::size_t from, std::size_t to, const auto& fill, const std::function<std::size_t(std::size_t)>& colof, std::size_t g,
+                      std::vector<double>& diff, std::vector<double>& ct, std::vector<double>& cj) {
+    bool any = false;
+    std::vector<double> c(q);
+    for (std::size_t i : gw[g].mem) {
+      if (!is_comp(i)) continue;
+      const std::size_t s = str[i];
+      std::size_t t0 = first_after(s, time[i]), t1 = evt[s].size();
+      if (to <= soff[s] || from >= soff[s + 1]) continue;
+      if (from > soff[s] + t0) t0 = from - soff[s];
+      if (to < soff[s] + t1) t1 = to - soff[s];
+      for (std::size_t ti = t0; ti < t1; ++ti) {
+        const std::size_t slot = soff[s] + ti;
+        const std::size_t it = jslot[g * M + slot], ix = ixs[i];
+        const double w = wext_at(i, evt[s][ti], it);
+        if (w == 0.0) continue;
+        fill(i, slot, w, c);
+        const std::size_t a0 = colof ? colof(slot) : 0, a1 = colof ? a0 + 1 : q;
+        for (std::size_t aa = a0; aa < a1; ++aa) {
+          const double ca = c[aa - a0];
+          const std::size_t a = aa;
+          diff[ix * q + a] += ca;
+          diff[it * q + a] -= ca;
+          if (kind != 1) { ct[slot * q + a] += ca; cj[i * q + a] += ca; }
+        }
+        any = true;
+      }
+    }
+    return any;
+  };
+  if (fast) {
+    term3(q, [&](std::size_t g, std::vector<double>& diff, std::vector<double>& ct, std::vector<double>& cj) {
+      bool any = false;
+      for (std::size_t s = 0; s < ns; ++s) {
+        if (comp[s][g].empty()) continue;
+        any = true;
+        for (std::size_t i : comp[s][g])
+          for (std::size_t a = 0; a < q; ++a) {
+            const double c = v[i] * tailc[i * q + a];
+            diff[ixs[i] * q + a] += c;
+            if (kind != 1) cj[i * q + a] += c;
+          }
+        for (std::size_t slot = soff[s]; slot < soff[s + 1]; ++slot)
+          for (std::size_t a = 0; a < q; ++a) {
+            const double c = dl[slot] * (C1[(g * M + slot) * q + a] - C0[g * M + slot] * E[slot * q + a]);
+            diff[jslot[g * M + slot] * q + a] -= c;
+            if (kind != 1) ct[slot * q + a] += c;
+          }
+      }
+      return any;
+    }, t3);
+  } else {
+    term3(q, [&](std::size_t g, std::vector<double>& diff, std::vector<double>& ct, std::vector<double>& cj) {
+      return by_pairs(q, 0, M, [&](std::size_t i, std::size_t slot, double w, std::vector<double>& c) {
+        const double coef = dl[slot] * v[i] * r[i] * w;
+        for (std::size_t a = 0; a < q; ++a) c[a] = coef * (xv(i, a, slot) - E[slot * q + a]);
+      }, nullptr, g, diff, ct, cj);
+    }, t3);
+  }
   if (bh) {
     const double back = std::exp(-cmax);
-    bh->stratum.assign(M, 0);
-    bh->time.assign(M, 0.0);
+    bh->plan(evt);
     bh->dl.assign(M, 0.0);
+    for (std::size_t k = 0; k < M; ++k) bh->dl[k] = dl[k] * back;
     bh->E = E;
-    bh->dH.assign(n * M, 0.0);
-    std::vector<std::size_t> slot_stratum(M, 0);
-    for (std::size_t s = 0; s < ns; ++s)
-      for (std::size_t ti = 0; ti < evt[s].size(); ++ti) slot_stratum[soff[s] + ti] = s;
-    // every slot fills its own column of dH: the slots are shared among the threads
-    const int nw = static_cast<int>(std::max<std::size_t>(1, std::min<std::size_t>(static_cast<std::size_t>(std::max(nthreads, 1)), M)));
-    parallel_for(nw, nw, [&](int worker) {
-      std::vector<double> one(n);
-      for (std::size_t slot = static_cast<std::size_t>(worker); slot < M; slot += static_cast<std::size_t>(nw)) {
-        const std::size_t s = slot_stratum[slot], ti = slot - soff[s];
-        const double t = evt[s][ti];
-        const double s0 = dcnt[s][ti] / dl[slot];
-        bh->stratum[slot] = static_cast<int>(s);
-        bh->time[slot] = t;
-        bh->dl[slot] = dl[slot] * back;
-        std::fill(one.begin(), one.end(), 0.0);
-        term3(1, slot, [&](std::size_t i, std::size_t, double w, std::vector<double>& c) { c[0] = dl[slot] * v[i] * r[i] * w / s0; }, one);
+    const std::size_t R = bh->R;
+    bh->dH.assign(n * R, 0.0);
+    // blocks of columns inside one stratum, shared among the threads; every block fills its own columns of dH, so the result does not depend
+    // on the number of threads
+    struct Block { std::size_t s, c0, c1, from, to; };
+    std::vector<Block> blocks;
+    const std::size_t width = 32;
+    for (std::size_t c0 = 0; c0 < R;) {
+      const std::size_t s = static_cast<std::size_t>(bh->stratum[bh->last[c0]]);
+      std::size_t c1 = c0;
+      while (c1 < R && c1 - c0 < width && static_cast<std::size_t>(bh->stratum[bh->last[c1]]) == s) ++c1;
+      const bool first = c0 == 0 || static_cast<std::size_t>(bh->stratum[bh->last[c0 - 1]]) != s;
+      blocks.push_back({s, c0, c1, first ? soff[s] : bh->last[c0 - 1] + 1, bh->last[c1 - 1] + 1});
+      c0 = c1;
+    }
+    parallel_for(static_cast<int>(blocks.size()), nthreads, [&](int b_) {
+      const Block& b = blocks[static_cast<std::size_t>(b_)];
+      const std::size_t wd = b.c1 - b.c0, s = b.s;
+      auto column = [&](std::size_t slot) { return static_cast<std::size_t>(bh->col[slot]) - b.c0; };
+      std::vector<double> one(n * wd, 0.0);
+      // fac = dLambda0 / S0 of every slot: the weight W of subject i changes the increment by -fac r_i W
+      auto fac = [&](std::size_t slot) { return dl[slot] * dl[slot] / dcnt[s][slot - soff[s]]; };
+      if (fast) {
+        const std::size_t len = b.to - b.from;
+        std::vector<std::vector<double>> U(NG);                              // suffix sums of fac A_g inside a column and a stretch
+        for (std::size_t g = 0; g < NG; ++g) {
+          if (comp[s][g].empty()) continue;
+          U[g].assign(len, 0.0);
+          for (std::size_t k = len; k-- > 0;) {
+            const std::size_t slot = b.from + k;
+            const bool keep = k + 1 < len && column(slot) == column(slot + 1) && stretch(g, slot) == stretch(g, slot + 1);
+            U[g][k] = fac(slot) * Ag[g * M + slot] + (keep ? U[g][k + 1] : 0.0);
+          }
+        }
+        auto start = [&](std::size_t c) { return c == 0 ? b.from : bh->last[b.c0 + c - 1] + 1; };          // first slot of a column of the block
+        // sum over the slots after X_i of fac W_i / (r_i) for every column
+        auto columns = [&](std::size_t i, std::size_t g, const auto& put) {
+          const std::size_t f = std::max(b.from, soff[s] + hi_ev[i]);
+          if (f >= b.to) return;
+          for (std::size_t c = column(f); c < wd; ++c) {
+            const std::size_t at = std::max(f, start(c));
+            if (stretch(g, at) != gw[g].badc[ixs[i]]) break;
+            put(c, Bi[i] * U[g][at - b.from]);
+          }
+        };
+        term3(wd, [&](std::size_t g, std::vector<double>& diff, std::vector<double>& ct, std::vector<double>& cj) {
+          if (comp[s][g].empty()) return false;
+          for (std::size_t i : comp[s][g])
+            columns(i, g, [&](std::size_t c, double u) {
+              diff[ixs[i] * wd + c] += v[i] * r[i] * u;
+              if (kind != 1) cj[i * wd + c] += v[i] * r[i] * u;
+            });
+          for (std::size_t slot = b.from; slot < b.to; ++slot) {
+            const double c = fac(slot) * C0[g * M + slot];
+            diff[jslot[g * M + slot] * wd + column(slot)] -= c;
+            if (kind != 1) ct[slot * wd + column(slot)] += c;
+          }
+          return true;
+        }, one);
+        std::vector<double> Q(len + 1, 0.0);                                 // prefix sums of fac inside a column: Q[k] up to slot from + k - 1
+        for (std::size_t k = 0; k < len; ++k) Q[k + 1] = fac(b.from + k) + (k > 0 && column(b.from + k) == column(b.from + k - 1) ? Q[k] : 0.0);
+        for (std::size_t i : sk[s]) {
+          const std::size_t lo = std::max(b.from, soff[s] + lo_ev[i]), hi = std::min(b.to, soff[s] + hi_ev[i]);      // at risk in [lo, hi)
+          if (lo < hi)
+            for (std::size_t c = column(lo), ce = column(hi - 1); c <= ce; ++c) {
+              const std::size_t s0 = start(c), e = std::min(hi, bh->last[b.c0 + c] + 1);
+              one[i * wd + c] -= r[i] * (Q[e - b.from] - (lo > s0 ? Q[lo - b.from] : 0.0));
+            }
+          if (status[i] == cause && hi_ev[i] > 0) {
+            const std::size_t slot = soff[s] + hi_ev[i] - 1;
+            if (slot >= b.from && slot < b.to && evt[s][hi_ev[i] - 1] == time[i]) one[i * wd + column(slot)] += dl[slot] / dcnt[s][hi_ev[i] - 1];
+          }
+          if (Bi[i] > 0.0) columns(i, gr[i], [&](std::size_t c, double u) { one[i * wd + c] -= r[i] * u; });
+        }
+      } else {
+      term3(wd, [&](std::size_t g, std::vector<double>& diff, std::vector<double>& ct, std::vector<double>& cj) {
+        return by_pairs(wd, b.from, b.to, [&](std::size_t i, std::size_t slot, double w, std::vector<double>& c) { c[0] = fac(slot) * v[i] * r[i] * w; }, column, g,
+                        diff, ct, cj);
+      }, one);
+      for (std::size_t slot = b.from; slot < b.to; ++slot) {
+        const std::size_t ti = slot - soff[s], c = column(slot);
+        const double t = evt[s][ti], s0 = dcnt[s][ti] / dl[slot];
         for (std::size_t i : sk[s]) {
           double W = 0.0;
           if (ent[i] < t && t <= time[i]) W = 1.0;
           else if (is_comp(i) && time[i] < t) W = wext(i, slot, t);
           const double dn = (status[i] == cause && time[i] == t) ? 1.0 : 0.0;
-          one[i] += (dn - dl[slot] * W * r[i]) / s0;
+          one[i * wd + c] += (dn - dl[slot] * W * r[i]) / s0;
         }
-        for (std::size_t i : act) bh->dH[i * M + slot] = v[i] * one[i] * back;
       }
+      }
+      for (std::size_t i : act)
+        for (std::size_t c = 0; c < wd; ++c) bh->dH[i * R + b.c0 + c] = v[i] * one[i * wd + c] * back;
     });
   }
   D.assign(n * q, 0.0);

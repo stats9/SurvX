@@ -114,8 +114,31 @@ test_that("a formula with split = fits the models itself, with the same coverage
     ps <- predictive_bound(Event(time, status) ~ x, d, split = sh, seed = 3, horizon = 6)
     expect_equal(sum(ps@split_n), 2400L); expect_lt(abs(ps@split_n[2L] / 2400 - sh), 0.01)
   }
+  # the dot stands for the covariates only, and the outcome may be an expression
+  e <- d[c("time", "status", "x")]
+  for (mdl in c("csc", "fg")) {
+    a <- predictive_bound(Event(time, status) ~ x, e, split = 0.5, seed = 3, model = mdl, censoring = "cox", horizon = 6)
+    expect_equal(predictive_bound(Event(time, status) ~ ., e, split = 0.5, seed = 3, model = mdl, censoring = "cox", horizon = 6)@beta_all, a@beta_all)
+    expect_equal(predictive_bound(Event(time / 1, as.integer(status)) ~ x, e, split = 0.5, seed = 3, model = mdl, censoring = "cox", horizon = 6)@beta_all, a@beta_all)
+  }
   expect_error(predictive_bound(Event(time, status) ~ x, d, horizon = 6), "split")
   expect_error(predictive_bound(Event(time, status) ~ x, d, split = 1.5, horizon = 6), "between 0 and 1")
   expect_error(predictive_bound(csc(Event(time, status) ~ x, d), d, split = 0.5, horizon = 6), "formula")
   expect_error(predictive_bound(time ~ x, d, split = 0.5, horizon = 6), "Event")
+})
+
+test_that("calibration on the training data is named", {
+  tr <- .pb_gen(400, 81); fit <- csc(Event(time, status) ~ x, data = tr)
+  expect_warning(predictive_bound(fit, tr, horizon = 5), "training data")
+  expect_no_warning(predictive_bound(fit, .pb_gen(400, 82), horizon = 5))
+})
+
+test_that("a mean at 0 is not decided by rounding: without censoring the IPCW level is the last with at most n alpha events before the bound", {
+  tr <- .pb_gen(400, 91); ca <- .pb_gen(1000, 92)
+  for (v in c("tr", "ca")) { d <- get(v); d$time <- d$t_true; d$status <- d$cs; assign(v, d) }
+  fit <- csc(Event(time, status) ~ x, data = tr)
+  pb <- predictive_bound(fit, ca, horizon = 5, alpha = 0.1, method = "ipcw")
+  bad <- vapply(pb@beta, function(b) { L <- .C("SX_lpb_bounds", nrow(ca), length(pb@grid), pb@grid, SurvX:::.rm(SurvX:::.coherent_curve(pb@part, ca, pb@grid)), 1L, b,
+    out = double(nrow(ca)), rc = integer(1), PACKAGE = "SurvX")$out; sum(ca$cs == 1L & ca$time < L) }, 1)
+  expect_equal(pb@beta_hat, max(pb@beta[bad <= 100]))
 })

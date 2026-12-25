@@ -82,6 +82,8 @@ struct Data {
   const int* cluster = nullptr;
   const double* w = nullptr;   // sampling weights or null
   const int* rank = nullptr;   // n x p row-major position of each value in its column (equal values: equal rank), or null
+  const int* time_rank = nullptr;  // survival families without entry times: position of the time of a row among the distinct times, or null
+  int ntime = 0;                   // number of distinct times
   double x(int i, int j) const { return X[static_cast<std::size_t>(i) * p + j]; }
   double y(int i, int j) const { return Y[static_cast<std::size_t>(i) * q + j]; }
 };
@@ -273,13 +275,21 @@ inline void logrank_scores(const std::vector<double>& time, const std::vector<in
   }
 }
 
-// inverse of a symmetric positive definite matrix in place (d x d); false when singular
-inline bool spd_inverse(std::vector<double>& A, int d) {
+// a sum of squares about the mean is more than the rounding error of the raw values (sum of squares raw of N values), whatever
+// the unit of the values
+inline bool varies(double about_mean, double raw, double N) {
+  const double e = 16.0 * std::numeric_limits<double>::epsilon();
+  return about_mean > N * e * e * raw;
+}
+
+// inverse of a symmetric positive definite matrix in place (d x d); false when singular. floor: smallest scale of a diagonal
+// element that counts, 1 for standardised columns, 0 for columns in the units of the data
+inline bool spd_inverse(std::vector<double>& A, int d, double floor = 1.0) {
   std::vector<double> L(A);
   for (int j = 0; j < d; ++j) {
     double s = L[j * d + j];
     for (int k = 0; k < j; ++k) s -= L[j * d + k] * L[j * d + k];
-    if (!(s > 1e-12 * std::max(1.0, std::fabs(A[j * d + j])))) return false;
+    if (!(s > 1e-12 * std::max(floor, std::fabs(A[j * d + j])))) return false;
     L[j * d + j] = std::sqrt(s);
     for (int i = j + 1; i < d; ++i) {
       double v = L[i * d + j];
@@ -317,24 +327,34 @@ struct Node {
   // counts: distinct event times of the node
   std::vector<double> times;
   std::vector<int> first, last, cause;  // member i is at risk at times k in [first, last); cause of its event or 0
+  std::vector<int> work;                // ranks of the event times (prepare_node)
   int K = 0, events = 0;
   std::vector<double> arm;  // treatment indicator of the members (causal moments with a third column), else empty
 };
 
 inline bool is_count_rule(int rule) { return rule == LOGRANK || rule == CINDEX || rule == CONSERVE || rule == GRAY || rule == LOGRANKCR; }
 
+// centres the columns of the scores; a column that does not vary beyond rounding becomes exactly zero
 inline void prepare_scores(Node& nd) {
-  std::vector<double> mean(nd.d, 0.0);
+  std::vector<double> mean(nd.d, 0.0), raw(nd.d, 0.0), ss(nd.d, 0.0);
   for (int i = 0; i < nd.m; ++i)
-    for (int k = 0; k < nd.d; ++k) mean[k] += nd.mult[i] * nd.r[static_cast<std::size_t>(i) * nd.d + k];
+    for (int k = 0; k < nd.d; ++k) {
+      const double v = nd.r[static_cast<std::size_t>(i) * nd.d + k];
+      mean[k] += nd.mult[i] * v;
+      raw[k] += nd.mult[i] * v * v;
+    }
   for (int k = 0; k < nd.d; ++k) mean[k] /= nd.N;
-  nd.ss = 0.0;
   for (int i = 0; i < nd.m; ++i)
     for (int k = 0; k < nd.d; ++k) {
       double& v = nd.r[static_cast<std::size_t>(i) * nd.d + k];
       v -= mean[k];
-      nd.ss += nd.mult[i] * v * v;
+      ss[k] += nd.mult[i] * v * v;
     }
+  nd.ss = 0.0;
+  for (int k = 0; k < nd.d; ++k) {
+    if (varies(ss[k], raw[k], nd.N)) { nd.ss += ss[k]; continue; }
+    for (int i = 0; i < nd.m; ++i) nd.r[static_cast<std::size_t>(i) * nd.d + k] = 0.0;
+  }
 }
 
 // Kaplan-Meier of the node: event times, or censoring times when reverse
@@ -408,6 +428,31 @@ inline void whiten_scores(Node& nd) {
 
 inline bool prepare_node(const Data& dat, const Options& o, Node& nd) {
   const int m = nd.m;
+  if ((o.family == SURVIVAL || o.family == COMPETING) && dat.time_rank && is_count_rule(o.rule)) {
+    // the same positions of the node members among the event times of the node from the ranks of the times
+    nd.events = 0;
+    nd.first.assign(m, 0); nd.last.resize(m); nd.cause.resize(m);
+    nd.work.clear();
+    for (int i = 0; i < m; ++i) {
+      nd.cause[i] = static_cast<int>(dat.y(nd.row[i], 1));
+      if (nd.cause[i] > 0) { nd.events += nd.mult[i]; nd.work.push_back(dat.time_rank[nd.row[i]]); }
+    }
+    if (nd.events == 0) return false;
+    if (m > dat.ntime / 8) {                   // a large node: one pass over all distinct times
+      std::vector<int> upto(dat.ntime, 0);
+      for (int r : nd.work) upto[r] = 1;
+      int s = 0;
+      for (int& u : upto) { s += u; u = s; }
+      nd.K = s;
+      for (int i = 0; i < m; ++i) nd.last[i] = upto[dat.time_rank[nd.row[i]]];
+    } else {
+      std::sort(nd.work.begin(), nd.work.end());
+      nd.work.erase(std::unique(nd.work.begin(), nd.work.end()), nd.work.end());
+      nd.K = static_cast<int>(nd.work.size());
+      for (int i = 0; i < m; ++i) nd.last[i] = static_cast<int>(std::upper_bound(nd.work.begin(), nd.work.end(), dat.time_rank[nd.row[i]]) - nd.work.begin());
+    }
+    return true;
+  }
   if (o.family == SURVIVAL || o.family == COMPETING) {
     std::vector<double> time(m), entry(m, -std::numeric_limits<double>::infinity());
     std::vector<int> status(m);
@@ -512,13 +557,15 @@ inline bool prepare_node(const Data& dat, const Options& o, Node& nd) {
           ym += nd.mult[i] * dat.y(nd.row[i], 0); wm += nd.mult[i] * dat.y(nd.row[i], 1); zm += nd.mult[i] * dat.y(nd.row[i], zc);
         }
         ym /= nd.N; wm /= nd.N; zm /= nd.N;
-        double num = 0, A = 0;
+        double num = 0, A = 0, zz = 0, ww = 0, zraw = 0, wraw = 0;
         for (int i = 0; i < m; ++i) {
-          const double z = dat.y(nd.row[i], zc) - zm;
+          const double z = dat.y(nd.row[i], zc) - zm, w = dat.y(nd.row[i], 1) - wm;
+          zz += nd.mult[i] * z * z; zraw += nd.mult[i] * dat.y(nd.row[i], zc) * dat.y(nd.row[i], zc);
+          ww += nd.mult[i] * w * w; wraw += nd.mult[i] * dat.y(nd.row[i], 1) * dat.y(nd.row[i], 1);
           num += nd.mult[i] * z * (dat.y(nd.row[i], 0) - ym);
           A += nd.mult[i] * z * (dat.y(nd.row[i], 1) - wm);
         }
-        if (!(std::fabs(A) > 1e-12)) return false;
+        if (!varies(zz, zraw, nd.N) || !varies(ww, wraw, nd.N) || !(std::fabs(A) > 1e-12 * std::sqrt(zz) * std::sqrt(ww))) return false;
         const double tau = num / A;
         A /= nd.N;
         for (int i = 0; i < m; ++i)
@@ -540,23 +587,23 @@ inline bool prepare_node(const Data& dat, const Options& o, Node& nd) {
     } else {
       double scale = 1.0;
       if (dat.q > 1 && o.rule != MAHALANOBIS) {
-        double s = 0, s2 = 0;
-        for (int i = 0; i < m; ++i) { const double y = dat.y(nd.row[i], j); s += nd.mult[i] * y; s2 += nd.mult[i] * y * y; }
-        const double var = s2 / nd.N - (s / nd.N) * (s / nd.N);
-        scale = var > 0 ? 1.0 / std::sqrt(var) : 0.0;
+        double s = 0, raw = 0, s2 = 0;
+        for (int i = 0; i < m; ++i) { const double y = dat.y(nd.row[i], j); s += nd.mult[i] * y; raw += nd.mult[i] * y * y; }
+        for (int i = 0; i < m; ++i) { const double e = dat.y(nd.row[i], j) - s / nd.N; s2 += nd.mult[i] * e * e; }
+        scale = varies(s2, raw, nd.N) ? 1.0 / std::sqrt(s2 / nd.N) : 0.0;
       }
       for (int i = 0; i < m; ++i) nd.r[static_cast<std::size_t>(i) * nd.d + start[j]] = scale * dat.y(nd.row[i], j);
     }
   }
   prepare_scores(nd);
-  if (!(nd.ss > 1e-12 * std::max(1.0, nd.N))) return false;
+  if (!(nd.ss > 0.0)) return false;
   if (o.rule == MAHALANOBIS && nd.d > 1) {  // Segal & Xiao (2011), eq. 2: whiten with the node covariance of the responses
     const int d = nd.d;
     std::vector<double> V(static_cast<std::size_t>(d) * d, 0.0);
     for (int i = 0; i < m; ++i)
       for (int a = 0; a < d; ++a)
         for (int b = 0; b < d; ++b) V[a * d + b] += nd.mult[i] * nd.r[static_cast<std::size_t>(i) * d + a] * nd.r[static_cast<std::size_t>(i) * d + b] / nd.N;
-    if (!spd_inverse(V, d)) return true;  // singular covariance: the unweighted criterion
+    if (!spd_inverse(V, d, 0.0)) return true;  // singular covariance: the unweighted criterion
     std::vector<double> L(static_cast<std::size_t>(d) * d, 0.0);
     for (int j = 0; j < d; ++j) {
       double s = V[j * d + j];
@@ -588,6 +635,9 @@ struct Accum {
   std::vector<double> start, stop, comp, ev;      // counts of the left daughter and (all) of the node
   std::vector<double> Y, D;                       // node risk sets and events (per cause: D[c * K + k])
   std::vector<double> Yg;                         // node modified risk sets per cause
+  // log-rank rules: with l at risk on the left, the expected events are h l and the hypergeometric variance is g l - q l^2,
+  // where h = D / Y, g = D (Y - D) / {Y (Y - 1)}, q = g / Y; the three do not depend on the cut
+  std::vector<double> h, g, q;
   int nc = 1;
   Accum(const Node& node, const Options& opt) : nd(node), o(opt) {
     if (!is_count_rule(o.rule)) { S.assign(nd.d, 0.0); return; }
@@ -599,6 +649,17 @@ struct Accum {
     Y.assign(K, 0.0); D = ev;
     Yg.assign(static_cast<std::size_t>(nc) * K, 0.0);
     risk(Y.data(), Yg.data());
+    if (o.rule == LOGRANK || o.rule == LOGRANKCR || o.rule == GRAY) {
+      h.assign(static_cast<std::size_t>(nc) * K, 0.0); g = h; q = h;
+      for (int j = 0; j < nc; ++j)
+        for (int k = 0; k < K; ++k) {
+          const std::size_t a = static_cast<std::size_t>(j) * K + k;
+          const double y = o.rule == GRAY ? Yg[a] : Y[k], d = D[a];
+          if (d == 0.0 || y <= 0.0) continue;
+          h[a] = d / y;
+          if (y > 1.0) { g[a] = h[a] * (y - d) / (y - 1.0); q[a] = g[a] / y; }
+        }
+    }
     clear();
   }
   void clear() {
@@ -686,24 +747,24 @@ struct Accum {
       const double l = side(true, a), r = side(false, b);
       return a + b > 0 ? 1.0 / (1.0 + (a * l + b * r) / (a + b)) : -1.0;
     }
-    double num = 0.0, var = 0.0;
+    double num = 0.0, var = 0.0, wmax = 0.0;
     for (int j = 0; j < nc; ++j) {
       const double wj = o.family == COMPETING && o.cause_w ? o.cause_w[j] : 1.0;
       if (wj == 0.0) continue;
-      double U = 0.0, V = 0.0;
-      const double* y = o.rule == GRAY ? &Yg[static_cast<std::size_t>(j) * K] : Y.data();
-      const double* l = o.rule == GRAY ? ylg + static_cast<std::size_t>(j) * K : yl;
+      wmax = std::max(wmax, std::fabs(wj));
+      const std::size_t at = static_cast<std::size_t>(j) * K;
+      const double *l = o.rule == GRAY ? ylg + at : yl, *e = ev.data() + at, *hj = h.data() + at, *gj = g.data() + at, *qj = q.data() + at;
+      double seen = 0.0, expected = 0.0, V = 0.0;
       for (int k = 0; k < K; ++k) {
-        const double d = D[static_cast<std::size_t>(j) * K + k];
-        if (d == 0.0 || y[k] <= 0.0) continue;
-        const double p = l[k] / y[k];
-        U += ev[static_cast<std::size_t>(j) * K + k] - d * p;
-        if (y[k] > 1.0) V += d * p * (1.0 - p) * (y[k] - d) / (y[k] - 1.0);
+        seen += e[k];
+        expected += hj[k] * l[k];
+        V += l[k] * (gj[k] - qj[k] * l[k]);
       }
+      const double U = seen - expected;
       num += wj * U;
       var += wj * wj * V;
     }
-    return var > 1e-12 ? std::fabs(num) / std::sqrt(var) : -1.0;
+    return var > 1e-12 * wmax * wmax ? std::fabs(num) / std::sqrt(var) : -1.0;
   }
 };
 
@@ -722,10 +783,50 @@ struct CutBuffers {
   std::vector<double> work;
 };
 
+// uniform random cut points of a score rule: neither the order of the values nor their ranks are needed
+inline bool cuts_without_order(const Options& o) {
+  return o.uniform && o.nsplit > 0 && o.rule != MAXSTAT && o.rule != CTREE && o.rule != HELLINGER && !is_count_rule(o.rule);
+}
+
+// the value that a criterion must exceed to replace the best one. Cut points that divide the members equally well have the same criterion up to rounding;
+// without the margin the last bit, which depends on the compiler and the processor, would choose between them (numerical extension: the first one is kept)
+inline double beyond(double best) { return best > 0.0 ? best * (1.0 + 1e-10) : best; }
+
+// cut point between two neighbouring values a < b: the midpoint, or a when the midpoint is not below b (two neighbouring floating-point numbers such as
+// 0.3 and 0.1 + 0.2, whose midpoint is rounded to one of them); otherwise b would go to the left and a daughter could be empty
+inline double between(double a, double b) { const double m = 0.5 * (a + b); return m < b ? m : a; }
+
 // best cut point of one covariate or of one linear combination z of the node members (NaN: missing)
 inline void search_cut(const Node& nd, const Options& o, Accum& acc, const std::vector<double>& z, int nlevel, int var,
                        double minchild, Rng& rng, Split& best, CutBuffers& mem, const Data* dat = nullptr) {
   const int m = nd.m;
+  // uniform random cut points of a score rule (Geurts et al. 2006, Table 1): the range and one pass for each cut, no sorting
+  if (nlevel < 2 && nd.arm.empty() && nd.d <= 2 && cuts_without_order(o)) {
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo, total = 0.0;
+    for (int i = 0; i < m; ++i) {              // the comparisons are false for a missing value
+      const double x = z[i];
+      lo = x < lo ? x : lo;
+      hi = x > hi ? x : hi;
+      total += x == x ? nd.mult[i] : 0.0;
+    }
+    if (!(lo < hi)) return;
+    for (int s = 0; s < o.nsplit; ++s) {
+      const double u = lo + rng.unif() * (hi - lo);
+      double c = 0.0, s0 = 0.0, s1 = 0.0;
+      if (nd.d == 1) {
+        for (int i = 0; i < m; ++i) { const double w = z[i] <= u ? nd.mult[i] : 0.0; c += w; s0 += w * nd.r[i]; }
+      } else {
+        for (int i = 0; i < m; ++i) {
+          const double w = z[i] <= u ? nd.mult[i] : 0.0;
+          c += w; s0 += w * nd.r[static_cast<std::size_t>(i) * 2]; s1 += w * nd.r[static_cast<std::size_t>(i) * 2 + 1];
+        }
+      }
+      if (c < minchild || total - c < minchild || c <= 0.0 || total - c <= 0.0) continue;
+      const double score = (s0 * s0 + s1 * s1) * nd.N / (c * (nd.N - c));
+      if (score > beyond(best.score)) { best.score = score; best.var = var; best.cut = u; best.miss = c / total; best.bits.clear(); }
+    }
+    return;
+  }
   std::vector<std::pair<double, int>>& v = mem.v;
   std::vector<std::uint64_t>& key = mem.key;
   v.clear();
@@ -792,8 +893,8 @@ inline void search_cut(const Node& nd, const Options& o, Accum& acc, const std::
   // every cut point of a score rule: one pass over the sorted values
   if (o.nsplit <= 0 && o.rule != MAXSTAT && o.rule != CTREE && !is_count_rule(o.rule)) {
     std::vector<double>& work = mem.work;
-    double c = 0.0, bs = -1.0, bcut = 0.0, bleft = 0.0;
-    auto keep = [&](int a, double s) { if (s > bs) { bs = s; bcut = 0.5 * (v[a].first + v[a + 1].first); bleft = c; } };
+    double c = 0.0, bs = -1.0, limit = -1.0, bcut = 0.0, bleft = 0.0;
+    auto keep = [&](int a, double s) { if (s > limit) { bs = s; limit = beyond(s); bcut = between(v[a].first, v[a + 1].first); bleft = c; } };
     auto admissible = [&](int a) { return v[a].first != v[a + 1].first && c >= minchild && total - c >= minchild && arms(c, a); };
     const double N = nd.N;
     if (nd.d == 1 && o.rule != HELLINGER) {  // the same sums and criterion as Accum::score, without its loops
@@ -819,7 +920,7 @@ inline void search_cut(const Node& nd, const Options& o, Accum& acc, const std::
         if (admissible(a)) keep(a, acc.score(work));
       }
     }
-    if (bs < 0 || bs <= best.score) return;
+    if (bs < 0 || bs <= beyond(best.score)) return;
     best.score = bs; best.var = var; best.cut = bcut; best.miss = bleft / total;
     best.bits.clear();
     if (nlevel >= 2) {
@@ -845,7 +946,7 @@ inline void search_cut(const Node& nd, const Options& o, Accum& acc, const std::
   }
   if (pos.empty()) return;
   std::vector<double> cuts(pos.size());
-  for (std::size_t j = 0; j < pos.size(); ++j) cuts[j] = 0.5 * (v[pos[j]].first + v[pos[j] + 1].first);
+  for (std::size_t j = 0; j < pos.size(); ++j) cuts[j] = between(v[pos[j]].first, v[pos[j] + 1].first);
   const bool all = o.nsplit <= 0 || o.rule == MAXSTAT || o.rule == CTREE;
   std::vector<int> use;
   if (!all && o.uniform && nlevel < 2) {  // uniform random cut points (Geurts et al. 2006)
@@ -871,7 +972,7 @@ inline void search_cut(const Node& nd, const Options& o, Accum& acc, const std::
   for (int j : use) {
     while (a <= pos[j]) acc.push(v[a++].second);
     const double s = acc.score(work);
-    if (s > bs) { bs = s; bj = j; }
+    if (s > beyond(bs)) { bs = s; bj = j; }
   }
   if (bj < 0 || bs < 0) return;
   double stat = bs, pval = 0.0;
@@ -882,7 +983,7 @@ inline void search_cut(const Node& nd, const Options& o, Accum& acc, const std::
     pval = maxstat_pvalue(T, left, total, o.minprop, 1.0 - o.minprop);
     stat = T;
     if (pval > best.p || (pval == best.p && stat <= best.score)) return;
-  } else if (stat <= best.score) {
+  } else if (stat <= beyond(best.score)) {
     return;
   }
   best.score = stat;
@@ -907,7 +1008,7 @@ inline double log_chisq_sf(double x, double df) {
   const double a = 0.5 * df, y = 0.5 * x;
   double term = 1.0, sum = 1.0;
   for (int k = 1; k <= 8; ++k) { term *= (a - k) / y; sum += term; }
-  return (a - 1.0) * std::log(y) - y - std::lgamma(a) + std::log(sum);
+  return (a - 1.0) * std::log(y) - y - lgamma_mt(a) + std::log(sum);
 }
 
 // logarithm of the p-value of the independence test of covariate and node scores (Hothorn et al. 2006, eqs. 1-4; asymptotic
@@ -983,7 +1084,12 @@ inline bool combination(const Data& dat, const Options& o, const Node& nd, const
     }
     if (n < 2) return false;
     mean[a] = s / n;
-    sd[a] = std::sqrt(std::max(0.0, s2 / n - mean[a] * mean[a]));
+    double ss = 0.0;
+    for (int i = 0; i < nd.m; ++i) {
+      const double x = dat.x(nd.row[i], cand[a]);
+      if (!std::isnan(x)) ss += nd.mult[i] * (x - mean[a]) * (x - mean[a]);
+    }
+    sd[a] = varies(ss, s2, n) ? std::sqrt(ss / n) : 0.0;
   }
   if (o.family != SURVIVAL && o.family != COMPETING) {
     const int column = nd.d > 1 ? rng.below(nd.d) : 0;
@@ -1146,6 +1252,7 @@ inline void grow_tree(const Data& dat, const Options& o, const int* code, std::u
     l.depth = r.depth = job.depth + 1;
     tree.left[h] = l.node;
     tree.right[h] = r.node;
+    for (Job* j : {&l, &r}) { j->row.reserve(nd.m); j->mult.reserve(nd.m); }
     for (int i = 0; i < nd.m; ++i) {
       bool left;
       if (best.var == -2) {

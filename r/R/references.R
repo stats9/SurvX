@@ -229,6 +229,15 @@
   robins1986 = c("Robins (1986)", "Robins J (1986). A new approach to causal inference in mortality studies with a sustained exposure period: application to control of the healthy worker survivor effect. Mathematical Modelling 7:1393-1512."),
   cole_hernan2004 = c("Cole & Hernan (2004)", "Cole SR, Hernan MA (2004). Adjusted survival curves with inverse probability weights. Computer Methods and Programs in Biomedicine 75:45-49."),
   neumann2016 = c("Neumann & Billionnet (2016)", "Neumann A, Billionnet C (2016). Covariate adjustment of cumulative incidence functions for competing risks data using inverse probability of treatment weighting. Computer Methods and Programs in Biomedicine 129:63-70."),
+  li_morgan_zaslavsky2018 = c("Li, Morgan & Zaslavsky (2018)", "Li F, Morgan KL, Zaslavsky AM (2018). Balancing covariates via propensity score weighting. Journal of the American Statistical Association 113:390-400."),
+  li_greene2013 = c("Li & Greene (2013)", "Li L, Greene T (2013). A weighting analogue to pair matching in propensity score analysis. The International Journal of Biostatistics 9:215-234."),
+  li_li2019 = c("Li & Li (2019)", "Li F, Li F (2019). Propensity score weighting for causal inference with multiple treatments. The Annals of Applied Statistics 13:2389-2415."),
+  yoshida2017 = c("Yoshida et al. (2017)", "Yoshida K, Hernandez-Diaz S, Solomon DH, Jackson JW, Gagne JJ, Glynn RJ, Franklin JM (2017). Matching weights to simultaneously compare three treatment groups: comparison to three-way matching. Epidemiology 28:387-395."),
+  mao_li_greene2019 = c("Mao, Li & Greene (2019)", "Mao H, Li L, Greene T (2019). Propensity score weighting analysis and treatment effect discovery. Statistical Methods in Medical Research 28:2439-2454."),
+  cheng_li2022 = c("Cheng et al. (2022)", "Cheng C, Li F, Thomas LE, Li F (2022). Addressing extreme propensity scores in estimating counterfactual survival functions via the overlap weights. American Journal of Epidemiology 191:1140-1151."),
+  zeng2023 = c("Zeng et al. (2023)", "Zeng S, Li F, Hu L, Li F (2023). Propensity score weighting analysis of survival outcomes using pseudo-observations. Statistica Sinica 33:2161-2184."),
+  chernozhukov2018 = c("Chernozhukov et al. (2018)", "Chernozhukov V, Chetverikov D, Demirer M, Duflo E, Hansen C, Newey W, Robins J (2018). Double/debiased machine learning for treatment and structural parameters. The Econometrics Journal 21:C1-C68."),
+  ho2011 = c("Ho et al. (2011)", "Ho DE, Imai K, King G, Stuart EA (2011). MatchIt: nonparametric preprocessing for parametric causal inference. Journal of Statistical Software 42(8):1-28."),
   austin_stuart2015 = c("Austin & Stuart (2015)", "Austin PC, Stuart EA (2015). Moving towards best practice when using inverse probability of treatment weighting (IPTW) using the propensity score to estimate causal treatment effects in observational studies. Statistics in Medicine 34:3661-3679."),
   hernan_robins2020 = c("Hernan & Robins (2020)", "Hernan MA, Robins JM (2020). Causal Inference: What If. Chapman and Hall/CRC, Boca Raton."),
   ozenne2020 = c("Ozenne et al. (2020)", "Ozenne BMH, Scheike TH, Staerk L, Gerds TA (2020). On the estimation of average treatment effects with right-censored time to event outcome and competing risks. Biometrical Journal 62:751-763."),
@@ -373,7 +382,7 @@
            "kalbfleisch2002", "casella2002", "amdahl2022"),
   residuals = c("cox_snell1968", "schoenfeld1982", "therneau1990", "grambsch1994", "cain_lange1984", "reid_crepeau1985", "therneau2000", "zhang2011", "fine_gray1999"),
   link_test = c("jeong_fine2007", "klein2003", "lin_wei1989"),
-  cum_resid_test = c("li2015", "lin_wei_ying1993", "jeong_fine2007", "fine_gray1999"),
+  cum_resid_test = c("li2015", "lin_wei_ying1993", "lin_wei1989", "jeong_fine2007", "fine_gray1999"),
   ph_test = c("grambsch1994", "therneau2000", "schoenfeld1982", "zhou2013", "fine_gray1999", "zhang2011", "bellach2020", "scheike_zhang_gerds2008"),
   frailty = c("clayton1978", "klein1992", "nielsen1992", "murphy_vdv2000", "self_liang1987", "duchateau2008", "balan_putter2019", "therneau2000",
               "katsahian2006", "fine_gray1999", "hougaard2000"),
@@ -381,7 +390,8 @@
                "efron1993", "sun2006", "hyndman_fan1996"),
   Interval = c("turnbull1976", "lindsey_ryan1998", "sun2006"),
   adjusted_risk = c("robins1986", "hernan_robins2020", "cole_hernan2004", "neumann2016", "austin_stuart2015", "ozenne2020", "bang_robins2005",
-                   "tsiatis2006", "bai2013", "efron1993", "robins2000", "cole_hernan2008", "xie_liu2005", "austin2009", "kish1965", "kish1992", "agresti2013", "efron1979", "hyndman_fan1996"),
+                   "tsiatis2006", "bai2013", "efron1993", "robins2000", "cole_hernan2008", "xie_liu2005", "austin2009", "kish1965", "kish1992", "agresti2013", "efron1979", "hyndman_fan1996",
+                   "li_morgan_zaslavsky2018", "li_greene2013", "li_li2019", "yoshida2017", "mao_li_greene2019", "cheng_li2022", "zeng2023", "chernozhukov2018", "ho2011", "lee_wei_amato1992"),
   time_effects = c("grambsch1994", "therneau2000", "zhou2013", "holm1979", "hess1994", "gray1992", "akaike1974", "schwarz1978",
                    "buchholz2011", "fine_gray1999", "geskus2011", "lin_wei1989", "efron1993", "deboor1978"),
   dist_plot = c("klein2003", "collett2015", "nelson1972", "cox_snell1968", "bie1987"),
@@ -391,10 +401,10 @@
   assess_unregister = c("gerds_kattan2021"),
   assess_registered = c("gerds_kattan2021"),
   assess_register = c("gerds_kattan2021"),
-  assess = c("liang_zeger1986", "lin_wei1989", "efron1993", "austin2020", "graf1999", "gerds2006", "kattan2018", "blanche2013", "gerds2014", "blanche2019", "vickers2006", "vickers2008", "gerds_kattan2021", "vanhouwelingen2007", "uno2011", "hastie2009", "gerds2007", "efron1983", "harrell1996", "schoop2011", "gerds2013", "holm1979", "collett2015", "heagerty2000"),
+  assess = c("liang_zeger1986", "lin_wei1989", "efron1993", "austin2020", "austin2016", "graf1999", "gerds2006", "kattan2018", "blanche2013", "gerds2014", "blanche2019", "vickers2006", "vickers2008", "gerds_kattan2021", "vanhouwelingen2007", "uno2011", "hastie2009", "gerds2007", "efron1983", "harrell1996", "schoop2011", "gerds2013", "holm1979", "collett2015", "heagerty2000", "delong1988", "steyerberg2004", "agresti2013"),
   auc_t = c("blanche2013"),
   rforest = c("breiman2001", "ishwaran2007", "ishwaran2008", "ishwaran2010", "ishwaran2014", "ishwaran_lu2019", "geurts2006", "wright_dankowski2017", "schmid2016", "hothorn2006", "athey2019", "wager2014", "meinshausen2006", "friedman2001", "goldstein2015", "strobl2008", "lu_ishwaran2018", "jaeger2024", "shi_horvath2006", "hornung2020", "obrien2019", "segal_xiao2011", "tang_ishwaran2017", "harrell1982", "graf1999", "gerds2006", "mogensen_gerds2013", "fu_simonoff2017", "yao2022", "hothorn2004"),
-  model_guide = c("latimer2011", "latimer2013", "rutherford2020", "austin2016", "austin_fine2017", "latouche2013", "andersen2012", "cox2007", "burnham2004", "berk2013", "prentice1974", "royston_parmar2002", "jeong_fine2006", "jeong_fine2007", "shi2013"),
+  model_guide = c("latimer2011", "latimer2013", "rutherford2020", "austin2016", "austin_fine2017", "latouche2013", "andersen2012", "cox2007", "burnham2004", "berk2013", "prentice1974", "royston_parmar2002", "jeong_fine2006", "jeong_fine2007", "shi2013", "holm1979"),
   methods_used = character(0),   # bookkeeping of the settings of a fit: no method, no source
   term_value = c("self_liang1987", "volinsky_raftery2000", "akaike1974", "schwarz1978", "wilks1938", "holm1979", "hastie2009", "efron1979", "davison1997", "balan_putter2020", "burnham2002"),
   predictive_bound = c("farina2026", "ezzatabadipour_delino", "fine_gray1999", "kaplan_meier1958"),
@@ -414,7 +424,7 @@
                      "akaike1974", "blanche2019", "schoop2011", "ozenne2017", "hornung2020", "holm1979", "collett2015", "heagerty2000"),
   sx_model = c("hastie2009", "gerds2007"),
   model_scan = c("graf1999", "gerds2006", "kattan2018", "blanche2013", "heagerty2005", "gerds2014", "austin2020", "hastie2009", "akaike1974",
-                 "burnham2002", "putter2007", "latouche2013", "schoop2011"),
+                 "burnham2002", "putter2007", "latouche2013", "schoop2011", "collett2015", "heagerty2000"),
   cindex = c("liang_zeger1986", "lin_wei1989", "harrell1982", "uno2011", "wolbers2009", "wolbers2014", "therneau_concordance", "blanche2019"),
   decision_curve = c("vickers2006", "vickers2008", "aalen_johansen1978"),
   anova = c("wilks1938", "cox1972"),
@@ -501,7 +511,7 @@
            if (any(d == "rp")) "royston_parmar2002", if (any(d == "pwexp")) "friedman1982",
            if (any(d == "gengamma")) c("prentice1974", "cox2007"),
            if (!is.null(x@entry)) "klein2003", if (.is_ic(x)) c("lindsey_ryan1998", "sun2006"),
-           if (S7::S7_inherits(x, ParSurvFit) && isTRUE(x@robust)) "lin_wei1989",
+           if (isTRUE(x@robust)) "lin_wei1989",
            if (S7::S7_inherits(x, ParSurvFit) && !is.null(x@anc)) "jackson2016", "casella2002")
     return(k)
   }
@@ -549,9 +559,11 @@
                   switch(st$type, cause_specific = c("pintilie2002", "schoenfeld1983"), subdistribution = c("latouche2004", "schoenfeld1983"),
                          if (!is.null(st$sd_x) || isTRUE(st$r2 != 0)) c("hsieh_lavori2000", "schoenfeld1983") else "schoenfeld1983"))) }
   if (S7::S7_inherits(x, AJFit)) return(c("aalen_johansen1978", "andersen1993", "kalbfleisch2002", if (!is.null(attr(x@curves, "band"))) c("lin1997", "beyersmann2013", "dobler2017"), if (!is.null(x@tests)) (switch(attr(x@tests, "method") %||% "gray", area = c("mack2026", "dobler2017"), ks = c("lin1997", "dobler2017"), pepe_mori = "pepe_mori1993", "gray1988"))))
-  if (S7::S7_inherits(x, LandmarkFit) || S7::S7_inherits(x, LandmarkSuperFit) || S7::S7_inherits(x, LandmarkSuperCSCFit) || S7::S7_inherits(x, LandmarkSuperBinFit)) return(.topics$landmark)
-  if (S7::S7_inherits(x, HazardFit)) return(c("nelson1972", "aalen1978", if (!is.null(x@bandwidth)) c("ramlau1983", "muller_wang1994", "patil1993", "hall_marron1991")))
-  if (S7::S7_inherits(x, ModelComparison)) return(c("graf1999", "gerds2006", "kattan2018", "blanche2013", "gerds2014", "austin2020", "holm1979", if ("d" %in% x@measures) "collett2015",
+  if (S7::S7_inherits(x, LandmarkFit)) return(c("vanhouwelingen2007", "putter_spitoni2018", "aalen_johansen1978", "andersen1993",
+    if (any(vapply(x@fits, function(f) !is.null(f@tests), logical(1)))) "gray1988"))
+  if (S7::S7_inherits(x, HazardFit)) { a <- x@settings$args; return(c("nelson1972", "aalen1978", if (!is.null(x@bandwidth))
+    c("ramlau1983", if (!isFALSE(a$boundary)) "muller_wang1994", if (is.null(a$bw)) c("patil1993", "hall_marron1991")))) }
+  if (S7::S7_inherits(x, ModelComparison)) return(c("graf1999", "gerds2006", "kattan2018", "blanche2013", "gerds2014", "austin2020", "holm1979", if ("d" %in% x@measures) "collett2015", if ("threshold" %in% x@measures) "heagerty2000",
                                                      if (x@folds >= 2L) "hastie2009"))
   if (S7::S7_inherits(x, CumResidTest)) return(c("li2015", "lin_wei_ying1993", "jeong_fine2007"))
   if (S7::S7_inherits(x, LinkTest)) return(c("jeong_fine2007", "klein2003", if (x@variance == "robust") "lin_wei1989"))
@@ -579,6 +591,10 @@
              if (!is.null(x@partial)) "mcclish1989",
              if (identical(x@estimator, "binormal")) "metz1998", if (identical(x@estimator, "kernel")) "zou1997",
              if (x@B > 0L) "efron1993", if (!is.null(x@band) && x@kind != "binary") "saha2010", if (!is.null(x@validation)) c("hastie2009", "efron1983")))
+  if (S7::S7_inherits(x, RiskAssessment) && !is.null(x@outcome))
+    return(c("gerds_kattan2021", if ("auc" %in% x@measures) "delong1988", if ("calibration" %in% x@measures) "austin2020", if (any(c("calibration", "slope") %in% x@measures)) "agresti2013",
+             if ("slope" %in% x@measures) "steyerberg2004", if ("decision" %in% x@measures) "vickers2006", if ("threshold" %in% x@measures) "efron1993",
+             if (!is.null(x@validation)) c("hastie2009", if (x@validation$method == "bootstrap") c("efron1983", "harrell1996"))))
   if (S7::S7_inherits(x, RiskAssessment))
     return(c("graf1999", "gerds2006", "blanche2013", "gerds2014", "gerds_kattan2021", if ("decision" %in% x@measures) c("vickers2006", "vickers2008"),
              if ("cindex" %in% x@measures) "blanche2019"))
@@ -586,6 +602,8 @@
     return(c(if (any(c("gformula", "both", "all") == x@method)) "robins1986",
              if (x@method != "gformula") c("cole_hernan2004", if (x@kind == "competing") "neumann2016", "austin_stuart2015"),
              if (any(c("aiptw", "all") == x@method)) c("bang_robins2005", "tsiatis2006", "bai2013", if (x@kind == "competing") "ozenne2020"),
+             if (x@estimand != "ATE") c("li_morgan_zaslavsky2018", if (length(x@levels) > 2L) "li_li2019", if (x@estimand == "matching") c("li_greene2013", if (length(x@levels) > 2L) "yoshida2017")),
+             if (x@estimand != "ATE" && any(c("aiptw", "all") == x@method)) c("mao_li_greene2019", "zeng2023", if (!is.null(x@focal)) "chernozhukov2018"),
              "hernan_robins2020", if (x@B > 0L) "efron1993"))
   if (S7::S7_inherits(x, FrailtyFit))
     return(c("clayton1978", if (!is.null(x@fg_cause)) c("katsahian2006", "fine_gray1999"),
@@ -656,6 +674,7 @@ sx_references <- function(x = NULL) {
   .sx_check_args()
   keys <- if (is.null(x)) names(.bib)
           else if (is.character(x)) {
+            if (length(x) != 1L) stop("x must be one name of a function, or a fitted object", call. = FALSE)
             if (!x %in% names(.topics)) stop("no references stored for '", x, "'; available: ",
                                              paste(names(.topics), collapse = ", "), call. = FALSE)
             .topics[[x]]

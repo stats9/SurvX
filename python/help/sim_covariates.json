@@ -10,9 +10,9 @@
     "formula": "for 'sim_binary()': a one-sided formula of other covariates of the same list, which\nmakes the value depend on them through a logistic model, for example the assignment\nof a treatment in an observational study; 'NULL' (default) draws it independently\nwith probability 'p'.",
     "coef": "for 'sim_binary()' with 'formula': the log odds ratios, one per column of its design\nmatrix (without intercept).",
     "min,max": "limits of the uniform distribution ('min < max').",
-    "levels": "the labels of the categories, in the order of their probabilities (at least two); a\nsingle whole number L >= 2 gives the labels '\"1\"', ..., '\"L\"'. The first level is\nthe reference level of a model (project rule 4).",
+    "levels": "the labels of the categories, in the order of their probabilities (at least two); a\nsingle whole number L >= 2 (at most 1000000) gives the labels '\"1\"', ..., '\"L\"'. The\nfirst level is the reference level of a model (project rule 4).",
     "prob": "probabilities of the categories (sum 1); default equal probabilities.",
-    "values": "the covariate values, one per subject (the length must equal 'n'); a factor, a\nlogical or a number."
+    "values": "the covariate values, one per subject (the length must equal 'n'): a factor, or\nlogical, character or finite numeric values."
   },
   "value": "A specification object (class 'sx_simcov') to be placed in the list 'covariates' of\n'sim_surv'.",
   "sections": {

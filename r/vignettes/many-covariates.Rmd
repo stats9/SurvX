@@ -61,9 +61,11 @@ plot(pd)
 The effect of nodes is strong at small numbers and levels off: a straight term in a Cox model would miss this. A
 single tree that is closest to the forest helps to see the main splits, but it is not the forest:
 
-```{r tree, fig.height = 6}
-representative_tree(rf)
+```{r tree, fig.height = 4.5, fig.cap = "The first splits of the tree closest to the forest."}
+plot(representative_tree(rf), max_depth = 2)
 ```
+
+The curves in the boxes are the survival of the women in that node. `forest_tree(rf, k)` gives any single tree.
 
 ## A sparse regression for one of several events
 
@@ -124,8 +126,9 @@ Fu Z, Parikh CR, Zhou B (2017). Penalized variable selection in competing risks 
 Ishwaran H, Kogalur UB, Blackstone EH, Lauer MS (2008). Random survival forests. *Annals of Applied Statistics*
 2:841-860.
 
+All sources of the methods: `sx_references(rf)`.
+
 ```{r session, eval = TRUE}
-sx_references(rf)
 sessionInfo()
 ```
 

@@ -62,3 +62,48 @@ test_that("compare_models() and model_scan() accept strata, cluster and offset",
   m0 <- suppressWarnings(model_scan(Event(time, status) ~ x + z + strata(g), d, times = 3, folds = 3, seed = 3, rng = "core", depth = "quick"))
   expect_false(isTRUE(all.equal(tb$ibs_cv[tb$model == "Fine-Gray"], m0@table$ibs_cv[m0@table$model == "Fine-Gray"])))
 })
+
+test_that("models with the same predictions are shown as the same, without a p-value", {
+  d <- cmx_data(seed = 71); d$ev <- as.integer(d$status == 1)
+  cm <- compare_models(Event(time, ev) ~ x + z, d, times = c(1, 3), folds = 3, seed = 1, rng = "core",
+                       models = list(Cox = sx_model("cox"), FG = sx_model("fg"), again = function(f, d) cox(f, d)))
+  t <- cm@table
+  for (k in c("brier_diff", "brier_diff_cv", "auc_diff", "auc_diff_cv")) expect_true(all(t[[k]] == 0))
+  expect_true(all(is.na(t$brier_diff_p_cv)) && identical(unique(t$reference_cv), "Cox"))
+  out <- capture.output(print(cm))
+  expect_equal(sum(lengths(regmatches(out, gregexpr("the same", out)))), 6L)
+  expect_equal(order(match(sub("^ +(\\S+) .*", "\\1", grep("^  (Cox|FG|again) ", out, value = TRUE)[1:3]), c("Cox", "FG", "again"))), 1:3)
+  pdf(NULL); on.exit(dev.off())
+  expect_silent(plot(cm)); expect_silent(plot(cm, "auc", caption = NULL, highlight = FALSE))
+  if (requireNamespace("ggplot2", quietly = TRUE)) {
+    expect_match(ggplot2::autoplot(cm, "auc")$labels$caption, "Orange diamond: the best model at each time; bars: 95% confidence intervals.", fixed = TRUE)
+    expect_null(ggplot2::autoplot(cm, "auc", caption = NULL)$labels$caption)
+  }
+})
+
+test_that("compare_models() and model_scan() refuse or flag values without a meaning", {
+  d <- cmx_data(seed = 72)
+  f <- Event(time, status) ~ x + z; m <- list(sx_model("fg"))
+  cm <- function(..., models = m, times = 2, folds = 2) compare_models(f, d, models = models, times = times, folds = folds, seed = 1, rng = "core", ...)
+  ms <- function(...) model_scan(f, d, folds = 2, seed = 1, rng = "core", depth = "quick", families = "fg", ...)
+  expect_error(cm(folds = 5000), "fewer subjects")
+  expect_error(cm(cause = 1.5), "cause")
+  expect_error(cm(groups = 1), "groups")
+  expect_error(cm(models = list("fg")), "models")
+  expect_warning(cm(times = c(2, 1e4)), "UNRELIABLE VALUES at time")
+  expect_error(ms(horizon = 1e-9), "nobody has the event")
+  expect_error(ms(horizon = c(1, 2)), "horizon")
+  expect_warning(ms(horizon = 1e4), "beyond the last observed time")
+  s <- ms(models = list("a <b> & c" = sx_model("csc")))
+  expect_error(plot(s, "fit", top = 0), "top")
+  expect_error(report(s, file.path(tempdir(), "no", "x.html")), "does not exist")
+  h <- tempfile(fileext = ".html"); on.exit(unlink(h)); suppressMessages(report(s, h))
+  expect_true(any(grepl("a &lt;b&gt; &amp; c", readLines(h), fixed = TRUE)) && !any(grepl("a <b>", readLines(h), fixed = TRUE)))
+})
+
+test_that("the models with the clusters ignored keep an offset", {
+  d <- cmx_data(seed = 73); d$ev <- as.integer(d$status == 1)
+  s <- suppressWarnings(model_scan(Event(time, ev) ~ x + offset(o) + frailty(cl), d, folds = 2, seed = 1, rng = "core", depth = "quick"))
+  expect_equal(coef(s@fits[["Cox, clusters ignored"]]), coef(cox(Event(time, ev) ~ x + offset(o), d)))
+  expect_equal(SurvX:::.scan_short(c("abc", strrep("x", 40))), c("abc", paste0(strrep("x", 16), "...", strrep("x", 15))))
+})

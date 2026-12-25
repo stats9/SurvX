@@ -7,6 +7,7 @@ dist_plot(
   data = NULL,
   cause = 1L,
   col = NULL,
+  lty = NULL,
   lwd = 1.5,
   legend = TRUE,
   reference = TRUE,
@@ -24,17 +25,19 @@ dist_plot(
 \item{x}{a formula \code{Event(time, status) ~ 1} or \code{~ group}, or a model fitted by
 \code{\link{parsurv}}, \code{\link{cox}} or \code{\link{csc}} (Cox or parametric baseline).}
 
-\item{data}{a data frame (with a formula).}
+\item{data}{a data frame, with a formula only.}
 
-\item{cause}{the cause for competing risks data (cause-specific hazard).}
+\item{cause}{the cause for competing risks data (cause-specific hazard) or for a model of \code{\link{csc}}.}
 
 \item{col}{colours of the groups.}
 
+\item{lty}{line types of the groups (recycled); when not given, every group has its own.}
+
 \item{lwd}{line width of the curves.}
 
-\item{legend}{show the legend of the groups (formula).}
+\item{legend}{show the legend of the groups (formula; no effect with a fitted model).}
 
-\item{reference}{draw the line of identity (fitted model).}
+\item{reference}{draw the line of identity (fitted model; no effect with a formula).}
 
 \item{title, subtitle, xlab, ylab, caption}{the texts of the figure: the package text when not given, a string to replace it,
 \code{NULL} to remove it (\code{xlab} and \code{ylab} then apply to every panel). \code{caption} is a note under the figure.}
@@ -71,7 +74,12 @@ Panels for a formula, with \eqn{\hat H} the Nelson-Aalen estimate and \eqn{\hat 
 }
 For a fitted model, the Nelson-Aalen cumulative hazard of the Cox-Snell residuals (with the event
 indicators) is plotted against the residuals. If the model fits, the residuals behave like a
-censored sample from the unit exponential distribution and the curve follows the line of identity.
+censored sample from the unit exponential distribution and the curve follows the line of identity. With delayed entry the
+residual is the cumulative hazard from the entry to the end of follow-up. Case weights of the model enter the residuals through the
+fit; the Nelson-Aalen estimate itself counts every subject once. Residuals that differ by rounding error only are tied, by the rule
+for times (\code{timefix} of \code{\link{Event}}).
+
+A group with events at fewer than two different times has no curve and is left out with a warning.
 }
 \section{Interpreting the plot}{
 

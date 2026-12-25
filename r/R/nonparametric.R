@@ -44,6 +44,9 @@
 #' \eqn{U^\top V^{-} U}, where \eqn{U} sums \eqn{w(t)(O - E)} over the event times and \eqn{V} is
 #' its hypergeometric variance; under the null hypothesis it has a chi-square distribution with
 #' (number of groups - 1) degrees of freedom. Stratified: \eqn{U} and \eqn{V} are summed over strata.
+#' A group that is never at risk together with another group at an event time carries no information (its variance is 0):
+#' it is left out of the statistic and of the degrees of freedom, as in \code{survival::survdiff}. The same rule is used in
+#' \code{gray_test()}.
 #' }
 #' \subsection{Gray's test}{
 #' Compares weighted averages of the subdistribution hazards of the cause across groups (Gray 1988,
@@ -75,7 +78,7 @@
 #' }
 #' @section Messages and common problems:
 #' \describe{
-#'   \item{\code{at least two groups are needed}}{\code{group} has one level after removing unused levels.}
+#'   \item{\code{group: at least two groups are needed}}{\code{group} has one level after removing unused levels.}
 #'   \item{\code{takes vectors, ...; for a formula use ...}}{a formula was given as \code{time}; give the three vectors, or
 #'     let \code{\link{km}} or \code{\link{aj}} compute the test from a formula.}
 #'   \item{\code{times must be finite and non-negative}}{a time is negative, missing or infinite; times are counted from the
@@ -138,6 +141,8 @@ logrank_test <- function(time, status, group, strata = NULL, rho = 0, timefix = 
   .sx_check_args()
   if (inherits(time, "formula"))
     stop("logrank_test() takes vectors, logrank_test(time, status, group); for a formula use km(Event(time, status) ~ group, data), which reports the test", call. = FALSE)
+  .sx_check_vectors(time = time, status = status, group = group, strata = strata)
+  if (!is.numeric(time)) stop("time must be numbers, one per subject", call. = FALSE)
   if (!is.numeric(rho) || length(rho) != 1L || !is.finite(rho)) stop("rho must be one finite number", call. = FALSE)
   if (isTRUE(timefix)) time <- .timefix_vec(time)
   # a factor without unused levels (as km() and aj() pass it) is used as it is: droplevels() costs
@@ -148,7 +153,7 @@ logrank_test <- function(time, status, group, strata = NULL, rho = 0, timefix = 
   if (length(status) != n || length(group) != n) stop("time, status and group must have the same length", call. = FALSE)
   if (!is.null(strata) && length(strata) != n) stop("strata must have the same length as time", call. = FALSE)
   if (!is.numeric(status) && !is.logical(status)) stop("status must be numeric or logical, 0 for censored", call. = FALSE)
-  if (K < 2L) stop("at least two groups are needed", call. = FALSE)
+  if (K < 2L) stop("group: at least two groups are needed", call. = FALSE)
   st <- if (is.null(strata)) integer(n) else as.integer(as.factor(strata)) - 1L
   r <- .C("SX_logrank", as.integer(n), as.double(time), as.integer(status > 0), as.integer(g) - 1L, as.integer(K),
           as.integer(!is.null(strata)), as.integer(st), as.double(rho),
@@ -166,14 +171,16 @@ gray_test <- function(time, status, group, cause = 1L, strata = NULL, rho = 0, t
   .sx_check_args()
   if (inherits(time, "formula"))
     stop("gray_test() takes vectors, gray_test(time, status, group); for a formula use aj(Event(time, status) ~ group, data), which reports the test", call. = FALSE)
+  .sx_check_vectors(time = time, status = status, group = group, strata = strata)
+  if (!is.numeric(time)) stop("time must be numbers, one per subject", call. = FALSE)
   if (!is.numeric(rho) || length(rho) != 1L || !is.finite(rho)) stop("rho must be one finite number", call. = FALSE)
   if (isTRUE(timefix)) time <- .timefix_vec(time)
   # a factor without unused levels (as km() and aj() pass it) is used as it is: droplevels() costs
   # more than the test itself on small data
   g <- if (is.factor(group) && all(tabulate(as.integer(group), nlevels(group)) > 0L)) group else droplevels(as.factor(group))
   K <- nlevels(g); n <- length(time)
-  if (K < 2L) stop("at least two groups are needed", call. = FALSE)
   if (length(status) != n || length(group) != n) stop("time, status and group must have the same length", call. = FALSE)
+  if (K < 2L) stop("group: at least two groups are needed", call. = FALSE)
   if (!is.null(strata) && length(strata) != n) stop("strata must have the same length as time", call. = FALSE)
   if (!is.numeric(status) && !is.logical(status)) stop("status must be numeric or logical, 0 for censored", call. = FALSE)
   st <- if (is.null(strata)) integer(n) else as.integer(as.factor(strata)) - 1L
@@ -227,6 +234,8 @@ gray_test <- function(time, status, group, cause = 1L, strata = NULL, rho = 0, t
 #' \subsection{Median survival}{
 #' The median is the first time at which \eqn{\hat S(t) \le 0.5}; its confidence limits are the first
 #' times at which the lower and upper limits of the curve reach 0.5 (Brookmeyer and Crowley 1982).
+#' A curve that differs from 0.5 only by rounding has reached 0.5. When it stays at exactly 0.5 for a while, the median is the
+#' beginning of that interval; \code{survival::survfit} gives its midpoint.
 #' When the curve does not fall to 0.5 during follow-up, the median is \code{NA}: report the
 #' survival at fixed times instead.
 #' }
@@ -283,7 +292,7 @@ gray_test <- function(time, status, group, cause = 1L, strata = NULL, rho = 0, t
 #' In the validation suite of the package (\url{https://github.com/stats9/SurvX}, directory
 #' \code{validation}), on 81 data sets: survival at the event times and Greenwood standard errors
 #' agree with \code{survival::survfit} to \eqn{4 \times 10^{-16}}, medians and their confidence limits
-#' exactly. In a Monte Carlo study (1000 replications, \eqn{n} = 200 to 1000) the 95\% intervals
+#' exactly, apart from a curve that stays at exactly 0.5 (see the details). In a Monte Carlo study (1000 replications, \eqn{n} = 200 to 1000) the 95\% intervals
 #' covered 93.7 to 96.1\%. The simultaneous band (\code{band}) is the band of \code{aj()} for one event type (equal to one
 #' minus it, to \eqn{10^{-12}}, in the tests; coverage under \code{\link{aj}}). Against \code{km.ci::km.ci} (log-transformed equal-precision and Hall-Wellner bands with an
 #' analytic quantile; another transformation, so not equal) on 300 subjects the bands differ by at most 0.004 where the survival
@@ -296,7 +305,7 @@ gray_test <- function(time, status, group, cause = 1L, strata = NULL, rho = 0, t
 #' \code{xlim} and \code{ylim}. See \code{\link{SurvX-figures}}, also for what cannot be changed in a base figure.
 #' @return
 #' An S7 object of class \code{KMFit}. Slots: \code{curves} (a list with one data frame per group,
-#' columns \code{time}, \code{n.risk}, \code{n.event}, \code{surv}, \code{se} (of \eqn{\log S}),
+#' columns \code{time}, \code{n.risk}, \code{n.event}, \code{surv}, \code{se} (standard error of \code{surv}),
 #' \code{lower}, \code{upper}), \code{counts} (per group: \code{n}, \code{events}, \code{median} with
 #' \code{median.lower} and \code{median.upper}), \code{test} (the log-rank test) and \code{level}.
 #'
@@ -306,9 +315,9 @@ gray_test <- function(time, status, group, cause = 1L, strata = NULL, rho = 0, t
 #'   \code{summary(fit, times = c(1, 3, 5))} \tab survival with intervals at chosen times \cr
 #'   \code{predict(fit, times = c(1, 3, 5))} \tab the same values as a data frame, one block per group \cr
 #'   \code{plot(fit, ...)} \tab survival curves with a risk table; arguments \code{conf.int},
-#'     \code{risk.table}, \code{median}, \code{mark.times}, \code{percent}, \code{censor.marks}, \code{legend}, \code{labels}, \code{col},
+#'     \code{risk.table}, \code{median}, \code{mark.times}, \code{percent}, \code{censor.marks}, \code{band} (the simultaneous band of \code{band =} as dotted lines), \code{legend}, \code{labels}, \code{col},
 #'     \code{lty}, \code{lwd}, \code{xlim} and the usual graphical ones (see \code{\link{SurvX-methods}}); every text (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}) is the package text when not given, a string to replace it or \code{NULL} to remove it (\code{main} is the
-#'     earlier name of \code{title}); the legend sits above the panel and every layer can be switched off \cr
+#'     earlier name of \code{title}); every curve ends at the last observed time of its group, with a cross at every censored time; the legend sits above the panel and every layer can be switched off \cr
 #'   \code{as.data.frame(fit)} \tab all curves in one data frame with a \code{group} column \cr
 #' }
 #' @references
@@ -365,7 +374,8 @@ km <- function(formula, data, level = 0.95, band = c("none", "ep", "hw"), band_r
   bs <- NULL; bq <- rep(NA_real_, G); brng <- matrix(NA_real_, G, 2L)
   for (gi in seq_len(G)) {
     lev <- levs[gi]
-    i <- f$group == lev; n <- sum(i)
+    i <- if (G == 1L) TRUE else f$group == lev
+    n <- if (G == 1L) length(f$time) else sum(i)
     r <- .C("SX_km", as.integer(n), f$time[i], f$status[i], time = double(n), nrisk = double(n), nevent = double(n),
             surv = double(n), se = double(n), m = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "km")
@@ -471,6 +481,8 @@ km <- function(formula, data, level = 0.95, band = c("none", "ep", "hw"), band_r
 #' \eqn{(1-\alpha)} quantile of the suprema, cut to [-1, 1]. The band is the attribute \code{"diff_band"} of \code{tests}
 #' (a list with \code{level}, \code{B}, the boundary values \code{q}, the group names and the data frame \code{curves} with
 #' columns \code{cause}, \code{time}, \code{diff}, \code{lower}, \code{upper}). The band has the same level as the intervals.
+#' The printed column "band of the difference" is \eqn{q}: one value for all times. If \eqn{Q > q}, the band leaves out 0 at some time, that is, the
+#' curves differ; if not, 0 is inside the band at every time. An interval for the difference at one chosen time is narrower as a rule.
 #' }
 #' \subsection{Simultaneous band}{
 #' With \code{band}, the process \eqn{\sqrt{n}\{\hat F_k(t) - F_k(t)\}} is approximated by resampling: the martingale
@@ -690,7 +702,8 @@ aj <- function(formula, data, level = 0.95, variance = c("greenwood", "aalen", "
   cnt <- matrix(0L, G, K + 2L, dimnames = list(NULL, c("n", "censored", paste0("cause.", seq_len(K)))))
   for (gi in seq_len(G)) {
     lev <- levs[gi]
-    i <- f$group == lev; n <- sum(i)
+    i <- if (G == 1L) TRUE else f$group == lev
+    n <- if (G == 1L) length(f$time) else sum(i)
     ent <- if (is.null(f$entry)) NULL else f$entry[i]
     r <- .C("SX_aj", as.integer(n), as.integer(!is.null(ent)), if (is.null(ent)) double(1) else ent, f$time[i], f$status[i],
             as.integer(K), match(variance, c("greenwood", "aalen", "ij")) - 1L, time = double(n), surv = double(n),

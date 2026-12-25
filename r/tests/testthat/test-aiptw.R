@@ -97,7 +97,7 @@ test_that("AIPTW agrees with the g-formula and with IPW when the models are righ
   expect_true(all(cc$ratio_lower < cc$ratio & cc$ratio < cc$ratio_upper))
   expect_true(all(cc$difference < 0))                                  # the simulated treatment lowers the risk of cause 1
   # intervals without bootstrap only for AIPTW
-  expect_false(any(is.finite(ar@risk$lower[ar@risk$method != "aiptw"])))
+  expect_false(any(is.finite(ar@risk$lower[ar@risk$method == "gformula"])))
   out <- capture.output(print(ar)); expect_true(any(grepl("AIPTW", out)))
   expect_true("aiptw" %in% as.data.frame(ar, "curve")$method)
 })
@@ -143,7 +143,7 @@ test_that("the core refuses invalid inputs of sc_aiptw_cif", {
   n <- 6L; grid <- c(0, 1, 2, 3)
   call <- function(e = rep(0.5, n), G = rep(1, n * 4), tau = 2) .C("SX_aiptw_cif", n, 2L, 1L, 4L, grid, as.double(tau), c(1, 2, 3, 1, 2, 3), c(1L, 0L, 1L, 1L, 0L, 1L), 1L,
     c(0L, 1L, 0L, 1L, 0L, 1L), as.double(e), rep(0.1, n * 4), rep(0.9, n * 4), as.double(G), rep(0.2, n * 2 * 1), 0L, double(1), 1L, 1L, 0L, double(1),
-    psi = double(2), se = double(2), diff = double(1), diff_se = double(1), ratio = double(1), lratio_se = double(1), rc = integer(1),
+    0L, double(1), double(1), 0L, 0L, double(1), 0L, integer(1), psi = double(2), se = double(2), diff = double(1), diff_se = double(1), ratio = double(1), lratio_se = double(1), rc = integer(1),
     NAOK = TRUE, PACKAGE = "SurvX")$rc
   expect_equal(call(), 0L)
   expect_equal(call(e = c(0, rep(0.5, 5))), -2L)          # a zero propensity
@@ -243,7 +243,7 @@ test_that("sc_aiptw_cif takes event times between grid times and case weights, a
   call <- function(time = c(1, 2, 3, 1, 2, 3), st = c(1L, 0L, 1L, 1L, 0L, 1L), cw = NULL, aug = 1L)
     .C("SX_aiptw_cif", n, 2L, 1L, 4L, c(0, 1, 2, 3), 2, as.double(time), as.integer(st), 1L, c(0L, 1L, 0L, 1L, 0L, 1L), rep(0.5, n), rep(0.1, n * 4),
        rep(0.9, n * 4), rep(0.95, n * 4), rep(0.2, n * 2), 0L, double(1), aug, 1L, as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw),
-       psi = double(2), se = double(2), diff = double(1), diff_se = double(1), ratio = double(1), lratio_se = double(1), rc = integer(1),
+       0L, double(1), double(1), 0L, 0L, double(1), 0L, integer(1), psi = double(2), se = double(2), diff = double(1), diff_se = double(1), ratio = double(1), lratio_se = double(1), rc = integer(1),
        NAOK = TRUE, PACKAGE = "SurvX")
   expect_equal(call()$rc, 0L)
   expect_equal(call(time = c(1, 2, 2.5, 1, 2, 3))$rc, 0L)                    # an event between grid times
@@ -252,4 +252,36 @@ test_that("sc_aiptw_cif takes event times between grid times and case weights, a
   expect_equal(call(cw = rep(2, n))$psi, call()$psi, tolerance = 1e-14)      # constant weights change nothing
   expect_equal(call(cw = c(1, 2, 1, 3, 1, 2))$rc, 0L)
   expect_equal(call(cw = c(1, -2, 1, 3, 1, 2))$rc, -2L); expect_equal(call(cw = rep(0, n))$rc, -2L)
+})
+
+test_that("AIPTW uses the time-varying effects of a time_effects() result", {
+  set.seed(2); n <- 500
+  d <- data.frame(age = rnorm(n)); d$trt <- factor(rbinom(n, 1, plogis(0.8 * d$age)))
+  t1 <- rweibull(n, ifelse(d$trt == 1, 0.7, 1.6), 4 * exp(-0.3 * d$age)); t2 <- rexp(n, 0.1); cs <- runif(n, 1, 9)
+  d$time <- pmin(t1, t2, cs); d$status <- ifelse(cs < pmin(t1, t2), 0L, ifelse(t1 < t2, 1L, 2L)); d$time1 <- pmin(t1, cs); d$dead <- as.integer(t1 <= cs)
+  for (f in list(cox(Event(time1, dead) ~ trt + age, d), csc(Event(time, status) ~ trt + age, d))) {
+    te <- time_effects(f, fix = list(trt = "log"))
+    info <- SurvX:::.ar_info(te, 1L); at <- c(0, 0.5, 1, 3)
+    p <- SurvX:::.ar_aiptw_pred(te, info, d, at, TRUE)
+    expect_equal(unname(p$F), unname(info$risk(te, d, at)), tolerance = 1e-12)
+    if (info$kind == "competing")
+      expect_equal(unname(p$S), unname(1 - predict(te, d, times = at, cause = 1) - predict(te, d, times = at, cause = 2)), tolerance = 1e-12)
+    a <- adjusted_risk(te, d, "trt", times = c(1, 3), method = "aiptw", B = 0)@risk$risk
+    expect_gt(max(abs(a - adjusted_risk(f, d, "trt", times = c(1, 3), method = "aiptw", B = 0)@risk$risk)), 1e-4)
+  }
+})
+
+test_that("strata() of the outcome model is a covariate of the treatment model without 'survival' attached", {
+  d <- aiptw_data(5, 300); d$s <- sample(c("a", "b", "c"), 300, TRUE)
+  f <- cox(Event(time1, dead) ~ trt + x1 + strata(s), d)
+  a <- adjusted_risk(f, d, "trt", times = c(1, 3), method = "ipw", B = 0)
+  b <- adjusted_risk(f, d, "trt", times = c(1, 3), method = "ipw", ps_formula = trt ~ x1 + factor(s), B = 0)
+  expect_equal(a@risk$risk, b@risk$risk, tolerance = 1e-10)
+})
+
+test_that("the models of the treatment and of the censoring name what is wrong with their variables", {
+  d <- aiptw_data(6, 200); f <- cox(Event(time1, dead) ~ trt + x1, d); d$q <- d$x2; d$q[3] <- NA
+  expect_error(adjusted_risk(f, d, "trt", times = 2, method = "ipw", ps_formula = trt ~ q, B = 0), "ps_formula: missing values in q")
+  expect_error(adjusted_risk(f, d, "trt", times = 2, method = "aiptw", censoring = ~ q, B = 0), "censoring: missing values in q")
+  expect_error(adjusted_risk(f, d, "trt", times = 2, method = "ipw", ps_formula = trt ~ trt + x1, B = 0), "covariate of its own model")
 })

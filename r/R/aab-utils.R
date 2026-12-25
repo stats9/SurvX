@@ -53,6 +53,13 @@
   new
 }
 
+# the formula with the dot written out as the other columns of the data
+.sx_undot <- function(formula, data) {
+  env <- environment(formula)
+  formula <- stats::formula(stats::terms(formula, data = data)); environment(formula) <- env
+  formula
+}
+
 .sx_frame <- function(formula, data, entry_ok = FALSE, what = "this function", specials_ok = FALSE, tt_ok = FALSE,
                       interval_ok = FALSE, frailty_ok = FALSE, offset_ok = FALSE, collinear_ok = FALSE) {
   .sx_need_formula(formula, what)
@@ -139,10 +146,16 @@
       stop("tt() cannot be part of an interaction; write tt(x) on its own", call. = FALSE)
     tt_cols <- which(attr(X, "assign") %in% tt_terms)
   }
-  if (!collinear_ok) .sx_check_collinear(X, skip = tt_cols)   # collinear_ok: fg_path() (penalised fit, ADR-033)
+  if (!collinear_ok) {                                # collinear_ok: fg_path() (penalised fit, ADR-033)
+    what <- if (is.null(strata)) "covariates" else "covariates and strata"
+    .sx_check_collinear(X, what, skip = tt_cols, strata = strata)
+    if (!is.null(strata)) for (j in tt_cols) .sx_check_collinear(X[, j, drop = FALSE], what, strata = strata)   # x g(t) with x constant within the strata
+  }
   off <- if (offset_ok) .sx_offset_of(tt0, mf) else NULL
   y <- unclass(y)
-  attr(tt, "sx_formula") <- formula            # the formula as written, with its special terms (used by update())
+  # the formula as written, with its special terms (used by update()); a dot is written out: update.formula() has no data to do it
+  attr(tt, "sx_formula") <- if (is.data.frame(data) && "." %in% all.vars(formula[[length(formula)]])) .sx_undot(formula, data) else formula
+  attr(tt, "sx_columns") <- if (is.data.frame(data)) names(data)      # columns of the data: those of the model must be in newdata (.sx_newdata_lacks())
   list(offset = off$offset, offset_terms = off$terms, time = as.double(y[, 1L]), status = as.integer(round(y[, if (is_ic) 3L else 2L])), X = X, terms = tt,
        xlevels = stats::.getXlevels(tt, mf), contrasts = ctr, mf = mf,
        entry = if (!is_ic && ncol(y) >= 3L) as.double(y[, 3L]) else NULL,
@@ -193,10 +206,12 @@
   env <- .sx_specials_env(environment(object@terms))
   o <- NULL
   for (v in object@offset_terms) {
+    miss <- .sx_newdata_lacks(all.vars(str2lang(v)), newdata, env, attr(object@terms, "sx_columns"))
+    if (length(miss)) stop("newdata must contain the variables of ", v, " (the model has an offset): missing ", paste0("'", miss, "'", collapse = ", "), call. = FALSE)
     x <- tryCatch(eval(str2lang(v), newdata, env), error = function(e)
       stop("newdata must contain the variables of ", v, " (the model has an offset): ", conditionMessage(e), call. = FALSE))
     .sx_offset_check(x, v)
-    if (length(x) != nrow(newdata)) x <- rep_len(x, nrow(newdata))
+    if (length(x) != 1L) .sx_newdata_rows(length(x), newdata, v) else x <- rep_len(x, nrow(newdata))
     o <- if (is.null(o)) as.double(x) else .sx_ew("add", o, as.double(x))
   }
   as.double(o)
@@ -249,9 +264,12 @@
   if (is.null(newdata)) return(object@cause_offset[[k]])
   fm <- object@cause_offset_formulas[[k]]
   txt <- paste(deparse(fm[[2L]], width.cutoff = 500L), collapse = "")
+  miss <- .sx_newdata_lacks(all.vars(fm[[2L]]), newdata, environment(fm), attr(object@terms, "sx_columns"))
+  if (length(miss)) stop("newdata must contain the variables of the offset of cause ", k, " (", txt, "): missing ", paste0("'", miss, "'", collapse = ", "), call. = FALSE)
   x <- tryCatch(eval(fm[[2L]], newdata, environment(fm)), error = function(e)
     stop("newdata must contain the variables of the offset of cause ", k, " (", txt, "): ", conditionMessage(e), call. = FALSE))
   .sx_offset_check(x, txt)
+  if (length(x) != 1L) .sx_newdata_rows(length(x), newdata, txt)
   as.double(rep_len(x, nrow(newdata)))
 }
 
@@ -294,7 +312,32 @@
 
 # the result of sim_surv() where a data frame is expected: its data
 .sx_data <- function(data) if (S7::S7_inherits(data, SurvXSim)) data@data else data
+# the same for the functions of performance, where a list or a matrix would stop later with an internal error
+.sx_data_frame <- function(data, what = "data") {
+  data <- .sx_data(data)
+  if (!is.null(data) && !is.data.frame(data)) stop(what, " must be a data frame, not an object of class '", class(data)[1L], "'", call. = FALSE)
+  data
+}
 
+# The variables of a model that newdata lack. A variable that was a column of the data of the fit must be a column of newdata: without this rule
+# R would take a variable of the same name from the workspace and predict for its values. Other names, such as the constant k of I(age - k), are read
+# where the formula was written, as at the fit.
+.sx_newdata_lacks <- function(vars, newdata, env, columns) {
+  vars[!vars %in% names(newdata) & (vars %in% columns | !vapply(vars, exists, TRUE, envir = env))]
+}
+
+# one value, or one for every row of newdata: a variable from outside the data can have another length
+.sx_newdata_rows <- function(n, newdata, what) {
+  if (is.data.frame(newdata) && n != nrow(newdata))
+    stop("newdata has ", nrow(newdata), " row(s) but ", what, " ", n, " value(s): a variable of the model that was not a column of the data ",
+         "of the fit is not in newdata; give it as a column of newdata", call. = FALSE)
+}
+
+# parametric predictions and curves need a row to predict for; the semi-parametric models return a result with no rows
+.sx_some_rows <- function(X) {
+  if (!nrow(X)) stop("newdata has no rows", call. = FALSE)
+  X
+}
 .sx_newX <- function(object, newdata) {
   if (is.null(newdata)) return(object@X)
   tt <- stats::delete.response(object@terms)
@@ -302,7 +345,7 @@
   # the less precise "object not found" of model.frame (project rule 13)
   vl <- as.list(attr(tt, "variables"))[-1L]
   off <- attr(tt, "offset")
-  absent <- function(v) v[!v %in% names(newdata) & !vapply(v, exists, TRUE, envir = environment(tt))]
+  absent <- function(v) .sx_newdata_lacks(v, newdata, environment(tt), attr(object@terms, "sx_columns"))
   if (length(off)) {
     mo <- absent(unique(unlist(lapply(vl[off], all.vars))))
     if (length(mo))
@@ -314,17 +357,29 @@
   miss <- absent(v)
   if (length(miss))
     stop("newdata does not have the variable(s) of the model: ", paste0("'", miss, "'", collapse = ", "), call. = FALSE)
-  mf <- tryCatch(stats::model.frame(tt, newdata, na.action = stats::na.pass, xlev = object@xlevels),
+  .sx_newX_terms(tt, newdata, object@xlevels, object@contrasts, attr(object@terms, "dataClasses"), "the model")
+}
+# the design columns (without the intercept) of the terms tt for new data; classes: the types of the variables at the fit
+.sx_newX_terms <- function(tt, newdata, xlevels, contrasts, classes, what) {
+  mf <- tryCatch(withCallingHandlers(stats::model.frame(tt, newdata, na.action = stats::na.pass, xlev = xlevels),
+                                     warning = function(w) if (grepl("is not a factor", conditionMessage(w), fixed = TRUE)) invokeRestart("muffleWarning")),
                  error = function(e) {
                    m <- conditionMessage(e)
                    if (grepl("has new level", m, fixed = TRUE))
                      stop("newdata: ", m, " (a level that the model was not fitted to; the levels of the fit are in ",
                           "the 'xlevels' of the model)", call. = FALSE)
+                   if (grepl("variable lengths differ", m, fixed = TRUE))
+                     stop("newdata: ", m, "; a variable of the model that was not a column of the data of the fit must be a column of newdata", call. = FALSE)
                    stop(e)
                  })
-  .sx_newdata_types(attr(object@terms, "dataClasses"), mf)
-  X <- stats::model.matrix(tt, mf, contrasts.arg = object@contrasts)
-  X[, colnames(X) != "(Intercept)", drop = FALSE]
+  if (length(mf)) .sx_newdata_rows(nrow(mf), newdata, what)
+  .sx_newdata_types(classes, mf)
+  X <- stats::model.matrix(tt, mf, contrasts.arg = contrasts)
+  X <- X[, colnames(X) != "(Intercept)", drop = FALSE]
+  # a missing value gives a missing prediction; an infinite one is refused, as in the data of a fit
+  inf <- colnames(X)[colSums(is.infinite(X)) > 0]
+  if (length(inf)) stop("newdata has infinite values in ", paste0("'", inf, "'", collapse = ", "), call. = FALSE)
+  X
 }
 
 # a variable that was numeric at the fit must be numeric (or logical) in newdata, a categorical one categorical
@@ -367,7 +422,11 @@
 .sx_groups <- function(formula, data, what = "this function", entry_ok = FALSE) {
   .sx_need_formula(formula, what)
   if (missing(data) || is.null(data)) data <- environment(formula)
-  .sx_no_offset(stats::terms(formula, data = data))
+  tt <- stats::terms(formula, data = data, specials = c("strata", "cluster", "frailty", "tt"))
+  .sx_no_offset(tt)
+  if (length(sp <- unlist(attr(tt, "specials"))))
+    stop(what, " estimates one curve for each group on the right-hand side of the formula; ", sub("^(strata|cluster|frailty|tt)[0-9]*$", "\\1", names(sp)[1L]),
+         "() belongs to the regression models; write the variable itself", call. = FALSE)
   mf <- .sx_complete_frame(formula, data)
   y <- mf[[1L]]
   if (inherits(y, "SurvXInterval"))
@@ -377,10 +436,11 @@
   y <- unclass(y)
   g <- if (ncol(mf) > 2L) interaction(mf[-1L], drop = TRUE, sep = ", ")
        else if (ncol(mf) == 2L) .sx_as_factor(mf[[2L]])
-       else factor(rep.int("All patients", nrow(mf)))
+       else if (nrow(mf)) structure(rep.int(1L, nrow(mf)), levels = "All patients", class = "factor")
+       else factor(character(0))
   g <- as.factor(g)
   if (!all(tabulate(as.integer(g), nlevels(g)) > 0L)) g <- droplevels(g)   # droplevels() only when needed
-  list(time = as.double(y[, 1L]), status = as.integer(round(y[, 2L])), group = g,
+  list(time = as.double(y[, 1L]), status = as.integer(y[, 2L]), group = g,       # whole numbers: checked by Event()
        entry = if (ncol(y) >= 3L) as.double(y[, 3L]) else NULL)
 }
 
@@ -493,6 +553,7 @@
 # cannot be stored in a comparable form), and only the kind and size for data and long vectors.
 .set_value <- function(v, depth = 0L) {
   if (is.null(v)) return(NULL)
+  if (inherits(v, "sx_model")) return(.sx_model_code(v))
   if (is.function(v)) return(paste(gsub("^[ \t\r\n]+|[ \t\r\n]+$", "", deparse(v)), collapse = " "))
   if (inherits(v, "formula") || is.language(v)) return(paste(gsub("^[ \t\r\n]+|[ \t\r\n]+$", "", deparse(v)), collapse = " "))
   if (is.environment(v)) return("<environment>")

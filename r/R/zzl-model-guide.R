@@ -1,4 +1,4 @@
-# model_guide() (R9; design note docs/R9_MODEL_GUIDE_DESIGN.md, sections 1-5): the question (goal, estimand) is asked, never read from
+# model_guide() (design note docs/R9_MODEL_GUIDE_DESIGN.md, sections 1-5): the question (goal, estimand) is asked, never read from
 # the data; the result is a route (non-parametric, semiparametric, parametric, flexible parametric) with the rule and the evidence,
 # a table of every model of the package for that question with the calls to run, the family step of a parametric model, and the checks
 # that were run. Orchestration only: every fit and every number comes from a public function (project rule 1).
@@ -44,15 +44,19 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
                   rp2 = list("rp", 2L), rp3 = list("rp", 3L), rp4 = list("rp", 4L))
 
 # What each function accepts, found by fitting it with every feature of the formula (test-model-guide.R repeats the probe, so the
-# table cannot drift from the functions). A feature absent from a row is not applicable and never excludes the function.
+# table cannot drift from the functions). km(), aj(), turnbull(), rmtl(), hazard_np() and landmark() with one event type get the formula of .mg_group_formula(), without these terms; rmst() gets
+# the times and the status. A feature absent from a row is not applicable and never excludes the function.
 .mg_caps <- list(
   single = list(
     km = c(entry = FALSE, interval = FALSE),
-    hazard_np = c(entry = TRUE, cluster = TRUE, strata = TRUE, offset = FALSE, frailty = TRUE, interval = FALSE),
+    hazard_np = c(entry = TRUE, cluster = TRUE, strata = TRUE, offset = TRUE, frailty = TRUE, interval = FALSE),
     cox = c(entry = TRUE, cluster = TRUE, strata = TRUE, offset = TRUE, frailty = TRUE, interval = FALSE),
     parsurv = c(entry = TRUE, cluster = TRUE, strata = TRUE, offset = TRUE, frailty = TRUE, interval = TRUE),
     cure = c(entry = TRUE, cluster = TRUE, strata = FALSE, offset = FALSE, frailty = FALSE, interval = FALSE),
-    turnbull = c(entry = FALSE, cluster = FALSE, strata = FALSE, offset = FALSE, frailty = FALSE, interval = TRUE),
+    rmst = c(entry = FALSE, interval = FALSE),
+    landmark = c(entry = TRUE, interval = FALSE),
+    causal_forest = c(entry = FALSE, cluster = FALSE, strata = FALSE, offset = FALSE, frailty = FALSE, interval = FALSE),
+    turnbull = c(entry = FALSE, interval = TRUE),
     rforest = c(entry = TRUE, cluster = FALSE, strata = FALSE, offset = FALSE, frailty = FALSE, interval = FALSE),
     pseudo_glm = c(entry = FALSE, cluster = TRUE, strata = FALSE, offset = TRUE, frailty = FALSE, interval = FALSE)),
   competing = list(
@@ -66,7 +70,7 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
     landmark = c(entry = TRUE, cluster = FALSE, strata = TRUE, offset = TRUE, frailty = FALSE),
     fg_path = c(entry = TRUE, cluster = TRUE, strata = TRUE, offset = TRUE, frailty = FALSE),
     rforest = c(entry = TRUE, cluster = FALSE, strata = FALSE, offset = FALSE, frailty = FALSE),
-    hazard_np = c(entry = TRUE, cluster = TRUE, strata = TRUE, offset = FALSE, frailty = TRUE)))
+    hazard_np = c(entry = TRUE, cluster = TRUE, strata = TRUE, offset = TRUE, frailty = TRUE)))
 
 # the table of models: roles for the four goals (effect, prediction, extrapolation, description): R recommended, A alternative,
 # N not for this question. `type`: "rate" or "risk" (the estimand a competing-events model answers), or "" (one event type).
@@ -80,8 +84,8 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
   if (K == 1L) list(
     .mg_row("km", "ANNR", "observed survival curve, no model; stops at the last follow-up, so it cannot extrapolate", paste0(tsd14, ", sec. 3.5")),
     .mg_row("hazard_np", "NNAR", "smoothed observed hazard: the shape every parametric family has to follow; plot hazards, observed and fitted", paste0(tsd21, ", sec. 7 (I)")),
-    .mg_row("cox", "RRAA", "proportional hazards regression; with several arms use it only if the log-cumulative-hazard plot supports proportionality", paste0(tsd14, ", sec. 5 item 5"), "ph_test(), link_test(), cum_resid_test()"),
-    .mg_row("parsurv", "AARR", "parametric families compared by AIC and BIC; the model to extrapolate with and to describe smooth curves", paste0(tsd14, ", sec. 5 item 3"), "family step; hazard_plot()"),
+    .mg_row("cox", "RRNA", "proportional hazards regression; with several arms use it only if the log-cumulative-hazard plot supports proportionality", paste0(tsd14, ", sec. 5 item 5"), "ph_test(), link_test(), cum_resid_test()"),
+    .mg_row("parsurv", "AARR", "parametric families compared by AIC and BIC; the model to extrapolate with and to describe smooth curves", paste0(tsd14, ", sec. 5 item 3"), "AIC of the families (goal = \"extrapolation\" or \"description\" compares them), hazard_plot()"),
     .mg_row("cure", "NNAN", "only if cure is plausible: the gain comes from background mortality, not from the cure structure, and the cure fraction is very uncertain", paste0(tsd21, ", sec. 7 (XI)"), "plateau of the Kaplan-Meier curve"),
     .mg_row("turnbull", "NNNN", "event times known only to lie in intervals (recommended when the data are interval-censored)", "scope of the function"),
     .mg_row("rmst", "ANNA", "restricted mean survival time: no proportional hazards needed; parametric models are preferred to restricted means for extrapolation unless the data are almost complete", paste0(tsd14, ", sec. 5 item 2")),
@@ -112,6 +116,7 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
     .mg_row("rmst", "NNNN", "one event type only: use rmtl()", "scope of the function"), .mg_row("causal_forest", "NNNN", "one event type only", "scope of the function"))
 }
 
+.mg_feature_words <- c(entry = "delayed entry", interval = "interval-censored times", cluster = "cluster()", strata = "strata()", offset = "offset()", frailty = "frailty()")
 # the features of the formula that a model must accept
 .mg_features <- function(f) {
   has <- function(v) !is.null(v) && length(v) > 0L
@@ -119,13 +124,54 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
     offset = has(f$offset) && any(f$offset != 0), frailty = has(f$frailty))
 }
 
-.mg_models <- function(K, goal, estimand, p, plateau, features, ph_fail = NULL) {
+# what to do about the covariates whose effect is not proportional (rows of the checks with an adjusted p-value below alpha): numeric
+# covariates can have an effect that changes with time (tt(), or a covariate in the shape of the parametric model), categorical ones can
+# be strata; terms that are not a column of the data (interactions, transformations) are left to the user
+.mg_relax <- function(formula, data, checks, alpha) {
+  bad <- unique(checks$term[!is.na(checks$p_holm) & .sx_cmp("lt", checks$p_holm, alpha)])
+  lab <- attr(stats::terms(formula), "term.labels")
+  one <- lab[lab %in% names(data)]
+  one <- one[!vapply(one, function(v) any(vapply(setdiff(lab, v), function(l) v %in% all.vars(str2lang(l)), logical(1))), logical(1))]
+  number <- vapply(one, function(v) is.numeric(data[[v]]), logical(1))
+  num <- one[number & one %in% bad]
+  fac <- one[!number & vapply(one, function(v) any(paste0(v, if (is.logical(data[[v]])) "TRUE" else levels(factor(data[[v]]))) %in% bad), logical(1))]
+  if (!length(setdiff(lab[!grepl("^(strata|cluster|frailty)[(]", lab)], fac))) fac <- character()     # nothing would be left to estimate
+  list(terms = bad, num = num, fac = fac)
+}
+# the formula with the covariates `fac` as strata()
+.mg_stratified <- function(formula, fac) {
+  walk <- function(e) {
+    if (is.name(e) && as.character(e) %in% fac) return(call("strata", e))
+    if (is.call(e) && identical(e[[1L]], as.name("+"))) for (i in seq_along(e)[-1L]) e[[i]] <- walk(e[[i]])
+    e
+  }
+  formula[[3L]] <- walk(formula[[3L]])
+  formula
+}
+# the same in words, for one model
+.mg_relax_text <- function(model, relax, ph, goal, tt_ok) {
+  v <- function(x) paste(x, collapse = ", ")
+  what <- c(if (length(relax$fac)) paste0("the call below is stratified by ", v(relax$fac), " (no hazard ratio of its own then", if (goal == "effect") paste0("; if its effect is the question, use ", if (model == "cox") "rmst()" else "cifreg_binom()", " or pseudo_glm()"), ")"),
+            if (length(relax$num)) {
+              if (model != "cox") paste0("the hazard ratio of ", v(relax$num), " is an average over the follow-up; cifreg_binom() and pseudo_glm() give effects at chosen times without this assumption")
+              else if (goal == "effect" && tt_ok) paste0("the call below lets the effect of ", v(relax$num), " change with time; tt_effect(fit, times = ) then gives the hazard ratio at chosen times")
+              else paste0("in the parsurv() call the effect of ", v(relax$num), " changes with time", if (tt_ok) " (predict() is not available with tt() in cox())")
+            },
+            if (!length(relax$fac) && !length(relax$num)) paste0("stratify", if (model == "cox") ", add a time-varying effect (tt())", ", or use a measure that needs no proportionality"))
+  paste0(" [proportional hazards not supported for ", v(relax$terms), " at alpha = ", format(ph$alpha), " (smallest Holm-adjusted p = ", format(signif(ph$p, 3L)), "): ", paste(what, collapse = "; "), "]")
+}
+
+.mg_models <- function(K, goal, estimand, p, plateau, features, ph_fail = NULL, relax = list()) {
   rows <- .mg_registry(K)
   caps <- .mg_caps[[if (K == 1L) "single" else "competing"]]
   out <- lapply(rows, function(r) {
     role <- c(R = "recommended", A = "alternative", N = "not for this question")[[unname(r$roles[goal])]]
     why <- r$why
-    if (r$model == "turnbull" && K == 1L && isTRUE(features[["interval"]])) role <- "recommended"
+    if (r$model == "cox" && K == 1L && goal == "extrapolation") why <- "a semiparametric model has no baseline beyond the last event: it cannot extrapolate"
+    if (r$model == "cure" && K == 1L && isTRUE(plateau) && role == "not for this question") role <- "alternative"     # as the route (rule G6)
+    # interval-censored times: parsurv() is the regression model for them, turnbull() the curve, which stops at the last interval
+    if (K == 1L && isTRUE(features[["interval"]]) && (r$model == "parsurv" || r$model == "turnbull" && goal != "extrapolation")) role <- "recommended"
+    if (K == 1L && isTRUE(features[["interval"]]) && r$model == "turnbull") why <- "survival curve by group from event times known only to lie in intervals; no effect of a covariate"
     if (r$model == "cure" && K == 1L && goal == "extrapolation" && !isTRUE(plateau)) {
       role <- "not for this question"; why <- "the Kaplan-Meier curve does not level off (no plateau in the last fifth of the follow-up with at least 10% event-free), so there is nothing for a cure fraction to describe"
     }
@@ -139,40 +185,45 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
       bad <- need[vapply(need, function(ft) ft %in% names(cp) && !cp[[ft]], logical(1))]
       if (length(bad)) {
         role <- "not for this data"
-        why <- paste0("does not accept ", paste(bad, collapse = ", "), ", which your formula has; ", why)
+        why <- paste0("does not accept ", paste(.mg_feature_words[bad], collapse = ", "), ", which your formula has; ", why)
+      } else if (p == 0L && r$model %in% c("cox", "csc", "fg", "rforest")) {
+        role <- "not for this data"; why <- paste0("needs at least one covariate, and your formula has none; ", why)
       }
     }
-    if (!is.null(ph_fail) && role %in% c("recommended", "alternative") && r$model %in% c("cox", "csc", "fg"))
-      why <- paste0(why, " [proportional hazards not supported at alpha = ", format(ph_fail$alpha), " (p = ", format(signif(ph_fail$p, 3L)), "): ",
-                    "stratify, add a time-varying effect (cox: tt), or use a measure that needs no proportionality]")
+    if (role %in% c("recommended", "alternative") && !is.null(relax[[r$model]]))
+      why <- paste0(why, .mg_relax_text(r$model, relax[[r$model]], ph_fail, goal, !isTRUE(features[["frailty"]])))
+    if (role %in% c("recommended", "alternative") && r$model == "parsurv" && length(relax$cox$num))
+      why <- paste0(why, " [in the call below the effect of ", paste(relax$cox$num, collapse = ", "), " changes with time: it acts on the shape of the hazard too]")
     data.frame(model = r$model, role = role, why = why, source = r$source, check = r$check, stringsAsFactors = FALSE)
   })
   tab <- do.call(rbind, out)
   tab[order(match(tab$role, c("recommended", "alternative", "not for this data", "not for this question"))), , drop = FALSE]
 }
 
-# typical covariate values (numeric: mean; factor or text: first level) for the predicted curves of the family step
+# typical covariate values (numeric: mean; factor or text: first level, as in the model matrix; logical: FALSE) for the predicted curves of the family step
 .mg_typical <- function(formula, data) {
   v <- setdiff(all.vars(formula[[3L]]), c(".", "Event"))
   v <- intersect(v, names(data))
   nd <- lapply(v, function(nm) {
     x <- data[[nm]]
-    if (is.numeric(x)) .sx_colmeans(matrix(x, ncol = 1L)) else if (is.factor(x)) factor(levels(x)[1L], levels = levels(x)) else x[1L]
+    if (is.numeric(x)) .sx_colmeans(matrix(x, ncol = 1L)) else if (is.factor(x)) factor(levels(x)[1L], levels = levels(x)) else if (is.logical(x)) FALSE else levels(factor(x))[1L]
   })
+  if (!length(v)) return(data.frame(row = 1))              # no covariates: every subject is the typical one
   names(nd) <- v
   as.data.frame(nd, stringsAsFactors = FALSE)
 }
 
-# the formula with the response made 0/1 for one cause (competing events), the other events being censored
-.mg_cause_formula <- function(formula, cause) {
-  lhs <- formula[[2L]]
-  if (is.call(lhs) && length(lhs) >= 3L) lhs[[3L]] <- call("as.integer", call("==", lhs[[3L]], as.integer(cause)))
+# the formula with the response made 0/1 for one cause (competing events), the other events being censored: the status as Event() reads it
+# (numbers, a factor, TRUE/FALSE, arguments in any order) goes into the column .mg_s of the data
+.mg_cause_formula <- function(formula) {
+  lhs <- match.call(Event, formula[[2L]]); lhs$status <- as.name(".mg_s")
   formula[[2L]] <- lhs
   formula
 }
 
-.mg_family_step <- function(formula, data, K, cause, times_all, events) {
-  f1 <- if (K > 1L) .mg_cause_formula(formula, cause) else formula
+.mg_family_step <- function(formula, data, K, cause, times_all, events, status) {
+  f1 <- formula
+  if (K > 1L) { f1 <- .mg_cause_formula(formula); data$.mg_s <- as.integer(status == cause) }
   nd <- tryCatch(.mg_typical(f1, data), error = function(e) NULL)
   fits <- list(); rows <- list()
   for (b in names(.mg_specs)) {
@@ -185,8 +236,9 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
       next
     }
     fits[[b]] <- m
-    ic <- .sx_ic(m@loglik, length(m@coefficients), events)
-    rows[[b]] <- data.frame(family = b, hazard = .mg_shape[[b]], npar = length(m@coefficients), loglik = m@loglik, aic = ic$aic, bic = ic$bic,
+    k <- as.integer(attr(stats::logLik(m), "df"))                 # with frailty(): its variance is a parameter too
+    ic <- .sx_ic(m@loglik, k, events)
+    rows[[b]] <- data.frame(family = b, hazard = .mg_shape[[b]], npar = k, loglik = m@loglik, aic = ic$aic, bic = ic$bic,
                             converged = as.logical(m@converged), note = "", stringsAsFactors = FALSE)
   }
   tab <- do.call(rbind, rows); rownames(tab) <- NULL
@@ -196,7 +248,7 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
   # a difference of AIC of 2 or less: both models have substantial support (Burnham and Anderson 2004)
   # and about 4-7 considerably less support, above 10 essentially none (Burnham and Anderson 2004, Table 1 and p. 271)
   tab$support <- ifelse(ok, ifelse(.sx_cmp("le", tab$d_aic, 2), "substantial", ifelse(.sx_cmp("le", tab$d_aic, 10), "less", "essentially none")), NA_character_)
-  S <- matrix(NA_real_, nrow(tab), length(times_all), dimnames = list(tab$family, paste0("S(", format(times_all), ")")))
+  S <- matrix(NA_real_, nrow(tab), length(times_all), dimnames = list(tab$family, paste0("S(", vapply(times_all, format, ""), ")")))
   for (b in names(fits)) {
     s <- tryCatch(suppressWarnings(as.matrix(predict(fits[[b]], newdata = nd, times = times_all, type = "survival"))[1L, ]), error = function(e) NULL)
     if (!is.null(s) && length(s) == length(times_all)) S[b, ] <- s
@@ -227,7 +279,7 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
     ic <- .sx_ic(m@loglik, length(m@coefficients), events)
     r$npar <- length(m@coefficients); r$loglik <- m@loglik; r$aic <- ic$aic; r$bic <- ic$bic; r$converged <- as.logical(m@converged)
     cf <- vapply(seq_len(K), function(k) tryCatch(as.numeric(suppressWarnings(predict(m, newdata = nd, times = hz, cause = k))[1L, 1L]), error = function(e) NA_real_), numeric(1))
-    r$cif_horizon <- cf[cause]; r$sum_horizon <- if (anyNA(cf)) NA_real_ else sum(cf)
+    r$cif_horizon <- cf[cause]; r$sum_horizon <- if (anyNA(cf)) NA_real_ else .sx_reduce("sum", cf)
     r
   })
   tab <- do.call(rbind, rows)
@@ -273,7 +325,7 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
     if (inherits(ph, "error")) { notes <<- c(notes, paste0("proportional hazards of ", label, " not tested: ", conditionMessage(ph))); return(NULL) }
     t <- as.data.frame(ph)
     t <- t[t$term != "GLOBAL", , drop = FALSE]
-    data.frame(model = label, cause = t$cause, term = t$term, chisq = t$chisq, df = t$df, p = t$p, stringsAsFactors = FALSE)
+    data.frame(model = label, cause = if (label == "fg()") cause else t$cause, term = t$term, chisq = t$chisq, df = t$df, p = t$p, stringsAsFactors = FALSE)
   }
   fit_try <- function(label, call) {
     m <- tryCatch(suppressWarnings(call), error = function(e) e)
@@ -286,7 +338,10 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
     if (estimand %in% c("rate", "both")) { m <- fit_try("csc()", csc(formula, data)); if (!is.null(m)) out$csc <- one("csc()", m) }
     if (estimand %in% c("risk", "both")) { m <- fit_try("fg()", fg(formula, data, cause = cause)); if (!is.null(m)) out$fg <- one("fg()", m) }
   }
-  list(table = if (length(out)) { r <- do.call(rbind, out); rownames(r) <- NULL; r } else NULL, notes = notes)
+  r <- if (length(out)) do.call(rbind, out)
+  # several tests are read together, so the verdict uses the p-values adjusted by the method of Holm (1979) over all of them
+  if (!is.null(r)) { rownames(r) <- NULL; r$p_holm <- NA_real_; ok <- !is.na(r$p); if (any(ok)) r$p_holm[ok] <- .sx_p_holm(r$p[ok]) }
+  list(table = r, notes = notes)
 }
 
 # the formula for the non-regression estimators: the first factor, text or logical covariate gives the groups, otherwise one group
@@ -299,32 +354,37 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
 
 # the call to run for each model, with the formula, the data name, the cause and the horizon of the user; <...> marks a value only the
 # user knows
-.mg_calls <- function(models, formula, data, data_name, K, cause, horizon, best_family, estimand, best_direct = NULL) {
+.mg_calls <- function(models, formula, data, data_name, K, cause, horizon, best_family, estimand, best_direct = NULL, extrapolate = FALSE, relax = list(), tt = FALSE) {
+  fam_of <- function(b) b %||% "weibull"
   dp <- function(fm) paste(deparse(fm, width.cutoff = 500L), collapse = " ")
   ft <- dp(formula); gform <- dp(.mg_group_formula(formula, data))
   h <- format(signif(horizon, 4L)); cs <- if (K > 1L) paste0(", cause = ", cause) else ""
   D <- data_name
+  loose <- function(m) dp(.mg_stratified(formula, relax[[m]]$fac))
+  bent <- relax$cox$num
+  # beyond the last event only a parametric baseline can be used
+  par_csc <- if (extrapolate) paste0(", ", if (startsWith(fam_of(best_family), "rp")) paste0("baseline = \"rp\", df = ", substring(best_family, 3L)) else paste0("baseline = \"", fam_of(best_family), "\"")) else ""
   fam <- if (!is.null(best_family)) best_family else "weibull"
   bp <- if (startsWith(fam, "rp")) paste0("baseline = \"rp\", df = ", substring(fam, 3L)) else paste0("baseline = \"", fam, "\"")
   lhs <- formula[[2L]]
-  tm <- if (is.call(lhs) && length(lhs) >= 2L) dp(lhs[[2L]]) else "time"
-  st <- if (is.call(lhs) && length(lhs) >= 3L) dp(lhs[[3L]]) else "status"
+  lhs <- if (is.call(lhs) && identical(lhs[[1L]], as.name("Event"))) match.call(Event, lhs) else list(time = quote(time), status = quote(status))
+  tm <- dp(lhs$time); st <- if (is.null(lhs$status)) paste0("rep(1, length(", tm, "))") else dp(lhs$status)
   call_of <- function(m) switch(m,
     km = paste0("km(", gform, ", data = ", D, ")"),
-    hazard_np = paste0("hazard_np(", ft, ", data = ", D, ")"),
+    hazard_np = paste0("hazard_np(", gform, ", data = ", D, ")"),
     aj = paste0("aj(", gform, ", data = ", D, ")"),
-    cox = paste0("cox(", ft, ", data = ", D, ")"),
-    csc = paste0("csc(", ft, ", data = ", D, ")"),
-    fg = paste0("fg(", ft, ", data = ", D, cs, ")"),
-    parsurv = paste0("parsurv(", ft, ", data = ", D, ", ", bp, ")"),
+    cox = if (tt && length(bent)) paste0("cox(", loose("cox"), paste0(" + tt(", bent, ")", collapse = ""), ", data = ", D, ", tt = function(t) log(t))") else paste0("cox(", loose("cox"), ", data = ", D, ")"),
+    csc = paste0("csc(", loose("csc"), ", data = ", D, par_csc, ")"),
+    fg = paste0("fg(", loose("fg"), ", data = ", D, cs, ")"),
+    parsurv = paste0("parsurv(", ft, ", data = ", D, ", ", bp, if (length(bent)) paste0(", anc = list(shape = ~ ", paste(bent, collapse = " + "), ")"), ")"),
     cure = paste0("cure(", ft, ", data = ", D, ")"),
-    turnbull = paste0("turnbull(", ft, ", data = ", D, ")"),
-    rmst = paste0("rmst(", D, "$", tm, ", ", D, "$", st, ", tau = ", h, ")"),
+    turnbull = paste0("turnbull(", gform, ", data = ", D, ")"),
+    rmst = paste0("with(", D, ", rmst(", tm, ", ", st, ", tau = ", h, "))"),
     rmtl = paste0("rmtl(", gform, ", data = ", D, ", tau = ", h, cs, ")"),
     pseudo_glm = paste0("pseudo_glm(", ft, ", data = ", D, ", times = ", h, cs, ", type = \"", if (K > 1L) "cuminc" else "survival", "\")"),
     cifreg_binom = paste0("cifreg_binom(", ft, ", data = ", D, ", time = ", h, cs, ")"),
     directcif = paste0("directcif(", ft, ", data = ", D, cs, if (!is.null(best_direct)) paste0(", baseline = \"", best_direct[1L], "\", link = \"", best_direct[2L], "\"", if (best_direct[3L] != "joint") paste0(", estimation = \"", best_direct[3L], "\", cond = \"", best_direct[4L], "\"") else "") else "", ")"),
-    landmark = paste0("landmark(", ft, ", data = ", D, ", landmarks = <landmark times>, horizon = ", h, ", model = \"", if (K > 1L) "fg" else "aj", "\"", cs, ")"),
+    landmark = paste0("landmark(", if (K > 1L) ft else gform, ", data = ", D, ", landmarks = <landmark times>, horizon = ", h, ", model = \"", if (K > 1L) "fg" else "aj", "\"", cs, ")"),
     fg_path = paste0("fg_path(", ft, ", data = ", D, cs, ")"),
     rforest = paste0("rforest(", ft, ", data = ", D, ")"),
     causal_forest = paste0("causal_forest(", ft, ", data = ", D, ", treatment = <treatment column>, horizon = ", h, ")"),
@@ -343,11 +403,14 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
     if (length(aw) == 1L && !is.na(aw) && length(ar)) flex <- .sx_cmp("gt", .sx_ew("sub", aw, min(ar)), 2)
   }
   failed <- !is.null(ph) && .sx_cmp("lt", ph$p, alpha)
-  ph_txt <- if (is.null(ph)) "not tested" else paste0("smallest p = ", format(signif(ph$p, 3L)),
-            if (failed) paste0(" < alpha = ", alpha, ": proportional hazards not supported") else paste0(" >= alpha = ", alpha, ": no evidence against proportional hazards"))
+  ph_txt <- if (is.null(ph)) "not tested" else paste0("smallest Holm-adjusted p = ", format(signif(ph$p, 3L)),
+            if (failed) paste0(" < alpha = ", alpha) else paste0(" >= alpha = ", alpha))
+  ph_say <- if (is.null(ph)) "proportional hazards not tested" else paste0("no evidence against proportional hazards (", ph_txt, ")")
   if (isTRUE(interval))
-    add("parametric or non-parametric for interval-censored times", "recommended", "G6", "event times lie only in intervals: turnbull() (non-parametric) or parsurv() (parametric); cox(), km() and the other estimators need exact or right-censored times")
-  if (goal == "extrapolation" || isTRUE(extrap)) {
+    add("parametric or non-parametric for interval-censored times", "recommended", "G6", "event times lie only in intervals: parsurv() (a parametric regression model) and turnbull() (a survival curve by group); cox(), km() and the other estimators need exact or right-censored times")
+  if (isTRUE(interval) && goal %in% c("effect", "prediction") && !isTRUE(extrap)) {
+    # no semiparametric model for such times in the package: the row above is the whole route
+  } else if (goal == "extrapolation" || isTRUE(extrap)) {
     if (K > 1L && estimand == "risk")
       add("parametric", "recommended", "G1", "a cumulative incidence beyond the follow-up needs a parametric model: directcif(), or csc() with a parametric baseline")
     else
@@ -363,13 +426,13 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
     add("parametric", "alternative", "G4", "smooth curves and a hazard function: compare the families (family step)")
   } else {
     if (failed) {
-      add("semiparametric, with the proportionality relaxed", "recommended", "G3", paste0("proportional hazards are not supported (", ph_txt, "): stratify, add a time-varying effect, or use a measure that needs no proportionality (rmst, rmtl, cifreg_binom, pseudo_glm)"))
+      add("semiparametric, with the proportionality relaxed", "recommended", "G3", paste0("proportional hazards are not supported (", ph_txt, "): stratify, add a time-varying effect, or use a measure that needs no proportionality (", if (K == 1L) "rmst, pseudo_glm" else "rmtl, cifreg_binom, pseudo_glm", ")"))
       add("parametric or flexible parametric", "alternative", "G3", "a parametric model with the effect allowed to change over time (TSD 21 sec. 3.2)")
     } else if (goal == "effect") {
-      add("semiparametric", "recommended", "G2", paste0("within the follow-up, with the effect of covariates the aim: proportional hazards: ", ph_txt, " (TSD 14 sec. 5 item 5)"))
+      add("semiparametric", "recommended", "G2", paste0("the effect of covariates within the follow-up is asked; ", ph_say, " (TSD 14 sec. 5 item 5)"))
       add("parametric", "alternative", "G4", "gives the baseline too, and smooth curves; compare the families")
     } else {
-      add("semiparametric or parametric", "recommended", "G7", paste0("prediction within the follow-up: neither route is required by the aim, the data decide by cross-validation (compare = TRUE; TSD 14 sec. 3.4); proportional hazards: ", ph_txt))
+      add("semiparametric or parametric", "recommended", "G7", paste0("prediction within the follow-up: neither route is required by the aim, the data decide by cross-validation (compare = TRUE; TSD 14 sec. 3.4); ", ph_say))
     }
   }
   if (isTRUE(plateau) && K == 1L)
@@ -418,20 +481,21 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
 #' @param cause the cause of interest with competing events (default 1).
 #' @param times the time points (positive, finite) at which the fitted families are compared (default: the quartiles of the event times).
 #' @param horizon the time to which the model is to be used (default: the 90th percentile of the event times). A horizon beyond
-#'   the follow-up is an extrapolation and is stated as such.
+#'   the follow-up is an extrapolation whatever the \code{goal}: the route, the models and the calls are then those of an extrapolation.
 #' @param alpha the level at which the test of proportional hazards counts as evidence against proportionality (default 0.05).
 #'   No source fixes it: it is your choice, and the p-value is always shown.
 #' @param compare \code{TRUE} also compares, by cross-validation with \code{\link{compare_models}}, the semiparametric model, the best
 #'   standard family and the best Royston-Parmar fit (the data decide for prediction inside the follow-up); default \code{FALSE}.
 #' @param scan \code{TRUE} also runs \code{\link{model_scan}} (cross-validated ranking of many candidate models); default \code{FALSE}.
-#' @param folds,seed,rng for \code{compare = TRUE} and \code{scan = TRUE}, as in \code{\link{model_scan}}.
+#' @param folds,seed,rng for \code{compare = TRUE} and \code{scan = TRUE}, as in \code{\link{compare_models}} and \code{\link{model_scan}} (\code{folds = 0}:
+#'   \code{compare} without cross-validation; the scan needs at least 2).
 #' @param depth,families for \code{scan = TRUE} only: how many and which models the scan tries, as in \code{\link{model_scan}}
 #'   (\code{depth = "full"}: every form of model that can be ranked).
 #'
 #' @details
 #' \strong{Route.} The rules, each with its source: G1, a horizon beyond the follow-up or smooth absolute curves need a parametric
 #' model (a semiparametric model has no baseline beyond the last event); G2, inside the follow-up with the effect of covariates
-#' the aim and proportional hazards supported, a semiparametric model; G3, proportional hazards not supported (the test at level
+#' the aim and proportional hazards supported, a semiparametric model; G3, proportional hazards not supported (the Holm-adjusted test at level
 #' \code{alpha}): stratify, allow a time-varying effect, or use a measure without proportionality; G4, a Royston-Parmar fit
 #' clearly better than the Weibull (AIC more than 2 lower) means that a standard family may not describe the observed hazard; G5,
 #' competing events: the estimand decides; G6, interval-censored data and a plateau; G7, prediction inside the follow-up: the
@@ -439,7 +503,9 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
 #' and Fine (2017).
 #'
 #' \strong{Features of the data.} A model that does not accept a feature of the formula (delayed entry, interval censoring,
-#' \code{cluster()}, \code{strata()}, \code{offset()}, \code{frailty()}) is listed as \dQuote{not for this data} with the reason. What
+#' \code{cluster()}, \code{strata()}, \code{offset()}, \code{frailty()}) is listed as \dQuote{not for this data} with the reason, as are
+#' the regression models when the formula has no covariates. For interval-censored times \code{\link{parsurv}} is the regression model and
+#' \code{\link{turnbull}} gives curves by group. What
 #' each function accepts was found by fitting it with each feature, and the test of the package repeats it.
 #'
 #' \strong{Data profile.} Subjects, events of every cause, censoring, number of coefficients, events per coefficient, follow-up,
@@ -465,11 +531,16 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
 #' The difference of AIC is taken inside each estimation and form. AIC and BIC (the BIC counts the events of all
 #' causes) compare them as for the families, with the same reading of the difference of AIC. The table gives the cumulative incidence
 #' of the cause of interest at the horizon for a typical subject and the sum of the incidences of all causes there: a sum above 1
-#' means that the fit is not a possible distribution at that horizon, and the guide says so. Baselines with a plateau and baselines
+#' means that the fit is not a possible distribution at that horizon, and the guide says so. Baselines with a plateau and those
 #' without one agree inside the follow-up and part beyond it: the data cannot choose between them.
 #'
 #' \strong{Checks.} The test of proportional hazards of the model that answers the question: \code{\link{cox}} (one event type),
-#' \code{\link{csc}} for the rate, \code{\link{fg}} for the risk, both for \code{"both"} (Latouche et al. 2013).
+#' \code{\link{csc}} for the rate, \code{\link{fg}} for the risk, both for \code{"both"} (Latouche et al. 2013). The table has the
+#' p-value of every covariate and the one adjusted by the method of Holm (1979) over all of them; the route uses the smallest
+#' adjusted p-value, so that many covariates do not make the verdict doubtful by chance alone. Where proportionality is not
+#' supported for a covariate, the calls to run take it into account: \code{cox()} with \code{tt(x)} and the logarithm of time for a numeric
+#' covariate (\code{goal = "effect"}), \code{strata()} for a categorical one, and \code{\link{parsurv}} with the covariate in the shape of the
+#' hazard (\code{anc = }). Interactions and transformed covariates are left as they are, and the text says what can be done.
 #'
 #' \strong{What the guide does not do.} The fit to the observed data (internal validity) says nothing about the plausibility of the
 #' extrapolated part; with much censoring that plausibility, judged from external data, expert opinion and background mortality,
@@ -484,10 +555,11 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
 #' \code{engine = "ggplot2"} where offered) is an ordinary \code{ggplot} object that is changed with \code{+}, and the
 #' numbers drawn are in \code{p$data} and \code{p$layers[[i]]$data}. Every base figure accepts
 #' \code{xlim} and \code{ylim}. See \code{\link{SurvX-figures}}, also for what cannot be changed in a base figure.
-#' @return An object of class \code{SurvXModelGuide}. \code{print} (the route and the models to use), \code{summary} (every row with
+#' @return An object of class \code{SurvXModelGuide}. \code{print} (the answer in short, the kind of model with the evidence, and the models to use with their calls), \code{summary} (every row with
 #'   its reason), \code{plot} and \code{ggplot2::autoplot} (the figures below),
 #'   \code{as.data.frame(x, what = )} with \code{"models"}, \code{"route"}, \code{"profile"}, \code{"families"}, \code{"nested"}, \code{"checks"} or
-#'   \code{"directcif"}. \code{coef}, \code{vcov}, \code{predict} and the like stop with a message.
+#'   \code{"directcif"}, \code{\link{report}(x, file)} (one HTML file with the summary, the figures, the tables, the methods in words, the settings,
+#'   the call and the references). \code{coef}, \code{vcov}, \code{predict} and the like stop with a message.
 #'
 #' @section Figures:
 #' \code{plot(x, what = )} (base graphics) and \code{ggplot2::autoplot(x, what = )} (an ordinary \code{ggplot}) draw the same figure.
@@ -508,7 +580,7 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
 #' \code{reference} (the line at 1) switch a layer off, \code{legend} the legend; \code{families} names the fitted families to draw
 #' (default those within 2 of the smallest AIC, \code{"all"} for all); \code{col}, \code{lty} and \code{lwd} give colours, line types and
 #' the line width. The default palette is colour-blind safe and lines also differ by type. The hazard and survival of the fitted curves are
-#' those of a typical subject (mean of numeric covariates, first level of factors); the Kaplan-Meier and observed hazard curves are of all subjects, so the
+#' those of a typical subject (mean of numeric covariates, first level of factors and text, \code{FALSE}); the Kaplan-Meier and observed hazard curves are of all subjects, so the
 #' two agree when the covariates have little effect.
 #'
 #' @section Interpreting the result:
@@ -518,7 +590,7 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
 #' competing events and \code{estimand = "both"}, report both sets of results side by side (Latouche et al. 2013).
 #'
 #' @references All references: \code{sx_references("model_guide")}.
-#' @seealso \code{\link{model_scan}}, \code{\link{compare_models}}, \code{\link{term_value}}, \code{\link{parsurv}}, \code{\link{ph_test}}
+#' @seealso \code{\link{model_scan}}, \code{\link{report}}, \code{\link{compare_models}}, \code{\link{term_value}}, \code{\link{parsurv}}, \code{\link{ph_test}}
 #' @examples
 #' set.seed(1)
 #' d <- data.frame(x = rnorm(200), time = rexp(200, 0.2), status = rbinom(200, 1, 0.8))
@@ -544,12 +616,15 @@ model_guide <- function(formula, data, goal = c("effect", "prediction", "extrapo
   if (!is.logical(scan) || length(scan) != 1L || is.na(scan)) stop("scan must be TRUE or FALSE", call. = FALSE)
   if (!is.logical(compare) || length(compare) != 1L || is.na(compare)) stop("compare must be TRUE or FALSE", call. = FALSE)
   if (!is.numeric(alpha) || length(alpha) != 1L || is.na(alpha) || alpha <= 0 || alpha >= 1) stop("alpha must be a number between 0 and 1", call. = FALSE)
+  if (folds == 1) stop("folds must be 0 (no cross-validation) or a whole number of at least 2", call. = FALSE)
   if (!scan && (!missing(depth) || !missing(families))) stop("depth = and families = choose the models of the scan: they are used only with scan = TRUE", call. = FALSE)
   chosen <- !missing(depth) || !missing(families)            # the user asked for particular models: a failure of the scan stops
   depth <- match.arg(depth)
   if (!is.character(families) || !length(families) || anyNA(families)) stop("families must be \"auto\", \"none\" or names of model families (see ?model_scan)", call. = FALSE)
   seed <- .resolve_seed(seed, rng, need = scan || compare)
-  data_name <- paste(deparse(cl$data), collapse = "")
+  data_name <- if (is.name(cl$data)) as.character(cl$data) else if (is.call(cl$data)) deparse(cl$data) else "data"
+  if (length(data_name) > 1L || nchar(data_name[1L]) > 60L) data_name <- "data"            # the data frame itself (do.call()) or a long expression
+  if ("." %in% all.vars(formula)) formula <- .sx_undot(formula, data)
   vars <- intersect(all.vars(formula), names(data))
   data <- data[stats::complete.cases(data[, vars, drop = FALSE]), , drop = FALSE]
   f <- .sx_frame(formula, data, what = "model_guide()", frailty_ok = TRUE, specials_ok = TRUE, offset_ok = TRUE, entry_ok = TRUE, interval_ok = TRUE)
@@ -565,12 +640,14 @@ model_guide <- function(formula, data, goal = c("effect", "prediction", "extrapo
   cause <- as.integer(cause)
   if (K == 1L && cause != 1L) stop("with one event type, cause must be 1", call. = FALSE)
   if (cause < 1L || cause > K || !any(f$status == cause)) stop("no events of cause ", cause, call. = FALSE)
-  tc <- f$time[f$status == cause]
-  maxt <- max(f$time)
+  # an interval-censored event has happened by its right limit; the left limit can be 0, which is no time to compare the families at
+  seen <- if (is.null(f$time2)) f$time else ifelse(f$status > 0L, f$time2, f$time)
+  tc <- seen[f$status == cause]
+  maxt <- max(seen)
   if (is.null(times)) times <- .sx_signif(.sx_quantile(tc, c(0.25, 0.5, 0.75)), 3L)
-  if (!is.numeric(times) || anyNA(times) || any(times <= 0)) stop("times: give positive numbers", call. = FALSE)
+  if (!is.numeric(times) || anyNA(times) || any(times <= 0)) stop("times must be positive, finite numbers (or NULL: the quartiles of the event times)", call. = FALSE)
   times <- sort(unique(as.double(times)))
-  if (is.null(horizon)) horizon <- min(.sx_quantile(tc, 0.9), .sx_quantile(f$time, 0.9))
+  if (is.null(horizon)) horizon <- min(.sx_quantile(tc, 0.9), .sx_quantile(seen, 0.9))
   if (!is.numeric(horizon) || length(horizon) != 1L || is.na(horizon) || horizon <= 0) stop("horizon must be one positive number", call. = FALSE)
   events <- sum(f$status > 0L)
   features <- .mg_features(f)
@@ -590,7 +667,7 @@ model_guide <- function(formula, data, goal = c("effect", "prediction", "extrapo
   notes <- character()
   extrap <- .sx_cmp("gt", horizon, maxt)
   if (extrap) notes <- c(notes, paste0("The horizon ", format(signif(horizon, 4L)), " is beyond the longest follow-up ", format(signif(maxt, 4L)),
-                                      " (", format(signif(100 * (horizon - maxt) / maxt, 2L)), "% beyond it): the model must extrapolate. The fit to the observed data says nothing about the extrapolated part; its plausibility ",
+                                      " (", format(signif(.sx_ew("mul", 100, .sx_ew("div", .sx_ew("sub", horizon, maxt), maxt)), 2L)), "% beyond it): the model must extrapolate. The fit to the observed data says nothing about the extrapolated part; its plausibility ",
                                       "(external data, expert opinion, background mortality) counts more than the fit when censoring is heavy ",
                                       "(Latimer 2011, sec. 3.5-3.6). The package has none of these: settle them outside."))
   if (goal == "extrapolation" && !extrap)
@@ -601,7 +678,7 @@ model_guide <- function(formula, data, goal = c("effect", "prediction", "extrapo
   fam <- nest <- NULL; fits <- list()
   want_family <- (goal %in% c("extrapolation", "description") || extrap) && !(K > 1L && estimand == "risk")
   if (want_family) {
-    st <- .mg_family_step(formula, data, K, cause, sort(unique(c(times, horizon))), events = sum(f$status == cause))
+    st <- .mg_family_step(formula, data, K, cause, sort(unique(c(times, horizon))), events = sum(f$status == cause), status = f$status)
     fam <- st$table; fits <- st$fits
     nest <- if (sum(!is.na(fam$loglik)) >= 2L) .mg_nested(fam) else NULL
     if (any(fam$converged %in% FALSE)) notes <- c(notes, "A family did not converge: its row is not to be trusted.")
@@ -627,7 +704,7 @@ model_guide <- function(formula, data, goal = c("effect", "prediction", "extrapo
   if (p > 0L && !interval && goal != "description") {
     ck <- .mg_checks(formula, data, K, estimand, cause)
     chk <- ck$table; notes <- c(notes, ck$notes)
-    if (!is.null(chk) && any(!is.na(chk$p))) ph <- list(p = min(chk$p, na.rm = TRUE), alpha = alpha)
+    if (!is.null(chk) && any(!is.na(chk$p))) ph <- list(p = min(chk$p_holm, na.rm = TRUE), alpha = alpha)
   }
   best_family <- NULL
   if (!is.null(fam)) {
@@ -636,13 +713,19 @@ model_guide <- function(formula, data, goal = c("effect", "prediction", "extrapo
   }
   failed <- !is.null(ph) && .sx_cmp("lt", ph$p, alpha)
   route <- .mg_route(K, goal, estimand, extrap, interval, plateau, ph, alpha, fam)
-  models <- .mg_models(K, goal, estimand, p, plateau, features, ph_fail = if (failed) ph else NULL)
-  models$call <- .mg_calls(models$model, formula, data, data_name, K, cause, horizon, best_family, estimand, best_direct)
+  # a horizon beyond the follow-up is an extrapolation whatever the aim: route and models say the same
+  aim <- if (extrap) "extrapolation" else goal
+  # the covariates whose effect is not proportional, for each model that was tested; an extrapolation has its own route
+  relax <- if (failed && aim != "extrapolation") lapply(Filter(function(t) any(!is.na(t$p_holm) & .sx_cmp("lt", t$p_holm, alpha)), split(chk, sub("()", "", chk$model, fixed = TRUE))),
+                                                        function(t) .mg_relax(formula, data, t, alpha)) else list()
+  models <- .mg_models(K, aim, estimand, p, plateau, features, ph_fail = if (failed) ph else NULL, relax = relax)
+  models$call <- .mg_calls(models$model, formula, data, data_name, K, cause, horizon, best_family, estimand, best_direct, extrapolate = extrap || goal == "extrapolation",
+                           relax = relax, tt = aim == "effect" && !features[["frailty"]])
   models$call[models$role %in% c("not for this question", "not for this data")] <- ""
 
   cmp <- NULL
   if (isTRUE(compare)) {
-    ft <- if (!is.null(fam)) fam else .mg_family_step(formula, data, K, cause, sort(unique(c(times, horizon))), events = sum(f$status == cause))$table
+    ft <- if (!is.null(fam)) fam else .mg_family_step(formula, data, K, cause, sort(unique(c(times, horizon))), events = sum(f$status == cause), status = f$status)$table
     pick <- function(rp) {
       i <- which(!is.na(ft$aic) & (startsWith(ft$family, "rp") == rp))
       if (length(i)) ft$family[i[which.min(ft$aic[i])]] else character()
@@ -651,18 +734,20 @@ model_guide <- function(formula, data, goal = c("effect", "prediction", "extrapo
     spec <- function(b) { sp <- .mg_specs[[b]]; if (is.null(sp[[2L]])) list(baseline = sp[[1L]]) else list(baseline = sp[[1L]], df = sp[[2L]]) }
     mods <- list()
     if (K == 1L) {
-      mods$semiparametric <- sx_model("cox", name = "semiparametric (cox)")
-      if (length(sb)) mods$parametric <- do.call(sx_model, c(list("parsurv"), spec(sb), list(name = paste0("parametric (", sb, ")"))))
-      if (length(rb)) mods$flexible <- do.call(sx_model, c(list("parsurv"), spec(rb), list(name = paste0("flexible (", rb, ")"))))
+      mods[[length(mods) + 1L]] <- sx_model("cox", name = "semiparametric (cox)")
+      if (length(sb)) mods[[length(mods) + 1L]] <- do.call(sx_model, c(list("parsurv"), spec(sb), list(name = paste0("parametric (", sb, ")"))))
+      if (length(rb)) mods[[length(mods) + 1L]] <- do.call(sx_model, c(list("parsurv"), spec(rb), list(name = paste0("flexible (", rb, ")"))))
     } else if (estimand == "rate") {
-      mods$semiparametric <- sx_model("csc", name = "semiparametric (csc)")
-      if (length(sb)) mods$parametric <- do.call(sx_model, c(list("csc"), spec(sb), list(name = paste0("parametric (csc, ", sb, ")"))))
+      mods[[length(mods) + 1L]] <- sx_model("csc", name = "semiparametric (csc)")
+      if (length(sb)) mods[[length(mods) + 1L]] <- do.call(sx_model, c(list("csc"), spec(sb), list(name = paste0("parametric (csc, ", sb, ")"))))
     } else {
-      mods$semiparametric <- sx_model("fg", name = "semiparametric (fg)")
-      mods$parametric <- sx_model("directcif", name = "parametric (directcif)")
+      mods[[length(mods) + 1L]] <- sx_model("fg", name = "semiparametric (fg)")
+      mods[[length(mods) + 1L]] <- sx_model("directcif", name = "parametric (directcif)")
     }
-    cmp <- tryCatch(suppressWarnings(compare_models(formula, data, models = mods, times = times, cause = cause, folds = folds, seed = seed, rng = rng)),
-                    error = function(e) e)
+    told <- character()
+    cmp <- tryCatch(withCallingHandlers(compare_models(formula, data, models = mods, times = times, cause = cause, folds = folds, seed = seed, rng = rng),
+                                        warning = function(w) { told <<- c(told, conditionMessage(w)); invokeRestart("muffleWarning") }), error = function(e) e)
+    if (length(told)) notes <- c(notes, paste0("comparison: ", unique(told)))
     if (inherits(cmp, "error")) { notes <- c(notes, paste0("compare = TRUE did not run: ", conditionMessage(cmp))); cmp <- NULL }
   }
   sc <- NULL
@@ -687,32 +772,75 @@ model_guide <- function(formula, data, goal = c("effect", "prediction", "extrapo
   tb <- as.data.frame(cmp)
   keep <- intersect(c("model", "time", "brier_cv", "ipa_cv", "auc_cv"), names(tb))
   r <- tb[, keep, drop = FALSE]
-  for (v in setdiff(keep, c("model", "time"))) r[[v]] <- signif(r[[v]], 4L)
-  r
+  num <- function(v, d) if (v %in% keep) .num(r[[v]], d)
+  out <- list(model = r$model, time = r$time, Brier = num("brier_cv", 4L), `IPA %` = if ("ipa_cv" %in% keep) .num(.sx_ew("mul", 100, r$ipa_cv), 1L), AUC = num("auc_cv", 3L))
+  as.data.frame(out[!vapply(out, is.null, logical(1))], check.names = FALSE, stringsAsFactors = FALSE)
+}
+# which model has the smallest cross-validated Brier score at each time
+.mg_cmp_read <- function(cmp) {
+  tb <- as.data.frame(cmp); tb <- tb[is.finite(tb$brier_cv), , drop = FALSE]
+  if (!nrow(tb)) return(NULL)
+  best <- vapply(split(tb, tb$time), function(d) d$model[which.min(d$brier_cv)], "")
+  at <- sort(unique(tb$time))
+  said <- vapply(unique(best), function(m) paste0(m, if (length(unique(best)) > 1L) paste0(" at t = ", paste(vapply(at[best == m], format, ""), collapse = ", "))), "")
+  .mg_wrap(paste0("Smallest prediction error (Brier score): ", paste(said, collapse = "; "), ". Whether the difference is more than chance: as.data.frame(x@comparison, what = \"differences\")."), 2L, 4L)
+}
+
+# what each function gives, in a few words
+.mg_title <- c(km = "Kaplan-Meier curve", hazard_np = "smoothed hazard", cox = "Cox proportional hazards regression", parsurv = "parametric survival model", cure = "cure model",
+  turnbull = "survival curve from interval-censored times", rmst = "restricted mean survival time", pseudo_glm = "regression at fixed times", landmark = "dynamic prediction",
+  rforest = "random forest", causal_forest = "differences in the effect of a treatment", aj = "cumulative incidence curves", csc = "cause-specific hazards, the rate of each event",
+  fg = "Fine-Gray model of the cumulative incidence", directcif = "parametric model of the cumulative incidence", cifreg_binom = "cumulative incidence at one time",
+  rmtl = "restricted mean time lost", fg_path = "penalised Fine-Gray model")
+.mg_goal <- c(effect = "the effect of a covariate or treatment", prediction = "the risk of new subjects", extrapolation = "beyond the follow-up", description = "describe the data")
+
+# the answer first: what to fit, whether proportional hazards hold, which family, how far the data reach
+.mg_short <- function(x) {
+  m <- x@models; rec <- m$model[m$role == "recommended"]; ck <- x@checks; fm <- x@families
+  out <- if (length(rec)) paste0("Recommended: ", paste0(rec, "() (", .mg_title[rec], ")", collapse = "; "), ".")
+         else "No function of the package is recommended for this question with these data; see the alternatives and the reasons below."
+  if (!is.null(ck) && any(!is.na(ck$p_holm))) {
+    bad <- ck[!is.na(ck$p_holm) & .sx_cmp("lt", ck$p_holm, x@alpha), , drop = FALSE]
+    said <- vapply(unique(bad$model), function(v) paste(paste(unique(bad$term[bad$model == v]), collapse = ", "), "in", v), "")
+    out <- c(out, if (nrow(bad)) paste0("Proportional hazards are not supported for ", paste(said, collapse = "; "), ": one hazard ratio does not describe the whole follow-up.",
+                                          if (any(grepl("the call below", m$why, fixed = TRUE))) " The calls below take this into account.")
+                  else "No evidence against proportional hazards (no evidence is not proof, above all with few events).")
+  }
+  if (!is.null(fm) && any(!is.na(fm$d_aic))) {
+    b <- fm$family[order(fm$d_aic)]; two <- setdiff(fm$family[fm$support %in% "substantial"], b[1L])
+    out <- c(out, paste0("Parametric family with the smallest AIC: ", b[1L], if (length(two)) paste0("; as well supported by the data: ", paste(two, collapse = ", ")), "."))
+  }
+  if (.sx_cmp("gt", x@horizon, x@profile$value[x@profile$item == "longest follow-up"]))
+    out <- c(out, paste0("The horizon ", .mg_fmt(x@horizon), " is beyond the follow-up: the answer rests on the extrapolation, which the data cannot check."))
+  if ("cure model" %in% x@route$route) out <- c(out, "The Kaplan-Meier curve levels off: consider cure() if cure is plausible.")
+  .mg_wrap(paste0("- ", out), 2L, 4L)
 }
 
 .mg_wrap <- function(txt, indent = 2L, exdent = 6L) unlist(lapply(txt, strwrap, width = 110L, indent = indent, exdent = exdent))
 
-.mg_fmt <- function(x, digits = 4L) ifelse(is.na(x), "-", format(signif(x, digits)))
+# print() of a table without breaking its lines at the width of the console
+.mg_print <- function(d) { op <- options(width = 200L); on.exit(options(op)); utils::capture.output(print(d, row.names = FALSE)) }
+
+.mg_fmt <- function(x, digits = 4L) vapply(x, function(v) if (is.na(v)) "-" else format(signif(v, digits)), "", USE.NAMES = FALSE)
 
 .mg_lines <- function(x, detail = FALSE) {
   pr <- stats::setNames(x@profile$value, x@profile$item)
   what <- if (x@K == 1L) "one event type" else paste0("competing risks, ", x@K, " causes, cause of interest ", x@cause)
   out <- c(paste0("Model guide: ", what),
-           paste0("  Question asked: goal = ", x@goal, if (x@estimand != "none") paste0(", estimand = ", x@estimand) else "",
-                  "   (never read from the data)"),
-           paste0("  Subjects: ", pr[["subjects"]], "   censored: ", pr[["censored"]], " (", .mg_fmt(100 * pr[["share censored"]], 3L), "%)   ",
+           paste0("  Question asked: goal = ", x@goal, " (", .mg_goal[[x@goal]], ")", if (x@estimand != "none") paste0(", estimand = ", x@estimand) else ""),
+           paste0("  Subjects: ", pr[["subjects"]], "   censored: ", pr[["censored"]], " (", .mg_fmt(.sx_ew("mul", 100, pr[["share censored"]]), 3L), "%)   ",
                   paste0("cause ", seq_len(x@K), ": ", pr[paste0("events of cause ", seq_len(x@K))], collapse = "   ")),
            paste0("  Coefficients: ", pr[["coefficients"]], if (!is.na(pr[["events of the cause of interest per coefficient"]]))
                     paste0("   events per coefficient: ", .mg_fmt(pr[["events of the cause of interest per coefficient"]], 3L)) else "",
                   "   longest follow-up: ", .mg_fmt(pr[["longest follow-up"]]), "   horizon: ", .mg_fmt(x@horizon)),
            paste0("  Delayed entry: ", if (pr[["delayed entry"]] > 0) "yes" else "no", "   interval censoring: ", if (pr[["interval censoring"]] > 0) "yes" else "no",
-                  "   clusters or frailty: ", if (pr[["clusters or frailty"]] > 0) "yes" else "no", "   tied event times: ", pr[["tied event times"]]), "")
+                  "   clusters or frailty: ", if (pr[["clusters or frailty"]] > 0) "yes" else "no", "   tied event times: ", pr[["tied event times"]]), "",
+           "In short:", .mg_short(x), "")
   rt <- x@route
-  out <- c(out, "Route:")
+  out <- c(out, "Kind of model:")
   for (i in seq_len(nrow(rt))) {
     if (detail || rt$verdict[i] != "not for this question")
-      out <- c(out, .mg_wrap(paste0(rt$verdict[i], ": ", rt$route[i], " [", rt$rule[i], "] ", rt$because[i])))
+      out <- c(out, .mg_wrap(paste0(rt$verdict[i], ": ", rt$route[i], ": ", rt$because[i])))
   }
   out <- c(out, "")
   m <- x@models
@@ -723,40 +851,41 @@ model_guide <- function(formula, data, goal = c("effect", "prediction", "extrapo
     if (!nrow(r)) next
     out <- c(out, paste0(toupper(substr(role, 1L, 1L)), substring(role, 2L), ":"))
     for (i in seq_len(nrow(r))) {
-      out <- c(out, .mg_wrap(paste0(r$model[i], "()  ", r$why[i], "  [", r$source[i], "]")),
+      out <- c(out, .mg_wrap(paste0(r$model[i], "(): ", r$why[i], "  (", r$source[i], ")")),
                if (nzchar(r$check[i])) paste0("      check: ", r$check[i]), if (nzchar(r$call[i])) paste0("      run:   ", r$call[i]))
     }
     if (!is.null(more)) out <- c(out, paste0("  and ", nrow(more), " more: ", paste0(more$model, "()", collapse = ", "), "   (summary() lists them with their calls)"))
     out <- c(out, "")
   }
   nd <- m[m$role == "not for this data", , drop = FALSE]
-  if (nrow(nd)) out <- c(out, "Not for this data (a feature of your formula that the function does not accept):", .mg_wrap(paste0(nd$model, "()  ", nd$why)), "")
+  if (nrow(nd)) out <- c(out, "Not for this data (the function cannot be used with your formula):", .mg_wrap(paste0(nd$model, "(): ", nd$why)), "")
   nn <- m[m$role == "not for this question", , drop = FALSE]
   if (nrow(nn)) {
-    if (detail) out <- c(out, "Not for this question:", paste0("  ", nn$model, "()  ", nn$why, "  [", nn$source, "]"), "")
-    else out <- c(out, paste0("Not for this question: ", paste0(nn$model, "()", collapse = ", "), "   (summary() gives the reasons)"), "")
+    if (detail) out <- c(out, "Not for this question:", .mg_wrap(paste0(nn$model, "(): ", nn$why, " (", nn$source, ")")), "")
+    else out <- c(out, .mg_wrap(paste0("Not for this question: ", paste0(nn$model, "()", collapse = ", "), " (summary() gives the reasons)"), 0L, 4L), "")
   }
   if (!is.null(x@families)) {
     fm <- x@families
     show <- data.frame(family = fm$family, npar = fm$npar, AIC = .mg_fmt(fm$aic, 6L), dAIC = .mg_fmt(fm$d_aic, 3L),
-                       BIC = .mg_fmt(fm$bic, 6L), support = ifelse(is.na(fm$support), substr(fm$note, 1L, 40L), fm$support), stringsAsFactors = FALSE)
+                       BIC = .mg_fmt(fm$bic, 6L), support = ifelse(is.na(fm$support), "not fitted", fm$support), stringsAsFactors = FALSE)
     if (detail) show$hazard <- fm$hazard
     scn <- grep("^S\\(", names(fm), value = TRUE)
     if (length(scn) && !detail) show[[utils::tail(scn, 1L)]] <- .mg_fmt(fm[[utils::tail(scn, 1L)]], 3L)
-    out <- c(out, "Family step (BIC counts events):", utils::capture.output(print(show, row.names = FALSE)),
+    out <- c(out, "Family step: parametric families fitted to these data (BIC counts events):", .mg_print(show),
              .mg_wrap("support: substantial = AIC within 2 of the smallest; less = within 10; essentially none = above 10 (Burnham and Anderson 2004). Weak support from the data alone is not proof that a family is wrong: judge the extrapolation with what is known outside the data.", 2L, 4L),
+             if (any(nzchar(fm$note))) .mg_wrap(paste0("not fitted: ", vapply(unique(fm$note[nzchar(fm$note)]), function(v) paste0(paste(fm$family[fm$note == v], collapse = ", "), ": ", v), "")), 2L, 4L),
              if (!detail) "  (summary() adds the survival at every time, the shape of each hazard and the likelihood-ratio tests)", "")
     sc <- grep("^S\\(", names(fm), value = TRUE)
     if (detail && length(sc)) {
       sv <- data.frame(family = fm$family, stringsAsFactors = FALSE)
       for (s in sc) sv[[s]] <- .mg_fmt(fm[[s]], 3L)
-      out <- c(out, "Survival of a typical subject (the divergence of the extrapolations):", utils::capture.output(print(sv, row.names = FALSE)), "")
+      out <- c(out, "Survival of a typical subject (the divergence of the extrapolations):", .mg_print(sv), "")
     }
     if (detail && !is.null(x@nested)) {
       nt <- x@nested
       out <- c(out, "Likelihood-ratio tests of nested families (never between different distributions):",
-               utils::capture.output(print(data.frame(larger = nt$larger, smaller = nt$smaller, df = nt$df, statistic = .mg_fmt(nt$statistic, 4L),
-                                                      p = .mg_fmt(nt$p, 3L), note = nt$note), row.names = FALSE)), "")
+               .mg_print(data.frame(larger = nt$larger, smaller = nt$smaller, df = nt$df, statistic = .mg_fmt(nt$statistic, 4L),
+                                                      p = .mg_fmt(nt$p, 3L), note = nt$note)), "")
     }
   }
   if (!is.null(x@direct)) {
@@ -766,16 +895,17 @@ model_guide <- function(formula, data, goal = c("effect", "prediction", "extrapo
                        cif = .mg_fmt(dt$cif_horizon, 3L), all_causes = .mg_fmt(dt$sum_horizon, 3L), stringsAsFactors = FALSE)
     out <- c(out, .mg_wrap(paste0("directcif step (cumulative incidence of every cause, joint likelihood; at the horizon ", .mg_fmt(x@horizon), " for a typical subject: cif = cause ", x@cause,
                          ", all_causes = sum over causes, which must not exceed 1):"), 0L, 4L),
-             utils::capture.output(print(if (detail) show else show[!is.na(dt$aic), , drop = FALSE], row.names = FALSE)),
+             .mg_print(if (detail) show else show[!is.na(dt$aic), , drop = FALSE]),
              if (!detail && any(is.na(dt$aic))) paste0("  (", sum(is.na(dt$aic)), " combinations not fitted: see the notes; summary() lists them)"), "")
   }
   if (!is.null(x@checks)) {
     ck <- x@checks
     out <- c(out, "Tests of proportional hazards of the models that answer the question:",
-             utils::capture.output(print(data.frame(model = ck$model, cause = ck$cause, term = ck$term, chisq = .mg_fmt(ck$chisq, 4L), df = ck$df,
-                                                    p = .mg_fmt(ck$p, 3L)), row.names = FALSE)), "")
+             .mg_print(data.frame(model = ck$model, cause = ck$cause, term = ck$term, chisq = .mg_fmt(ck$chisq, 4L), df = ck$df,
+                                                    p = .mg_fmt(ck$p, 3L), p_holm = .mg_fmt(ck$p_holm, 3L))[if (x@K == 1L) -2L else TRUE]),
+             .mg_wrap(paste0("A small p-value speaks against proportional hazards; p_holm is adjusted for the number of tests and compared with alpha = ", format(x@alpha), "."), 2L, 4L), "")
   }
-  if (!is.null(x@comparison)) out <- c(out, "Cross-validated comparison (compare_models(), x@comparison):", utils::capture.output(print(.mg_cmp_table(x@comparison), row.names = FALSE)), "")
+  if (!is.null(x@comparison)) out <- c(out, "Cross-validated comparison (compare_models(), x@comparison):", .mg_print(.mg_cmp_table(x@comparison)), .mg_cmp_read(x@comparison), "")
   if (!is.null(x@scan)) out <- c(out, "Cross-validated ranking of candidate models (model_scan(), x@scan):", .scan_lines(x@scan), "")
   if (length(x@advice)) out <- c(out, "How to report:", .mg_wrap(paste0("- ", x@advice), 2L, 4L), "")
   for (nt in x@notes) out <- c(out, .mg_wrap(paste0("Note: ", nt), 0L, 6L))

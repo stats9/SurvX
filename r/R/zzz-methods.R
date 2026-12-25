@@ -37,7 +37,7 @@ if ("S7_on_build" %in% getNamespaceExports("S7")) getExportedValue("S7", "S7_on_
 # HTML report of adjusted_risk(); here because report() is defined in scan.R
 S7::method(report, AdjustedRisk) <- function(x, file = NULL, width = 8, height = 4.5, ...) {
   .sx_check_args()
-  if (is.null(file)) stop("file must be given, for example file = tempfile(fileext = \".html\")", call. = FALSE)
+  file <- .rp_file(file, width, height)
   esc <- function(s) gsub(">", "&gt;", gsub("<", "&lt;", gsub("&", "&amp;", s)))
   tf <- tempfile(fileext = ".png")
   grDevices::png(tf, width = width, height = height, units = "in", res = 110)
@@ -54,13 +54,22 @@ S7::method(report, AdjustedRisk) <- function(x, file = NULL, width = 8, height =
                      p = .pval(cc$p), check.names = FALSE)
   methods <- paste0("<p>",
     if (any(r$method == "gformula")) paste0("Standardisation (the parametric g-formula; Robins 1986): the fitted outcome model predicted, for every ",
-      "subject, the risk under each treatment value with the other covariates as observed, and the predictions were averaged. ") else "",
-    if (any(r$method == "ipw")) paste0("Inverse probability of treatment weighting (Cole and Hernan 2004): a ",
+      "subject, the risk under each treatment value with the other covariates as observed, and the predictions were averaged",
+      if (x@estimand == "ATE") "" else paste0(" over the target population: ", esc(.ar_population(x))), ". ") else "",
+    if (any(r$method == "ipw") && x@estimand != "ATE") paste0("Propensity score weighting: a ", if (length(x@levels) == 2L) "logistic" else "multinomial logistic",
+      " model of the treatment (", esc(paste(deparse(x@ps_formula), collapse = " ")), ") gave balancing weights for the target population: ", esc(.ar_population(x)),
+      if (x@estimand == "matching") " (Li and Greene 2013)" else if (x@estimand == "overlap") " (Li, Morgan and Zaslavsky 2018; Li and Li 2019)" else " (Li, Morgan and Zaslavsky 2018)",
+      if (x@ps$trim > 0) paste0(", truncated at the ", .sx_pct(x@ps$trim), "th and ", .sx_pct(.sx_ew("complement", x@ps$trim)), "th percentiles") else "",
+      "; the weighted ", if (x@kind == "single") "Kaplan-Meier" else "Aalen-Johansen", " estimate was computed in each treatment group. ",
+      "Balance was checked by standardised mean differences (Austin and Stuart 2015). ") else "",
+    if (any(r$method == "ipw") && x@estimand == "ATE") paste0("Inverse probability of treatment weighting (Cole and Hernan 2004): a ",
       if (length(x@levels) == 2L) "logistic" else "multinomial logistic", " model of the treatment (", esc(paste(deparse(x@ps_formula), collapse = " ")),
       ") gave stabilised weights", if (x@ps$trim > 0) paste0(", truncated at the ", .sx_pct(x@ps$trim), "th and ", .sx_pct(.sx_ew("complement", x@ps$trim)), "th percentiles") else "",
       "; the weighted ", if (x@kind == "single") "Kaplan-Meier" else "Aalen-Johansen", " estimate was computed in each treatment group ",
       "(Neumann and Billionnet 2016 for competing risks). Balance was checked by standardised mean differences (Austin and Stuart 2015). ") else "",
-    if (any(r$method == "aiptw")) paste0("Augmented inverse probability of treatment weighting (Bang and Robins 2005; Bai et al. 2013; Ozenne et al. 2020): ",
+    if (any(r$method == "aiptw") && x@estimand != "ATE") paste0("Augmented propensity score weighting (Mao, Li and Greene 2019; Zeng et al. 2023): the predictions of the ",
+      "outcome model averaged over the target population were corrected by the weighted residuals, with a Cox model of the censoring time. ") else "",
+    if (any(r$method == "aiptw") && x@estimand == "ATE") paste0("Augmented inverse probability of treatment weighting (Bang and Robins 2005; Bai et al. 2013; Ozenne et al. 2020): ",
       "the outcome model, the treatment model and a Cox model of the censoring time were combined in the efficient influence function ",
       "(Tsiatis 2006), which also gives the standard errors", if (x@B > 0L) "" else " of the intervals", ". ") else "",
     if (x@B > 0L) paste0("Percentile intervals come from ", x@ok, " bootstrap samples in which the models were refitted (Efron and Tibshirani 1993).") else "",
@@ -82,6 +91,5 @@ S7::method(report, AdjustedRisk) <- function(x, file = NULL, width = 8, height =
             "<h2>Code</h2>", paste0("<pre>", esc(paste(deparse(x@model_call), collapse = "\n")), "</pre>"),
             "<h2>References</h2>", paste0("<p>", esc(.scan_refs(.method_keys(x))), "</p>"), "</body></html>")
   writeLines(html, file, useBytes = TRUE)
-  message("report written to ", normalizePath(file, mustWork = FALSE))
-  invisible(file)
+  .rp_done(file)
 }

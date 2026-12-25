@@ -5,12 +5,19 @@
 # delayed entry at s, administrative censoring at s + horizon, robust variance); van Houwelingen (2007) sec. 2, eqs. (19)-(22), and sec. 4 (supermodel); weights:
 # Geskus (2011) / Zhang, Zhang and Fine (2011) within each landmark (extension, ADR-016).
 .landmark_super <- function(formula, data, landmarks, horizon, cause, landmark_effect, id, rtime, cl, dots, model = "fg") {
-  if (missing(data) || !is.data.frame(data)) stop("landmark(model = \"fg\") needs `data`, a data frame", call. = FALSE)
+  if (missing(data) || !is.data.frame(data)) stop("landmark(model = \"", model, "\") needs `data`, a data frame", call. = FALSE)
   if (model == "binom" && is.null(horizon)) stop("landmark(model = \"binom\") needs `horizon`: the risk in (s, s + horizon] is modelled", call. = FALSE)
   bad <- c("weights", "censoring_strata", "cluster", if (model == "csc") c("baseline", "cause_offset", "robust"), if (model == "binom") c("time", "cause"))
   if (any(names(dots) %in% bad))
     stop("landmark(model = \"", model, "\"): `", paste(intersect(names(dots), bad), collapse = "`, `"),
          "` cannot be set: the censoring distribution is estimated within each landmark and the variance is clustered on the subject", call. = FALSE)
+  own <- c(".lm_time", ".lm_status", ".lm_entry", ".lm_id", ".lm_s")            # columns of the stacked data
+  if (length(taken <- intersect(own, names(data))))
+    stop("landmark(model = \"", model, "\"): the column name `", taken[1L], "` of data is used for the stacked data; rename the column", call. = FALSE)
+  .sx_need_formula(formula, "landmark()")
+  asked <- formula
+  # "." stands for the columns of the data of the user, not for those of the stacked data (which hold the outcome)
+  if ("." %in% all.vars(formula)) formula <- stats::formula(stats::terms(formula, data = data[setdiff(names(data), c(if (is.character(id)) id, if (is.character(rtime)) rtime))], specials = c("strata", "cluster")))
   if (!is.null(landmark_effect)) {
     if (!inherits(landmark_effect, "formula") || length(landmark_effect) != 2L)
       stop("landmark_effect must be a one-sided formula in `s`, the landmark time, such as ~ s or ~ s + I(s^2)", call. = FALSE)
@@ -23,8 +30,8 @@
   if (long && is.null(rtime)) stop("id needs rtime: the column with the time of each measurement", call. = FALSE)
   nlm <- length(landmarks)
   if (!long) {
-    f <- .sx_frame(formula, data, entry_ok = TRUE, what = "landmark(model = \"fg\")", specials_ok = TRUE, offset_ok = TRUE)
-    if (!is.null(f$cluster)) stop("landmark(model = \"fg\"): cluster() cannot be used, the variance is clustered on the subject", call. = FALSE)
+    f <- .sx_frame(formula, data, entry_ok = TRUE, what = paste0("landmark(model = \"", model, "\")"), specials_ok = TRUE, offset_ok = TRUE)
+    if (!is.null(f$cluster)) stop("landmark(model = \"", model, "\"): cluster() cannot be used, the variance is clustered on the subject", call. = FALSE)
     if (ncol(f$X) < 1L && is.null(landmark_effect)) stop("at least one covariate is needed", call. = FALSE)
     tm <- f$time; stt <- f$status; en <- f$entry
     na <- attr(f$mf, "na.action")
@@ -66,7 +73,7 @@
   per <- tabulate(r$lm[k] + 1L, nlm)
   if (any(per == 0L)) stop("landmark ", format(landmarks[which(per == 0L)[1L]]), ": no subject is under observation and event-free at this time", call. = FALSE)
   for (j in seq_len(nlm)) if (!any(r$os[k][r$lm[k] + 1L == j] == cause))
-    stop("landmark ", format(landmarks[j]), ": no event of cause ", cause, " happens after this time", call. = FALSE)
+    stop("landmark ", format(landmarks[j]), ": no event of cause ", cause, " happens after this time", if (!is.null(horizon)) paste0(" and within the horizon ", format(horizon)), call. = FALSE)
   rows <- if (long) datarow else src[r$idx[k] + 1L]
   d2 <- data[rows, , drop = FALSE]
   d2$.lm_time <- r$ot[k]; d2$.lm_status <- r$os[k]; d2$.lm_entry <- r$oe[k]; d2$.lm_id <- sid[r$idx[k] + 1L]; d2$.lm_s <- r$oe[k]
@@ -78,7 +85,16 @@
   }
   fenv <- environment(formula)
   rhs <- formula[[3L]]
-  rhs2 <- if (is.null(landmark_effect)) rhs else call("*", call("(", rhs), call("(", landmark_effect[[2L]]))
+  # the terms in s and their interactions with every ordinary term; strata() and offset() have no interaction with s
+  rhs2 <- rhs
+  if (!is.null(landmark_effect)) {
+    eff <- call("(", landmark_effect[[2L]])
+    tf <- stats::terms(formula, data = data, specials = "strata")
+    lab <- attr(tf, "term.labels")
+    if (length(is <- attr(tf, "specials")$strata)) lab <- lab[!(lab %in% rownames(attr(tf, "factors"))[is])]
+    rhs2 <- call("+", rhs, eff)
+    if (length(lab)) rhs2 <- call("+", rhs2, call(":", call("(", str2lang(paste(lab, collapse = " + "))), eff))
+  }
   if (model == "csc" && "offset" %in% all.names(rhs)) stop("landmark(model = \"csc\"): offset() is not supported", call. = FALSE)
   rhs2 <- call("+", rhs2, quote(cluster(.lm_id)))
   lhs2 <- if (model == "binom") quote(Event(.lm_time, .lm_status)) else quote(Event(.lm_time, .lm_status, entry = .lm_entry))
@@ -86,20 +102,30 @@
   extras <- list(landmarks = as.double(landmarks), horizon = if (is.null(horizon)) NULL else as.double(horizon),
                  effect_text = if (is.null(landmark_effect)) NULL else paste(deparse(landmark_effect[[2L]], width.cutoff = 500L), collapse = ""),
                  n_subjects = length(unique(d2$.lm_id)), n_stacked = length(rows), stacked_per_landmark = as.integer(per))
+  # the record holds the arguments of landmark() as given and those of the model that was fitted, not the names of the stacked data
+  kept <- c("formula", "landmarks", "horizon", "landmark_effect", "id", "rtime")
+  own <- lapply(stats::setNames(kept, kept), function(a) .set_value(switch(a, formula = asked, landmarks = as.double(landmarks), horizon = horizon,
+                                                                            landmark_effect = landmark_effect, id = id, rtime = rtime)))
+  finish <- function(fit) {
+    s <- fit@settings
+    drop <- c("formula", "weights", "censoring_strata", "time", "cause_offset", "robust", "baseline")
+    s$args <- c(own, list(model = model, cause = as.integer(cause)), s$args[setdiff(names(s$args), c(drop, "cause"))])
+    fit@settings <- s
+    fit@model_call <- cl
+    attr(fit@terms, "sx_formula") <- asked                        # update() changes the formula of the user, not that of the stacked data
+    fit
+  }
   if (model == "fg") {
     args <- c(list(formula = f2, data = d2, cause = cause, censoring_strata = ~ .lm_s), dots)
     if (is.null(args$variance)) args$variance <- "robust"
-    fit <- do.call(fg, args)
-    fit@model_call <- cl
+    fit <- finish(do.call(fg, args))
     return(do.call(LandmarkSuperFit, quote = TRUE, c(S7::props(fit), extras)))
   }
   if (model == "binom") {
-    fit <- do.call(cifreg_binom, c(list(formula = f2, data = d2, time = as.double(horizon), cause = cause, censoring_strata = ~ .lm_s), dots))
-    fit@model_call <- cl
+    fit <- finish(do.call(cifreg_binom, c(list(formula = f2, data = d2, time = as.double(horizon), cause = cause, censoring_strata = ~ .lm_s), dots)))
     return(do.call(LandmarkSuperBinFit, quote = TRUE, c(S7::props(fit), extras[setdiff(names(extras), "horizon")])))
   }
-  fit <- do.call(csc, c(list(formula = f2, data = d2), dots))
-  fit@model_call <- cl
+  fit <- finish(do.call(csc, c(list(formula = f2, data = d2), dots)))
   do.call(LandmarkSuperCSCFit, quote = TRUE, c(S7::props(fit), extras, list(cause_interest = as.integer(cause))))
 }
 
@@ -112,22 +138,50 @@
   do.call(cls, quote = TRUE, S7::props(x)[setdiff(names(S7::props(x)), drop)])
 }
 
-S7::method(print, LandmarkSuperFit) <- function(x, ...) {
-  cat("Landmark supermodel (Fine-Gray model for cause ", x@cause, " on stacked landmark data)\n", sep = "")
-  cat("Landmarks: ", paste(format(x@landmarks), collapse = ", "), if (!is.null(x@horizon)) paste0("; window ", format(x@horizon)),
-      "\nSubjects ", x@n_subjects, ", stacked rows ", x@n_stacked, " (per landmark: ", paste(x@stacked_per_landmark, collapse = ", "), ")",
-      if (!is.null(x@effect_text)) paste0("\nLandmark effect: ", x@effect_text, " (covariate effects and baseline vary with the landmark time s)"),
-      "\nVariance clustered on the subject (", x@variance, ")\n\n", sep = "")
-  print(.landmark_as_fg(x), ...)
+# The report of a supermodel: the landmark design first, then the report of the model on the stacked rows. Its lines that would read wrongly
+# for stacked data (rows called subjects, functions that a supermodel does not have) are given in the terms of the landmark analysis.
+.landmark_render <- function(x, level, detail) {
+  bin <- S7::S7_inherits(x, LandmarkSuperBinFit); csc <- S7::S7_inherits(x, LandmarkSuperCSCFit)
+  head <- c(paste0("Landmark supermodel (",
+                   if (bin) paste0("direct binomial regression of the risk of cause ", x@cause, " in a window of length ", format(x@horizon))
+                   else if (csc) "cause-specific Cox models on stacked landmark data"
+                   else paste0("Fine-Gray model for cause ", x@cause, " on stacked landmark data"), ")"),
+            paste0("Landmarks: ", paste(format(x@landmarks), collapse = ", "), if (!bin && !is.null(x@horizon)) paste0("; window ", format(x@horizon))),
+            paste0("Subjects ", x@n_subjects, ", stacked rows ", x@n_stacked, " (per landmark: ", paste(x@stacked_per_landmark, collapse = ", "), ")"),
+            if (!is.null(x@effect_text)) paste0("Landmark effect: ", x@effect_text, " (covariate effects and ", if (bin) "intercept" else "baseline",
+                                                " vary with the landmark time s)"),
+            paste0("Variance clustered on the subject (", if (csc) "robust" else x@variance, ")"), "")
+  r <- .render(x, level, detail)
+  for (k in list(c("^  (Subjects|Rows): ", "  Stacked rows: "),
+                 c("^  Censoring groups: \\.lm_s ", "  Censoring groups: the landmarks "),
+                 c("predict\\(\\) and cif_plot\\(\\) give absolute risks", "predict(fit, newdata, landmark) gives absolute risks"),
+                 c("use predict\\(\\) for absolute risks", "use predict(fit, newdata, landmark) for absolute risks"),
+                 c("predict\\(fit, newdata\\)", "predict(fit, newdata, landmark)")))
+    r$text <- sub(k[1L], k[2L], r$text)
+  r$text <- c(head, r$text[r$text != "Check proportional hazards with ph_test(fit)."])
+  r
+}
+.landmark_print <- function(x, level = 0.95, ...) {
+  cat(.landmark_render(x, level, FALSE)$text, sep = "\n")
   invisible(x)
 }
+.landmark_summary <- function(object, level = 0.95, ...) {
+  r <- .landmark_render(object, level, TRUE)
+  FitSummary(model_call = object@model_call, coefficients = estimates(object, level = level), tables = r$tables, text = r$text)
+}
+S7::method(print, LandmarkSuperFit) <- .landmark_print
+S7::method(print, LandmarkSuperCSCFit) <- .landmark_print
+S7::method(print, LandmarkSuperBinFit) <- .landmark_print
+S7::method(summary, LandmarkSuperFit) <- .landmark_summary
+S7::method(summary, LandmarkSuperCSCFit) <- .landmark_summary
+S7::method(summary, LandmarkSuperBinFit) <- .landmark_summary
 
 # Risk of cause `cause` in (landmark, landmark + times] for subjects event-free at the landmark:
 # 1 - exp[-exp(lp) {Lambda(s + u) - Lambda(s-)}], eq. (4) of Liu et al. (2019), arXiv:1904.09002
 S7::method(predict, LandmarkSuperFit) <- function(object, newdata, landmark, times = NULL, ...) {
   .sx_check_args()
   if (!missing(newdata)) newdata <- .sx_data(newdata)
-  .sx_predict_args(list(...), "a landmark supermodel", "single")
+  .sx_predict_args(list(...), "a landmark supermodel", object@cause)
   if (missing(newdata) || is.null(newdata)) stop("newdata is needed: the covariate values at the landmark", call. = FALSE)
   if (missing(landmark) || !is.numeric(landmark) || length(landmark) != 1L || !is.finite(landmark) || landmark < 0)
     stop("landmark: one finite, non-negative landmark time", call. = FALSE)
@@ -142,7 +196,8 @@ S7::method(predict, LandmarkSuperFit) <- function(object, newdata, landmark, tim
   nd <- as.data.frame(newdata)
   if (!is.null(object@effect_text)) nd$s <- landmark
   Xn <- .sx_newX(object, nd); nr <- nrow(Xn); nt <- length(times)
-  bh <- .fg_fit_baseline(object@time, object@status, object@X, object@coefficients, object@cause, object@entry, object@weights,
+  at <- .sx_centred(object@X, object@coefficients, Xn); Xn <- at$Xn
+  bh <- .fg_fit_baseline(object@time, object@status, at$X, object@coefficients, object@cause, object@entry, object@weights,
                          object@offset, object@strata, object@cens_group, object@entry_weights %||% "zhang", cens_z = object@cens_z, trunc_z = object@trunc_z)
   on <- .sx_newoffset(object, nd); sn <- .sx_newstrata(object, nd)
   sg <- if (is.null(sn)) rep(0L, nr) else as.integer(sn)
@@ -168,16 +223,6 @@ S7::method(plot, LandmarkSuperFit) <- function(x, ...)
   stop("plot() is not defined for a landmark supermodel (its baseline is on the original time scale); use predict(fit, newdata, landmark, times)", call. = FALSE)
 
 # ---- landmark supermodel with cause-specific Cox models ----
-S7::method(print, LandmarkSuperCSCFit) <- function(x, ...) {
-  cat("Landmark supermodel (cause-specific Cox models on stacked landmark data)\n", sep = "")
-  cat("Landmarks: ", paste(format(x@landmarks), collapse = ", "), if (!is.null(x@horizon)) paste0("; window ", format(x@horizon)),
-      "\nSubjects ", x@n_subjects, ", stacked rows ", x@n_stacked, " (per landmark: ", paste(x@stacked_per_landmark, collapse = ", "), ")",
-      if (!is.null(x@effect_text)) paste0("\nLandmark effect: ", x@effect_text, " (covariate effects and baseline vary with the landmark time s)"),
-      "\nVariance clustered on the subject (robust)\n\n", sep = "")
-  print(.landmark_as_fg(x), ...)
-  invisible(x)
-}
-
 # Risk of cause `cause` in (landmark, landmark + times] among subjects event-free at the landmark from the cause-specific hazards:
 # F(s -> s + u) = sum_{s < v <= s + u} S(v- | s) dLambda_cause(v | x), S(. | s) from the jumps after s of all causes
 # (van Houwelingen 2007, sec. 2, eq. (24), applied in sec. 3; Benichou & Gail 1990 for the cumulative incidence from cause-specific hazards)
@@ -201,7 +246,9 @@ S7::method(predict, LandmarkSuperCSCFit) <- function(object, newdata, landmark, 
   nd <- as.data.frame(newdata)
   if (!is.null(object@effect_text)) nd$s <- landmark
   Xn <- .sx_newX(object, nd)
-  .csc_cif_general(object, Xn, .sx_newstrata(object, nd), .sx_ew("add", rep(landmark, length(times)), times), cause, NULL, from = landmark)
+  out <- .csc_cif_general(object, Xn, .sx_newstrata(object, nd), .sx_ew("add", rep(landmark, length(times)), times), cause, NULL, from = landmark)
+  dimnames(out) <- list(NULL, paste0("t=", times))                              # times since the landmark, as the other supermodels
+  out
 }
 
 S7::method(plot, LandmarkSuperCSCFit) <- function(x, ...)
@@ -212,16 +259,6 @@ S7::method(plot, LandmarkSuperCSCFit) <- function(x, ...)
 # landmark data with the time counted from the landmark (Scheike, Zhang and Gerds 2008 for the estimating equation; van Houwelingen 2007 sec. 2 and 4 and
 # Nicolaie et al. 2013 for the supermodel idea). The censoring distribution is estimated within each landmark and the variance sums the influence
 # terms over the rows of a subject: an extension of the published equation, validated numerically.
-S7::method(print, LandmarkSuperBinFit) <- function(x, ...) {
-  cat("Landmark supermodel (direct binomial regression of the risk of cause ", x@cause, " in a window of length ", format(x@horizon), ")\n", sep = "")
-  cat("Landmarks: ", paste(format(x@landmarks), collapse = ", "),
-      "\nSubjects ", x@n_subjects, ", stacked rows ", x@n_stacked, " (per landmark: ", paste(x@stacked_per_landmark, collapse = ", "), ")",
-      if (!is.null(x@effect_text)) paste0("\nLandmark effect: ", x@effect_text, " (covariate effects and intercept vary with the landmark time s)"),
-      "\nVariance clustered on the subject (", x@variance, ")\n\n", sep = "")
-  print(.landmark_as_fg(x), ...)
-  invisible(x)
-}
-
 # Risk in (landmark, landmark + horizon] of subjects event-free at the landmark: the inverse link of the linear predictor at the landmark
 S7::method(predict, LandmarkSuperBinFit) <- function(object, newdata, landmark, type = c("risk", "lp"), ...) {
   .sx_check_args()

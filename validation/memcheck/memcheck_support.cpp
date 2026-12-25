@@ -73,6 +73,15 @@ int main() {
       V tt = {0.5, 1, 3, 20}, out(4);
       tally(sc_weighted_cif(n, time.data(), cause.data(), entry.data(), wt.data(), 1, 4, tt.data(), out.data()));
       tally(sc_weighted_cif(n, time.data(), cause.data(), nullptr, wt.data(), 2, 4, tt.data(), out.data()));
+      // target populations of the treatment weights
+      { V h(n), w2(n), ps(static_cast<size_t>(K) * 4), se(ps.size()), ds(static_cast<size_t>(K - 1) * 4), ls(ds.size()), cnt(static_cast<size_t>(K) * 5); I cid(n);
+        for (int i = 0; i < n; ++i) cid[i] = i / 3;
+        for (int g = 0; g < 4; ++g) {
+          tally(sc_balancing_weights(n, K, P.data(), a.data(), g, K - 1, g < 2 && rep % 2 ? 0.05 : 0.0, w2.data(), h.data(), rep % 3 ? cwx.data() : nullptr));
+          tally(sc_balanced_cif(n, q, K, rep % 4 ? Xi.data() : nullptr, P.data(), a.data(), time.data(), cause.data(), rep % 2 ? entry.data() : nullptr, 1, g, K - 1, w2.data(),
+                                rep % 3 ? cwx.data() : nullptr, rep % 5 ? nullptr : cid.data(), 4, tt.data(), ps.data(), se.data(), ds.data(), ls.data())); }
+        tally(sc_group_histogram(n, wt.data(), a.data(), K, cwx.data(), 0, 2, 5, cnt.data())); tally(sc_group_histogram(n, wt.data(), a.data(), K, nullptr, 0, 2, 5, cnt.data()));
+      }
       V dr(static_cast<size_t>(30) * 4), sd(4), lo(4), hi(4); for (auto& v : dr) v = N(); dr[5] = NAN; dr[9] = INFINITY;
       tally(sc_boot_summary(30, 4, dr.data(), 0, 0.95, sd.data(), lo.data(), hi.data()));
       tally(sc_boot_summary(30, 4, dr.data(), 1, 0.95, sd.data(), lo.data(), hi.data()));
@@ -191,6 +200,12 @@ int main() {
     V Xs(static_cast<size_t>(n) * 2), b = {0.3, -0.2}, H = {0, 0.1, 1, 50}, out(static_cast<size_t>(n) * 4);
     for (auto& v : Xs) v = N();
     tally(sc_subdist_cif(n, 2, Xs.data(), nullptr, b.data(), 4, H.data(), out.data()));
+    { V lp = {700, -3, 1e5, NAN, 650, 2, 1e6, 0}; tally(sc_limit_predictors(2, 4, lp.data())); tally(lp[0] == 600 && lp[4] == 550 && lp[2] < -8e5 && lp[6] == 600 && lp[1] == -3 ? 0 : -1);
+      tally(sc_limit_predictors(0, 4, lp.data()) == -1 && sc_limit_predictors(2, 4, nullptr) == -1 ? 0 : -1); }
+    { V far(Xs), oX(Xs.size()), oN(Xs.size()), B = {0.3, -0.2, 1.0, 0.0}; int sh = -1; if (rep % 2) for (auto& v : far) v += 1e6;
+      tally(sc_center_covariates(n, 2, far.data(), 2, B.data(), n, Xs.data(), oX.data(), oN.data(), &sh)); tally(sh == rep % 2 ? 0 : -1);
+      tally(sc_center_covariates(n, 2, far.data(), 1, B.data(), 0, nullptr, oX.data(), nullptr, &sh)); tally(sc_center_covariates(n, 0, nullptr, 1, nullptr, 0, nullptr, nullptr, nullptr, &sh));
+      tally(sc_center_covariates(0, 2, far.data(), 1, B.data(), 0, nullptr, oX.data(), nullptr, &sh) == -1 && sc_center_covariates(n, 2, nullptr, 1, B.data(), 0, nullptr, oX.data(), nullptr, &sh) == -1 ? 0 : -1); }
     V e(n), se(n), l(n), u(n); for (int i = 0; i < n; ++i) { e[i] = N(); se[i] = i % 9 == 0 ? NAN : U(); }
     tally(sc_log_limits(n, e.data(), se.data(), 1.64, l.data(), u.data()));
     sc_set_index_source([](double m) { return std::floor(U() * m); });
@@ -234,7 +249,12 @@ int main() {
           for (int ty = 0; ty < 4; ++ty) tally(sc_pseudo_var_corrected(n + 1, tm.data(), st.data(), 2, 1, ty, 2, tg2.data(), 2, Xc.data(), bc.data(), 0, nullptr, nullptr, cc.data(), n / 2 + 1, vcv.data()));
           tally(sc_pseudo_var_corrected(n + 1, tm.data(), st.data(), 2, 2, 0, 2, tg2.data(), 2, Xc.data(), bc.data(), 1, nullptr, nullptr, nullptr, 0, vcv.data())); }
         for (int lk = 0; lk < 4; ++lk) { tally(sc_pseudo_gee(n + 1, 2, y.data(), Xg.data(), lk, wg.data(), ofg.data(), cg.data(), n / 2 + 1, 50, 1e-10, bg.data(), vr.data(), vm.data(), &fi));
-                                         tally(sc_pseudo_gee(n + 1, 2, y.data(), Xg.data(), lk, nullptr, nullptr, nullptr, 0, 50, 1e-10, bg.data(), nullptr, nullptr, nullptr)); } }
+                                         tally(sc_pseudo_gee(n + 1, 2, y.data(), Xg.data(), lk, nullptr, nullptr, nullptr, 0, 50, 1e-10, bg.data(), nullptr, nullptr, nullptr)); }
+        { const int m = n + 1;                                      // two intercepts (one per time) and a covariate far from 0
+          V X3(static_cast<std::size_t>(6 * m), 0.0), y2(static_cast<std::size_t>(2 * m)), b3(3), r3(9), m3(9), tg3 = {1.0, 2.0};
+          for (int i = 0; i < m; ++i) for (int e = 0; e < 2; ++e) { const int r = 2 * i + e; X3[3 * r + e] = 1.0; X3[3 * r + 2] = 1e6 + i % 7; y2[r] = 0.1 + 0.05 * (i % 5) + 0.1 * e; }
+          tally(sc_pseudo_gee(2 * m, 3, y2.data(), X3.data(), 0, nullptr, nullptr, nullptr, 0, 50, 1e-10, b3.data(), r3.data(), m3.data(), &fi));
+          tally(sc_pseudo_var_corrected(m, tm.data(), st.data(), 2, 1, 0, 2, tg3.data(), 3, X3.data(), b3.data(), 0, nullptr, nullptr, nullptr, 0, r3.data())); } }
       { V sl = {0.0, 0.5, 1.0}; size_t cap = 3 * static_cast<size_t>(n + 1); I si(cap), sj(cap), ss(cap); V se(cap), st(cap); int sm;
         tally(sc_landmark_stack(n, nullptr, lt.data(), ls.data(), 3, sl.data(), 0.0, si.data(), sj.data(), se.data(), st.data(), ss.data(), &sm));
         tally(sc_landmark_stack(n, le.data(), lt.data(), ls.data(), 3, sl.data(), 1.0, si.data(), sj.data(), se.data(), st.data(), ss.data(), &sm)); } }
@@ -294,9 +314,17 @@ int main() {
     V X(static_cast<size_t>(n) * p + 1); I dep(p);
     for (int i = 0; i < n; ++i) for (int j = 0; j < p; ++j) X[static_cast<size_t>(i) * p + j] = (j == 2 ? 2 * X[static_cast<size_t>(i) * p] : (j == 3 ? 1.0 : N() * (rep % 3 ? 1e6 : 1e-6)));
     int nd; tally(sc_collinear(n, p, X.data(), 1e-7, dep.data(), &nd));
+    tally(sc_far_columns(n, p, X.data(), dep.data()));
+    const int S = 1 + rep % 4; I st(n + 1); for (int i = 0; i < n; ++i) st[i] = (i * 7) % S;
+    tally(sc_collinear_strata(n, p, X.data(), st.data(), S, 1e-7, dep.data(), &nd)); tally(sc_collinear_strata(n, p, X.data(), nullptr, 0, 1e-7, dep.data(), &nd));
   }
   // invalid input
   int refused = 0, tried = 0;
+  { V x(4, 1.0); I far(1); ++tried; refused += sc_far_columns(0, 1, x.data(), far.data()) != 0; ++tried; refused += sc_far_columns(4, -1, x.data(), far.data()) != 0;
+    ++tried; refused += sc_far_columns(4, 1, nullptr, far.data()) != 0; ++tried; refused += sc_far_columns(4, 1, x.data(), nullptr) != 0; }
+  { V x(4, 1.0); I st = {0, 1, 2, 0}, dep(1); int nd;                                                 // strata: no codes, code out of range, negative code
+    ++tried; refused += sc_collinear_strata(4, 1, x.data(), nullptr, 3, 1e-7, dep.data(), &nd) != 0; ++tried; refused += sc_collinear_strata(4, 1, x.data(), st.data(), 2, 1e-7, dep.data(), &nd) != 0;
+    st[1] = -1; ++tried; refused += sc_collinear_strata(4, 1, x.data(), st.data(), 3, 1e-7, dep.data(), &nd) != 0; ++tried; refused += sc_collinear_strata(4, 1, x.data(), st.data(), -1, 1e-7, dep.data(), &nd) != 0; }
   { V x(3, 1.0), o(3); I s(3, 1);
     { // negative case weight refused by the weighted multinomial model and the weights
       const int n6 = 6; V Xi6 = {1, 0.1, 1, 0.5, 1, -0.2, 1, 0.9, 1, 0.3, 1, -0.7}, P6(12, 0.5), w6(6), cw6(6, 1.0); I a6 = {0, 1, 0, 1, 0, 1}; int it6 = 0; cw6[0] = -1.0;
@@ -332,6 +360,20 @@ int main() {
     { V bo = {0, 0.1, NAN}, bt3 = {1, 2, 3}, bh3 = {0.1, 0.1, 0.1}, X3 = {1, 2, 3}, be = {0.5}, tt1 = {2}, ov(3); ++tried; refused += sc_breslow_cumhaz(3, bt3.data(), bh3.data(), 3, 1, X3.data(), bo.data(), be.data(), 1, tt1.data(), ov.data()) != 0; }
     { int k; ++tried; refused += sc_which_extreme(-1, x.data(), 0, &k) != 0; }
     V t = {2, 1}; ++tried; refused += sc_step_at(2, t.data(), x.data(), 1, x.data(), 0, o.data()) != 0;
+    { // target populations of the treatment weights
+      const int n6 = 6; V P2 = {0.6, 0.4, 0.3, 0.7, 0.5, 0.5, 0.2, 0.8, 0.7, 0.3, 0.4, 0.6}, X2 = {1, 0.1, 1, 0.9, 1, 0.4, 1, 1.2, 1, 0.3, 1, 0.7}, w6(6), h6(6), t6 = {1, 2, 3, 1, 2, 3}, u6 = {2}, r2(2), q2(2), d1(1), l1(1), c4(8);
+      I a6 = {0, 1, 0, 1, 0, 1}, s6 = {1, 0, 1, 1, 0, 1}, one(6, 0), c6 = {0, 0, 1, 1, -1, 2};
+      auto fit = [&](int cause, int target, int focal, const int* arm, const int* cluster) { return sc_balanced_cif(n6, 2, 2, X2.data(), P2.data(), arm, t6.data(), s6.data(), nullptr, cause, target,
+        focal, w6.data(), nullptr, cluster, 1, u6.data(), r2.data(), q2.data(), d1.data(), l1.data()); };
+      tally(sc_balancing_weights(n6, 2, P2.data(), a6.data(), 2, 0, 0, w6.data(), h6.data(), nullptr)); tally(fit(1, 2, 0, a6.data(), nullptr));
+      tried += 10;
+      refused += fit(0, 0, 0, a6.data(), nullptr) != 0; refused += fit(1, 1, -1, a6.data(), nullptr) != 0; refused += fit(1, 0, 0, a6.data(), c6.data()) != 0; refused += fit(1, 0, 0, one.data(), nullptr) != 0;
+      refused += sc_balancing_weights(n6, 2, P2.data(), a6.data(), 4, 0, 0, w6.data(), h6.data(), nullptr) != 0;
+      refused += sc_balancing_weights(n6, 2, P2.data(), a6.data(), 1, 2, 0, w6.data(), h6.data(), nullptr) != 0;
+      refused += sc_balancing_weights(n6, 2, P2.data(), a6.data(), 2, 0, 0.1, w6.data(), h6.data(), nullptr) != 0;
+      refused += sc_group_histogram(n6, t6.data(), a6.data(), 2, nullptr, 2, 2, 4, c4.data()) != 0;
+      refused += sc_group_histogram(n6, t6.data(), a6.data(), 1, nullptr, 0, 2, 4, c4.data()) != 0;
+      refused += sc_group_histogram(n6, t6.data(), a6.data(), 2, nullptr, 0, 2, 0, c4.data()) != 0; }
     I bad = {0, 5, 1}; V P(9, 1.0 / 3); ++tried; refused += sc_ipw_weights(3, 3, P.data(), bad.data(), 0, o.data(), nullptr) != 0;
     ++tried; refused += sc_te_basis(9, 1, x.data(), 1, 1, 0, nullptr, 0, nullptr, 0, 1, o.data()) != 0;
     V kb = {1.0, 1.0}, kk(2); V kx = {1.0, 1.0, 1.0};

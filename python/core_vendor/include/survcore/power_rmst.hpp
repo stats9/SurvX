@@ -116,7 +116,7 @@ inline bool rmst_estimate(int estimator, const std::vector<double>& time, const 
   if (nt == 1) {                                        // one horizon: par_rmst and delta_se, as predict(type = "rmst")
     auto q = [&](const std::vector<double>& th) { return par_rmst(sp, th, nullptr, taus[0]); };
     mu[0] = q(r.beta);
-    se[0] = delta_se(q, r.beta, r.var.a);
+    se[0] = delta_se(q, r.beta, VarRoot(P, r.var.a.data()));
     return std::isfinite(mu[0]) && std::isfinite(se[0]);
   }
   // several horizons: one integration pass over the sorted horizons and one central-difference gradient for all of them
@@ -131,19 +131,21 @@ inline bool rmst_estimate(int estimator, const std::vector<double>& time, const 
     par_rmst_at(sp, th, nullptr, static_cast<int>(nt), sorted.data(), tmax, part.data());
     for (std::size_t k = 0; k < nt; ++k) v[ord[k]] = part[k];
   };
-  std::vector<double> th = r.beta, up(nt), dn(nt), G(P * nt);
+  const std::vector<double>& th = r.beta;
+  std::vector<double> moved(P), up(nt), dn(nt), v(nt, 0.0);
   all(th, mu);
-  for (std::size_t j = 0; j < P; ++j) {
-    const double h = 1e-5 * std::fmax(1.0, std::fabs(th[j])), keep = th[j];
-    th[j] = keep + h; all(th, up.data());
-    th[j] = keep - h; all(th, dn.data());
-    th[j] = keep;
-    for (std::size_t k = 0; k < nt; ++k) G[k * P + j] = (up[k] - dn[k]) / (2.0 * h);
+  const VarRoot root(P, r.var.a.data());
+  if (!root.ok) return false;
+  for (std::size_t m = 0; m < root.rank(); ++m) {
+    const double* d = root.dir(m);
+    for (std::size_t j = 0; j < P; ++j) moved[j] = th[j] + kDeltaStep * d[j];
+    all(moved, up.data());
+    for (std::size_t j = 0; j < P; ++j) moved[j] = th[j] - kDeltaStep * d[j];
+    all(moved, dn.data());
+    for (std::size_t k = 0; k < nt; ++k) { const double g = (up[k] - dn[k]) / (2.0 * kDeltaStep); v[k] += g * g; }
   }
   for (std::size_t k = 0; k < nt; ++k) {
-    double v = 0.0;
-    for (std::size_t a = 0; a < P; ++a) for (std::size_t b = 0; b < P; ++b) v += G[k * P + a] * r.var.a[a * P + b] * G[k * P + b];
-    se[k] = v >= 0.0 ? std::sqrt(v) : std::numeric_limits<double>::quiet_NaN();
+    se[k] = std::sqrt(v[k]);
     if (!std::isfinite(mu[k]) || !std::isfinite(se[k])) return false;
   }
   return true;
@@ -234,7 +236,7 @@ inline int power_rmst(const PowerRmstDesign& d, const double* taus, std::size_t 
   std::size_t good = 0;
   for (std::size_t r = 0; r < R; ++r) good += ok[r] ? 1 : 0;
   if (!good) return -4;
-  const double zc = qnorm_p(1.0 - d.alpha / static_cast<double>(d.sides));
+  const double zc = qnorm_up(d.alpha / static_cast<double>(d.sides));
   const double rr = d.ratio;
   for (std::size_t k = 0; k < nt; ++k) {
     double* o = out + k * 15;

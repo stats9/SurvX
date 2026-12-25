@@ -348,3 +348,9 @@ test_that("type = \"rmst\": Royston & Parmar (2013) design, closed forms, simula
   expect_error(sz(rng = "core", seed = NULL), "needs a whole number as seed")
   expect_error(sz(hr = c(1, 1), hr_times = c(0, 1)), "same restricted mean survival time")
 })
+
+test_that("simulated trials have the stated share of subjects in the experimental group", {
+  # 3 of 8 subjects with ratio = 3 / 5, although 8 * (0.6 / 1.6) is below 3 in binary arithmetic
+  s <- power_surv(n = 80, hr = 0.5, ratio = 0.6, followup = 2, survival = 0.4, method = "simulation", nsim = 50, seed = 1, rng = "core")@result
+  expect_equal(c(s$n_control, s$n_experimental), c(50, 30))
+})

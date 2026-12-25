@@ -1,0 +1,11 @@
+"hr","rule","reject","mcse"
+1,"no look",0.025,0.00110397010829098
+1,"look, 1.96 both times",0.04055,0.00139473469699438
+1,"look, planned boundaries",0.02515,0.0011071918871632
+1,"look, 1.96 both times, enlarged",0.04525,0.00146973530780205
+1,"look, planned boundaries, enlarged, combination test",0.02525,0.0011093339781148
+0.75,"no look",0.5808,0.00697812811576285
+0.75,"look, 1.96 both times",0.6152,0.00688082785716951
+0.75,"look, planned boundaries",0.5792,0.00698179575753975
+0.75,"look, 1.96 both times, enlarged",0.7926,0.00573385106189549
+0.75,"look, planned boundaries, enlarged, combination test",0.7398,0.00620477171215831

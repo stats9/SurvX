@@ -47,7 +47,7 @@ of the subjects; the most accurate choice with delayed entry in small samples (n
 300; see Validation), at the cost of \code{B} refits. \code{"analytic"}: the exact infinitesimal jackknife of the
 case weights (Zhang, Zhang and Fine 2011; Bellach et al. 2020), which includes the estimation of the
 censoring, entry and all-cause distributions; with delayed entry it replaces the bootstrap at the cost of
-one pass over the expanded rows; without delayed entry it equals \code{"robust"}. \code{"model"}: the
+about one further iteration of the fit; without delayed entry it equals \code{"robust"}. \code{"model"}: the
 inverse information of the weighted partial likelihood, kept for comparison; not valid for inference
 in general. The robust and model-based variances are always stored in the fit.}
 
@@ -76,7 +76,9 @@ the same as repeated rows; a zero weight is the same as removing the row.}
 
 \item{censoring_strata}{a one-sided formula, for example \code{~ site} or \code{~ strata(site, sex)},
 that defines the groups in which the censoring distribution (and, with delayed entry, the entry
-distribution) are estimated. Default: the model \code{strata()} (or one pooled group).}
+distribution) are estimated. Default: the model \code{strata()} (or one pooled group). After the last observation of a
+group its censoring distribution is unknown, and its subjects with a competing event leave the risk set, also with \code{censoring}
+(as in \code{cmprsk::crr(cengroup = )}).}
 
 \item{entry_weights}{\code{"zhang"} (default) or \code{"geskus"}: the weights of subjects with a competing
 event under delayed entry (Zhang, Zhang and Fine 2011; Geskus 2011). They are equal without tied
@@ -228,16 +230,17 @@ incidence was 24\% with and 31\% without treatment for a 60-year-old patient."}
 Without delayed entry and without any of these, \code{fg()} uses the fast forward-backward scan and the
 robust variance of Fine and Gray (1999) that includes the estimation of the censoring distribution.
 With delayed entry, \code{weights}, \code{strata()}, \code{cluster()}, \code{offset()} or
-\code{censoring_strata} the model is fitted by the unified estimator: the Fine-Gray data are expanded
+\code{censoring_strata} the model is fitted by the unified estimator: a weighted Cox model
 (subjects with a competing event stay in the risk set with weights from the censoring distribution \eqn{G},
 the entry distribution \eqn{H} and, for \code{"zhang"}, the all-cause survival, each estimated within
-its censoring group and with the case weights) and a weighted Cox model is fitted, stratified by the model
-strata, with the offset added to the linear predictor. Without delayed entry the same model is fitted by the
-forward-backward scan (no expanded data) and the robust variance is the Fine-Gray sandwich with the correction for the
+its censoring group and with the case weights), stratified by the model
+strata, with the offset added to the linear predictor. The data are not expanded: the weights are products of a function of time and of
+the subject, and the sums over the risk sets are running sums, so that the cost grows with \eqn{n \log n}, with delayed entry too.
+Without delayed entry the robust variance is the Fine-Gray sandwich with the correction for the
 estimated censoring distribution of each group, summed over clusters (checked against the numerical infinitesimal
-jackknife of the case weights in the tests). With delayed entry the standard errors are the sandwich of Lin and
+jackknife of the case weights in the tests). With delayed entry \code{variance = "robust"} is the sandwich of Lin and
 Wei (1989) summed over clusters (subjects when there is no \code{cluster()}), \emph{treating the estimated
-weights as known}; they can be too small, so use \code{variance = "bootstrap"} when it matters (the
+weights as known}; it can be too small, so the default there is \code{"analytic"}, with \code{"bootstrap"} for small samples (the
 bootstrap resamples whole clusters). The baseline of \code{predict()} is the one of x = 0 and offset 0 in
 each stratum; the variables of the offset (and of the strata) must be in \code{newdata}. Weights, strata,
 clusters and the censoring groups are extensions of the published methods, checked against
@@ -281,8 +284,14 @@ included, is repeated (\code{B}, \code{seed}). \code{cluster()} is refused with 
 \section{Messages and common problems}{
 
 \describe{
+  \item{\code{the Cox model for the censoring time cannot be estimated}}{the data have too few censored subjects for
+    the covariates of \code{censoring}, or a covariate separates them: use fewer covariates. Without any censored
+    subject the weights are 1 and no model is fitted.}
   \item{\code{WARNING: the fit did NOT converge}}{usually a covariate with no events of the cause
     in one of its levels (separation) or collinear covariates.}
+  \item{\code{a linear combination of the other covariates and strata}}{a covariate that is constant within
+    the strata (or equal to a stratum indicator) has no effect that can be estimated next to the baseline hazard of every
+    stratum; the whole model is refused. Remove the covariate, or the \code{strata()} term.}
   \item{\code{no events of the requested type}}{\code{cause} does not occur in the data; check the
     codes with \code{table(status)}.}
 }

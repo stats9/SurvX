@@ -27,7 +27,8 @@
 #'   \code{entry} (exclusive) to \code{time}.
 #' @param t1,t2 The interval of integration. The defaults (\code{NULL}) are \code{t1 = 0} (with \code{entry}: the
 #'   larger of the two smallest entry times) and \code{t2} = the smaller of the two largest observed times. An
-#'   error is given when, in one group, nobody is under observation at some point of \eqn{[t_1, t_2)}.
+#'   error is given when, in one group, nobody is under observation at some point of \eqn{[t_1, t_2)}. \code{t1} must be earlier than the
+#'   last observed time and \code{t2} later than \code{t1}.
 #' @param B Number of bootstrap replications; the p-value is \eqn{(1 + \#\{T^* \ge T\})/(B + 1)}{(1 + #{T* >= T})/(B + 1)}.
 #'   With \code{B = 0} only the statistic is computed.
 #' @param multiplier Distribution of the bootstrap multipliers (mean 0, variance 1):
@@ -109,6 +110,8 @@ area_test <- function(time, status, group, cause = 1L, entry = NULL, t1 = NULL, 
   .sx_check_args()
   multiplier <- match.arg(multiplier)
   given <- !is.null(seed)
+  .sx_check_vectors(time = time, status = status, group = group, entry = entry)
+  if (!is.numeric(time)) stop("time must be numbers, one per subject", call. = FALSE)
   n <- length(time)
   if (length(status) != n || length(group) != n) stop("time, status and group must have the same length", call. = FALSE)
   if (!is.null(entry) && length(entry) != n) stop("entry must have the same length as time", call. = FALSE)
@@ -120,8 +123,10 @@ area_test <- function(time, status, group, cause = 1L, entry = NULL, t1 = NULL, 
     stop("B must be a whole number >= 0", call. = FALSE)
   for (a in c("t1", "t2")) {
     v <- get(a)
-    if (!is.null(v) && (length(v) != 1L || !is.numeric(v) || !is.finite(v))) stop(a, " must be NULL or a single finite number", call. = FALSE)
+    if (!is.null(v) && (length(v) != 1L || !is.numeric(v) || !is.finite(v) || v < 0)) stop(a, " must be NULL or a single finite, non-negative time", call. = FALSE)
   }
+  if (!is.null(t1) && t1 >= .sx_reduce("max", as.double(time))) stop("t1 must be earlier than the last observed time", call. = FALSE)
+  if (!is.null(t2) && t2 <= (if (is.null(t1)) 0 else t1)) stop("t2 must be later than t1, the start of the interval", call. = FALSE)
   if (isTRUE(timefix)) time <- .timefix_vec(time)
   g <- droplevels(as.factor(group))
   if (nlevels(g) != 2L) stop("exactly two groups are needed", call. = FALSE)

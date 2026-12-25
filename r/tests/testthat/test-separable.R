@@ -138,6 +138,42 @@ test_that("identities: total = direct + indirect; weights = repeated subjects; i
   expect_true(all(c("A:k") %in% names(ft@coefficients$y)))
 })
 
+test_that("a treatment given as text or factor, decimal grids, '.', and functions without a meaning here", {
+  d <- sep_data(300, seed = 3); f <- Event(time, status) ~ L1 + A:k; at <- function(x) x@estimates$risk
+  a <- separable_effects(f, d, "A", breaks = 0:12, method = "all", B = 0)
+  d$A <- ifelse(d$A == 1, "new", "Control")
+  expect_equal(at(separable_effects(f, d, "A", breaks = 0:12, method = "all", B = 0)), at(a), tolerance = 1e-12)
+  d$A <- factor(d$A, levels = c("Control", "new"))
+  expect_equal(at(separable_effects(f, d, "A", breaks = 0:12, method = "all", B = 0)), at(a), tolerance = 1e-12)
+  # recorded times and end points are the results of different operations: 0.3 and the fourth of seq(0, 1.2, 0.1) differ in the last digit
+  e <- d; e$time <- e$time / 10
+  x <- separable_effects(f, e, "A", breaks = seq(0, 1.2, 0.1), times = c(0.3, 0.7), method = "all", B = 0)
+  expect_equal(at(x), at(a), tolerance = 1e-12); expect_length(x@times, 2L)
+  one <- d[c("time", "status", "A", "L1")]
+  expect_equal(at(separable_effects(Event(time, status) ~ ., one, "A", breaks = 0:12, B = 0)), at(separable_effects(Event(time, status) ~ L1, d, "A", breaks = 0:12, B = 0)), tolerance = 1e-12)
+  g <- function(f, ...) separable_effects(f, d, "A", breaks = 0:12, B = 0, ...)
+  for (s in c("strata(L2)", "cluster(L2)", "frailty(L2)", "tt(L1)")) expect_error(g(stats::as.formula(paste("Event(time, status) ~ L1 +", s))), "is not supported in formula of separable_effects")
+  expect_error(g(Event(time, status) ~ L1, censoring = ~ offset(L1), method = "ipw_d"), "offset\\(\\) is not supported"); expect_error(g(Event(time, status) ~ L1, time_terms = ~ offset(k)), "offset")
+  expect_error(g(Event(time, status) ~ L1, ps_formula = A ~ k, method = "ipw_d"), "interval index"); expect_error(g(Event(time, status) ~ L1, weights = rep(0, 300)), "above 0")
+  expect_error(separable_effects(Event(time, status) ~ L1, d, "A", breaks = c(0, 6, 12), B = 0), "at least 4 such intervals")
+  expect_length(at(separable_effects(Event(time, status) ~ L1, d, "A", breaks = c(0, 12), time_terms = ~ 1, B = 0)), 4L)
+})
+
+test_that("an arm without an event of one kind", {
+  d <- sep_data(300, seed = 3); f <- Event(time, status) ~ L1; g <- function(d, m) separable_effects(f, d, "A", breaks = 0:12, method = m, B = 0)
+  n <- d; n$status[n$A == 1 & n$status == 2L] <- 0L
+  expect_warning(x <- g(n, "gformula"), "no subject with A = 1 has the competing event"); expect_true(all(is.finite(x@estimates$risk)))
+  y <- d; y$status[y$A == 1 & y$status == 1L] <- 0L
+  expect_warning(g(y, "ipw_d"), "has the event of interest"); expect_error(g(y, "ipw_y"), "weights the events of the arm a_D"); expect_error(g(y, "all"), "a_D")
+})
+
+test_that("the figure: bands, one method, refused methods", {
+  skip_if_not_installed("ggplot2")
+  x <- separable_effects(Event(time, status) ~ L1, sep_data(300, seed = 3), "A", breaks = 0:12, method = "all", B = 20, seed = 1); grDevices::pdf(NULL); on.exit(grDevices::dev.off())
+  expect_silent(plot(x)); expect_silent(plot(x, method = "ipw_d", interval = FALSE)); expect_error(plot(x, method = "ipw"), "must be one or several of the methods")
+  expect_length(ggplot2::autoplot(x)$layers, 2L); expect_length(ggplot2::autoplot(x, interval = FALSE)$layers, 1L); expect_error(ggplot2::autoplot(x, method = "ipw"), "must be one or several")
+})
+
 test_that("bootstrap: reproducible, core generator leaves R's alone, intervals contain the estimate", {
   d <- sep_data(250, seed = 9)
   a <- separable_effects(Event(time, status) ~ L1, d, "A", breaks = 0:12, B = 30, seed = 5)

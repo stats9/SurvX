@@ -55,11 +55,10 @@
   r <- .C("SX_cif_interval", as.integer(n), as.double(Fv), rep_len(as.double(se), n), as.double(zq),
           lower = double(n), upper = double(n), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "confidence interval")
-  lower <- upper <- Fv                                    # keeps dim and names
-  storage.mode(lower) <- storage.mode(upper) <- "double"
-  lo <- r$lower; up <- r$upper
-  lo[is.nan(lo)] <- NA_real_; up[is.nan(up)] <- NA_real_          # (no ifelse: this runs on every curve)
-  lower[] <- lo; upper[] <- up
+  lower <- r$lower; upper <- r$upper
+  if (anyNA(lower)) lower[is.nan(lower)] <- NA_real_
+  if (anyNA(upper)) upper[is.nan(upper)] <- NA_real_              # (no ifelse: this runs on every curve)
+  attributes(lower) <- attributes(upper) <- attributes(Fv)        # dim and names
   list(lower = lower, upper = upper)
 }
 
@@ -213,6 +212,17 @@
 
 # survival (type "survival") or cumulative incidence ("cif") from a cumulative baseline H: a vector
 # of one value per time, or a rows x times matrix (one baseline per row)
+# The rows X of a fit and new rows Xn as they enter a prediction exp(x'b) H0. betas: one coefficient vector, or a list with one per cause. Where the
+# covariates lie far from 0 (a calendar year, say) both are measured from the means of X, because the baseline at x = 0 is then below the smallest number.
+.sx_centred <- function(X, betas, Xn = X[0L, , drop = FALSE]) {
+  if (!is.list(betas)) betas <- list(betas)
+  r <- .C("SX_center_covariates", nrow(X), ncol(X), .rm(X), length(betas), as.double(unlist(betas)), nrow(Xn), .rm(Xn), X = double(length(X)), Xn = double(length(Xn)),
+          shifted = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  .sx_rc(r$rc, "covariates of the prediction")
+  if (r$shifted) { X[] <- .matrix_rm(r$X, nrow(X), ncol(X)); Xn[] <- .matrix_rm(r$Xn, nrow(Xn), ncol(Xn)) }
+  list(X = X, Xn = Xn)
+}
+
 .sx_ph_predict <- function(X, beta, H, type = c("survival", "cif"), offset = NULL) {
   type <- match.arg(type); X <- as.matrix(X); nr <- nrow(X)
   byrow <- is.matrix(H); nt <- if (byrow) ncol(H) else length(H)
@@ -297,7 +307,11 @@
 .sx_pretty <- function(from, to, n = 5L) .sx_grid(2L, from, to, n = n)
 
 # 1 - (1 - level) / 2, the upper probability of a two-sided interval
-.sx_upper_prob <- function(level) .sx_ew("complement", .sx_ew("div", .sx_ew("complement", level), 2))
+# every interval passes here: a level outside (0, 1) has no quantile
+.sx_upper_prob <- function(level) {
+  if (!is.numeric(level) || !length(level) || !all(is.finite(level) & level > 0 & level < 1)) stop("level must be a number between 0 and 1", call. = FALSE)
+  .sx_ew("complement", .sx_ew("div", .sx_ew("complement", level), 2))
+}
 
 # hazard increments (rows x grid times tj) from a baseline data frame (time, cumhaz, stratum):
 # dH0 exp(LP), LP a vector (one value per row) or a rows x times matrix
@@ -319,12 +333,12 @@
 
 # stop with a clear message when covariates are constant or linear combinations of the others (C++
 # core: QR with column pivoting, tolerance 1e-7 as lm()); skip: columns not checked (tt() columns)
-.sx_check_collinear <- function(X, what = "covariates", skip = integer(0)) {
+.sx_check_collinear <- function(X, what = "covariates", skip = integer(0), strata = NULL) {
   keep <- setdiff(seq_len(ncol(X)), skip)
   if (length(keep) < 1L || nrow(X) < 1L) return(invisible())
   Xk <- X[, keep, drop = FALSE]
   if (any(!is.finite(Xk))) return(invisible())
-  r <- .C("SX_collinear", nrow(Xk), ncol(Xk), .rm(Xk), 1e-7, out = integer(ncol(Xk)), ndep = integer(1), rc = integer(1),
+  r <- .C("SX_collinear", nrow(Xk), ncol(Xk), .rm(Xk), as.integer(strata), if (is.null(strata)) 0L else max(strata) + 1L, 1e-7, out = integer(ncol(Xk)), ndep = integer(1), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "collinearity check")
   if (!r$ndep) return(invisible())

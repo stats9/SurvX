@@ -32,6 +32,7 @@ struct FitResult {
   int iterations = 0;
   int flags = FIT_OK;
   bool converged = false;
+  bool given_up = false;   // a search from another start that ended early (par_newton() with `known`)
 };
 
 // Newton-Raphson with step halving when the log-likelihood decreases, as survival's Cox fit
@@ -77,6 +78,28 @@ FitResult newton_fit(const Model& m, std::vector<double> beta, int max_iter,
   if (cholesky(L)) r.var = chol_inverse(L);
   else r.flags |= FIT_INFO_NOT_PD;
   return r;
+}
+
+// Monotone likelihood (Heinze & Schemper 2001, Biometrics 57:114-119, Summary and sec. 1): the
+// log-likelihood converges while a coefficient keeps moving towards infinity.
+// Flag when the last Newton step still moved the linear predictor by more than
+// 0.05 per covariate standard deviation, or when the fitted effect is absurdly large.
+// The two thresholds are a detection rule of this package, not taken from that paper; the remedy
+// of the paper (Firth's penalised partial likelihood, sec. 2) is not implemented: the fit is flagged.
+inline void flag_monotone(FitResult& r, int n, int p, const double* X, int first = 0) {   // first: position of the covariates in beta
+  for (int j = 0; j < p; ++j) {
+    double m = 0, s = 0;
+    for (int i = 0; i < n; ++i) m += X[static_cast<std::size_t>(i) * p + j];
+    m /= n;
+    for (int i = 0; i < n; ++i) { const double d = X[static_cast<std::size_t>(i) * p + j] - m; s += d * d; }
+    s = std::sqrt(s / n);
+    const double last = r.last_step.empty() ? 0.0 : std::fabs(r.last_step[first + j]);
+    if (last * s > 0.05 || std::fabs(r.beta[first + j]) * 2.0 * s > 30.0) r.flags |= FIT_POSSIBLE_MONOTONE;
+  }
+  // parametric models: the intercept or a shape parameter that still moves by more than 0.05 at convergence (its standard error is then
+  // above 100: the likelihood is flat in that direction or has its supremum at infinity)
+  for (std::size_t j = 0; first > 0 && j < r.last_step.size(); ++j)
+    if ((j < static_cast<std::size_t>(first) || j >= static_cast<std::size_t>(first + p)) && std::fabs(r.last_step[j]) > 0.05) r.flags |= FIT_POSSIBLE_MONOTONE;
 }
 
 }  // namespace survcore

@@ -33,6 +33,18 @@ test_that("influence of the baseline and coefficients equals the numerical infin
   }
 })
 
+test_that("a stratum without events of the cause has incidence and standard error zero", {
+  d <- coh_data(120, 5); d$status[d$s == 2 & d$status == 1L] <- 0L
+  f1 <- fg(Event(time, status) ~ x + strata(s), d); f2 <- fg(Event(time, status) ~ x + strata(s), d, cause = 2)
+  nd <- data.frame(x = c(0.3, 0.3), s = 1:2)
+  p <- predict(f1, nd, c(2, 6), se = TRUE)
+  expect_equal(p$cif, predict(f1, nd, c(2, 6)))
+  expect_true(all(p$cif[1, ] > 0 & p$se[1, ] > 0))
+  expect_true(all(p$cif[2, ] == 0 & p$se[2, ] == 0))
+  e <- as.data.frame(cif_coherent(f1, f2, newdata = nd, times = c(2, 6), B = 100, seed = 1, rng = "core"))
+  expect_true(all(e$cif[e$cause == 1 & e$subject == 2] == 0) && all(e$cif[e$cause == 2] > 0))
+})
+
 test_that("the coherent curves are min(F, c), add up to at most one and leave coherent subjects unchanged", {
   d <- coh_data()
   f1 <- fg(Event(time, status) ~ x, d, cause = 1); f2 <- fg(Event(time, status) ~ x + z, d, cause = 2)
@@ -169,4 +181,10 @@ test_that("cif_coherent refuses the models that give no curve, and intervals unl
   expect_error(cif_coherent(f1, "2" = cox(Event(time, ev) ~ x + frailty(id), d), newdata = nd, times = 4), "model of the survival function")
   expect_error(cif_coherent(f1, "2" = parsurv(Event(time, ev) ~ x, d, baseline = "weibull"), newdata = nd, times = 4), "takes models of cumulative incidences")
   expect_error(cif_coherent(f1, "2" = directcif(Event(time, status) ~ x, d, cause = 2), newdata = nd, times = 4, interval = TRUE), "only when every model is an fg")
+})
+
+test_that("gamma is checked also when no intervals are computed", {
+  d <- sim_cr(100, seed = 3)
+  m <- csc(Event(time, status) ~ x, d)
+  expect_error(cif_coherent(m, newdata = d[1:2, ], times = 1, gamma = 2.5), "gamma must be a number between 0 and 1")
 })

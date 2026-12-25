@@ -42,10 +42,10 @@ void SX_rmtl(int* n, int* has_e, double* entry, double* time, int* cause, int* K
   *rc = sc_rmtl(*n, *has_e ? entry : nullptr, time, cause, *K, *k, *vtype, *nt, tau, mean, se, cov);
 }
 void SX_aiptw_cif(int* n, int* K, int* nt, int* ng, double* grid, double* tau, double* time, int* status, int* cause, int* arm, double* e,
-                  double* Fobs, double* Sobs, double* Gobs, double* Fa, int* has_dl, double* dLam, int* augment, int* s_left, int* has_cw, double* cw, double* psi, double* se, double* diff, double* diff_se,
-                  double* ratio, double* lratio_se, int* rc) {
-  *rc = sc_aiptw_cif(*n, *K, *nt, *ng, grid, tau, time, status, *cause, arm, e, Fobs, Sobs, Gobs, Fa, *has_dl ? dLam : nullptr, *augment, *s_left, *has_cw ? cw : nullptr, psi, se, diff, diff_se,
-                     ratio, lratio_se);
+                  double* Fobs, double* Sobs, double* Gobs, double* Fa, int* has_dl, double* dLam, int* augment, int* s_left, int* has_cw, double* cw, int* p, double* X, double* P, int* target,
+                  int* focal, double* w, int* has_cluster, int* cluster, double* psi, double* se, double* diff, double* diff_se, double* ratio, double* lratio_se, int* rc) {
+  *rc = sc_aiptw_cif(*n, *K, *nt, *ng, grid, tau, time, status, *cause, arm, e, Fobs, Sobs, Gobs, Fa, *has_dl ? dLam : nullptr, *augment, *s_left, *has_cw ? cw : nullptr, *p,
+                     *p > 0 ? X : nullptr, P, *target, *focal, w, *has_cluster ? cluster : nullptr, psi, se, diff, diff_se, ratio, lratio_se);
 }
 void SX_mvn_maxabs(int* p, double* corr, int* B, double* seed, double* level, double* observed, double* crit, double* p_value, int* rc, int* use_r) {
   RStream rs(*use_r != 0);
@@ -60,10 +60,17 @@ void SX_cox2(int* n, int* p, int* has_entry, double* entry, double* time, int* s
                      *has_o ? offset : nullptr, *ties, *max_iter, *tol, beta, var, &f);
   put(f, info_d, info_i);
 }
-void SX_coxph_tv_batch(int* n, int* p, int* has_entry, double* entry, double* time, int* status, int* has_strata, int* strata, double* X, int* has_w, double* weights, int* has_o, double* offset, int* ties, int* max_iter, double* tol, int* nb, double* B, int* nfit, int* start, int* src, int* bcol, int* threads, double* loglik, int* converged, int* rc) {
-  *rc = sc_coxph_tv_batch(*n, *p, *has_entry ? entry : nullptr, time, status, *has_strata ? strata : nullptr, X,
-                          *has_w ? weights : nullptr, *has_o ? offset : nullptr, *ties, *max_iter, *tol, *nb, B, *nfit, start, src,
-                          bcol, *threads, loglik, converged);
+void SX_coxph_tv_batch(int* n, int* p, int* has_entry, double* entry, double* time, int* status, int* has_strata, int* strata, double* X, int* has_w, double* weights, int* has_o, double* offset, int* ties, int* max_iter, double* tol, int* m, double* et, int* nb, double* B, int* nfit, int* start, int* src, int* bcol, int* threads, double* loglik, int* converged, double* beta, double* var, int* rc) {
+  *rc = sc_coxph_tv_batch(*n, *p, *has_entry ? entry : nullptr, time, status, *has_strata ? strata : nullptr, X, *has_w ? weights : nullptr, *has_o ? offset : nullptr, *ties, 
+                          *max_iter, *tol, *m, et, *nb, B, *nfit, start, src, bcol, *threads, loglik, converged, beta, var);
+}
+void SX_coxph_tv_score(int* n, int* p, int* has_entry, double* entry, double* time, int* status, int* has_strata, int* strata, double* X, int* has_w, double* weights, int* has_o, double* offset, int* ties, int* m, double* et, int* nb, double* B, int* q, int* src, int* bcol, double* beta, double* U, int* rc) {
+  *rc = sc_coxph_tv_score(*n, *p, *has_entry ? entry : nullptr, time, status, *has_strata ? strata : nullptr, X, *has_w ? weights : nullptr, *has_o ? offset : nullptr, *ties, 
+                          *m, et, *nb, B, *q, src, bcol, beta, U);
+}
+void SX_coxph_tv_baseline(int* n, int* p, int* has_entry, double* entry, double* time, int* status, int* has_strata, int* strata, double* X, int* has_w, double* weights, int* has_o, double* offset, int* ties, int* m, double* et, int* nb, double* B, int* q, int* src, int* bcol, double* beta, double* out_time, double* out_cumhaz, int* out_strata, int* nout, int* rc) {
+  *rc = sc_coxph_tv_baseline(*n, *p, *has_entry ? entry : nullptr, time, status, *has_strata ? strata : nullptr, X, *has_w ? weights : nullptr, *has_o ? offset : nullptr, *ties, 
+                          *m, et, *nb, B, *q, src, bcol, beta, out_time, out_cumhaz, out_strata, nout);
 }
 void SX_cox2_baseline(int* n, int* p, int* has_entry, double* entry, double* time, int* status, int* has_strata, int* strata, double* X, int* has_w, double* weights, int* has_o, double* offset, int* ties, double* beta, double* out_time, double* out_cumhaz, int* out_strata, int* m, int* rc) {
   *rc = sc_coxph_ext_baseline(*n, *p, *has_entry ? entry : nullptr, time, status, *has_strata ? strata : nullptr, X, *has_w ? weights : nullptr,
@@ -402,6 +409,17 @@ void SX_event_counts(int* n, double* time, int* status, int* k, int* has_entry, 
 void SX_mlogit(int* n, int* p, double* X, int* a, int* K, double* P, int* iterations, int* has_cw, double* cw, int* rc) {
   *rc = sc_mlogit(*n, *p, X, a, *K, P, iterations, *has_cw ? cw : nullptr);
 }
+void SX_balancing_weights(int* n, int* K, double* P, int* a, int* target, int* focal, double* trim, double* w, double* h, int* has_cw, double* cw, int* rc) {
+  *rc = sc_balancing_weights(*n, *K, P, a, *target, *focal, *trim, w, h, *has_cw ? cw : nullptr);
+}
+void SX_balanced_cif(int* n, int* p, int* K, double* X, double* P, int* arm, double* time, int* status, int* has_entry, double* entry, int* cause, int* target, int* focal,
+                     double* w, int* has_cw, double* cw, int* has_cluster, int* cluster, int* nt, double* tt, double* psi, double* se, double* diff_se, double* lratio_se, int* rc) {
+  *rc = sc_balanced_cif(*n, *p, *K, *p > 0 ? X : nullptr, P, arm, time, status, *has_entry ? entry : nullptr, *cause, *target, *focal, w, *has_cw ? cw : nullptr,
+                        *has_cluster ? cluster : nullptr, *nt, tt, psi, se, diff_se, lratio_se);
+}
+void SX_group_histogram(int* n, double* x, int* group, int* K, int* has_w, double* w, double* lo, double* hi, int* nb, double* count, int* rc) {
+  *rc = sc_group_histogram(*n, x, group, *K, *has_w ? w : nullptr, *lo, *hi, *nb, count);
+}
 void SX_ipw_weights(int* n, int* K, double* P, int* a, double* trim, double* w, int* has_cw, double* cw, int* rc) {
   *rc = sc_ipw_weights(*n, *K, P, a, *trim, w, *has_cw ? cw : nullptr);
 }
@@ -424,6 +442,12 @@ void SX_fg_baseline_influence(int* n, int* p, int* has_entry, double* entry, dou
                                  *cens_model ? Z_cens : nullptr, *p_trunc, *p_trunc ? Z_trunc : nullptr, *entry_weights,
                                  *has_cl ? cluster : nullptr, *n_cluster, *max_iter, *tol, m, beta, zref, q ? nullptr : out_time,
                                  out_stratum, out_cumhaz, infl_beta, infl_cumhaz, *threads);
+}
+void SX_fg_cif_se(int* n, int* p, int* has_entry, double* entry, double* time, int* status, int* cause, double* X, int* has_w, double* weights, int* has_o, double* offset, int* has_s, int* strata, int* has_g, int* group, int* cens_model, int* p_cens, double* Z_cens, int* p_trunc, double* Z_trunc, int* entry_weights, int* has_cl, int* cluster, int* n_cluster, int* max_iter, double* tol, int* n_new, double* Xnew, int* has_on, double* offset_new, int* has_sn, int* strata_new, int* nt, double* times, double* out_F, double* out_se, int* rc, int* threads) {
+  *rc = sc_fg_cif_se(*n, *p, *has_entry ? entry : nullptr, time, status, *cause, X, *has_w ? weights : nullptr, *has_o ? offset : nullptr,
+                     *has_s ? strata : nullptr, *has_g ? group : nullptr, *cens_model, *p_cens, *cens_model ? Z_cens : nullptr, *p_trunc,
+                     *p_trunc ? Z_trunc : nullptr, *entry_weights, *has_cl ? cluster : nullptr, *n_cluster, *max_iter, *tol, *n_new, Xnew,
+                     *has_on ? offset_new : nullptr, *has_sn ? strata_new : nullptr, *nt, times, out_F, out_se, *threads);
 }
 void SX_cif_grid(int* n_in, double* times_in, double* tau, int* ng, double* out, int* m, int* rc) {
   *rc = sc_cif_grid(*n_in, times_in, *tau, *ng, out, m);
@@ -634,6 +658,10 @@ void SX_ns_smooth(int* n, double* x, double* y, int* df, int* ng, double* grid, 
 }
 
 
+void SX_center_covariates(int* n, int* p, double* X, int* nb, double* betas, int* m, double* Xnew, double* out_X, double* out_new, int* shifted, int* rc) {
+  *rc = sc_center_covariates(*n, *p, X, *nb, betas, *m, Xnew, out_X, out_new, shifted);
+}
+void SX_limit_predictors(int* K, int* nr, double* lp, int* rc) { *rc = sc_limit_predictors(*K, *nr, lp); }
 void SX_subdist_cif(int* nr, int* p, double* X, int* has_o, double* offset, double* beta, int* nt, double* H, double* out, int* rc) {
   *rc = sc_subdist_cif(*nr, *p, X, *has_o ? offset : nullptr, beta, *nt, H, out);
 }
@@ -693,7 +721,8 @@ void SX_hazard_increments(int* nb, double* btime, double* bcum, int* bstr, int* 
 }
 
 
-void SX_collinear(int* n, int* p, double* X, double* tol, int* out, int* ndep, int* rc) { *rc = sc_collinear(*n, *p, X, *tol, out, ndep); }
+void SX_far_columns(int* n, int* p, double* X, int* is_far, int* rc) { *rc = sc_far_columns(*n, *p, X, is_far); }
+void SX_collinear(int* n, int* p, double* X, int* strata, int* S, double* tol, int* out, int* ndep, int* rc) { *rc = sc_collinear_strata(*n, *p, X, strata, *S, *tol, out, ndep); }
 
 }  // extern "C"
 
@@ -713,6 +742,9 @@ void SX_roc_simband(int* n, int* M, int* nt, double* aif, int* has_cl, int* cl, 
 void SX_roc_venkatraman(int* n1, int* y1, double* x1, int* n2, int* y2, double* x2, int* paired, int* exchange, int* B, double* stat, double* p, int* has_perm, double* perm, int* rc, int* use_r, double* seed) {
   RStream rs(*use_r != 0);
   *rc = sc_roc_venkatraman(*n1, y1, x1, *n2, y2, x2, *paired, *exchange, *B, u64(*seed), stat, p, *has_perm ? perm : nullptr);
+}
+void SX_roc_pairs(int* n, int* c, int* y, int* ncol, double* P, int* has_cw, double* cw, int* m, double* sens, double* spec, int* rc) {
+  *rc = sc_roc_pairs(*n, *c, y, *ncol, P, *has_cw ? cw : nullptr, m, sens, spec);
 }
 void SX_roc_multiclass(int* n, int* c, int* y, int* ncol, double* P, int* has_cw, double* cw, double* a, double* M, int* rc) {
   *rc = sc_roc_multiclass(*n, *c, y, *ncol, P, *has_cw ? cw : nullptr, a, M);
@@ -742,10 +774,10 @@ void SX_roc_binary(int* n, int* y, int* M, double* pred, int* has_cw, double* cw
   *rc = sc_roc_binary(*n, y, *M, pred, *has_cw ? cw : nullptr, *has_cl ? cl : nullptr, m, thr, sens, spec, auc, cov);
 }
 void SX_roc_id(int* n, int* has_entry, double* entry, double* time, int* cause, int* interest, int* M, double* pred, int* has_cw, double* cw, int* method, double* span, double* tau, int* nt, double* times, int* m, double* thr, double* sens, double* spec, double* auc, double* gamma, int* ne, double* etime, double* eauc, double* egamma, double* conc, int* rc) {
-  *rc = sc_roc_id(*n, *has_entry ? entry : nullptr, time, cause, *interest, *M, pred, *has_cw ? cw : nullptr, *method, *span, *tau, *nt, times, m, thr, sens, spec, auc, gamma, ne, etime, eauc, egamma, conc);
+  *rc = sc_roc_id(*n, *has_entry ? entry : nullptr, time, cause, *interest, *M, pred, *has_cw ? cw : nullptr, *method, *span, *tau, *nt, times, m, thr, sens, spec, auc, gamma, ne, etime, *ne < 0 ? nullptr : eauc, egamma, conc);   // ne < 0 on entry: no values at the event times
 }
 void SX_roc_static(int* n, double* time, int* status, int* M, double* pred, int* has_cw, double* cw, int* link, int* basis, int* degree, double* rho, double* trim, double* tau, int* nt, double* times, int* m, double* thr, double* sens, double* spec, double* auc, int* ne, double* etime, double* eauc, double* coef, double* base, int* rc) {
-  *rc = sc_roc_static(*n, time, status, *M, pred, *has_cw ? cw : nullptr, *link, *basis, *degree, *rho, *trim, *tau, *nt, times, m, thr, sens, spec, auc, ne, etime, eauc, coef, base);
+  *rc = sc_roc_static(*n, time, status, *M, pred, *has_cw ? cw : nullptr, *link, *basis, *degree, *rho, *trim, *tau, *nt, times, m, thr, sens, spec, auc, ne, etime, *ne < 0 ? nullptr : eauc, coef, base);
 }
 void SX_roc_contrast(int* M, double* auc, double* cov, double* z, double* ci, double* cmp, int* rc) {
   *rc = sc_roc_contrast(*M, auc, cov, *z, ci, cmp);
@@ -791,6 +823,9 @@ void SX_net_benefit(int* n, double* time, int* cause, int* interest, double* pre
 }
 void SX_pseudo_calibration(int* n, double* time, int* cause, int* interest, double* pred, double* t, double* bandwidth, double* observed, double* pseudo, double* out, int* ngrid, double* grid, double* grid_obs, int* rc) {
   *rc = sc_pseudo_calibration(*n, time, cause, *interest, pred, *t, *bandwidth, observed, pseudo, out, *ngrid, *ngrid > 0 ? grid : nullptr, *ngrid > 0 ? grid_obs : nullptr);
+}
+void SX_binary_calibration(int* n, int* y, double* pred, double* z, int* has_cw, double* cw, int* has_cl, int* cl, double* observed, double* out, int* ngrid, double* grid, double* grid_obs, int* rc) {
+  *rc = sc_binary_calibration(*n, y, pred, *z, *has_cw ? cw : nullptr, *has_cl ? cl : nullptr, observed, out, *ngrid, *ngrid > 0 ? grid : nullptr, *ngrid > 0 ? grid_obs : nullptr);
 }
 void SX_smooth_calibration(int* n, double* time, int* cause, int* interest, double* pred, double* t, double* observed, double* out, int* has_cw, double* cw, int* ngrid, double* grid, double* grid_obs, int* rc) {
   *rc = sc_smooth_calibration(*n, time, cause, *interest, pred, *t, observed, out, *has_cw ? cw : nullptr, *ngrid, *ngrid > 0 ? grid : nullptr, *ngrid > 0 ? grid_obs : nullptr);
@@ -862,6 +897,14 @@ void SX_sep_discrete(int* nrow, int* nsub, int* nk, int* sub, int* k, int* y, in
   *rc = sc_sep_discrete(*nrow, *nsub, *nk, sub, k, y, d, c, a, *py, Xy, Xy0, Xy1, *pd, Xd, Xd0, Xd1, *pc, *pc > 0 ? Xc : nullptr,
                         *pc > 0 ? Xc0 : nullptr, *pc > 0 ? Xc1 : nullptr, *pa, *pa > 0 ? Xa : nullptr, *has_w ? w : nullptr, *method, cif,
                         coef_y, coef_d, coef_c, coef_a, iterations, wmax, *has_t ? tsens : nullptr);
+}
+void SX_sep_boot(int* nrow, int* nsub, int* nk, int* sub, int* k, int* y, int* d, int* c, int* a, int* py, double* Xy, double* Xy0,
+                 double* Xy1, int* pd, double* Xd, double* Xd0, double* Xd1, int* pc, double* Xc, double* Xc0, double* Xc1, int* pa,
+                 double* Xa, int* has_w, double* w, int* method, int* has_t, double* tsens, double* sy, double* sd, double* sc, double* sa,
+                 int* nb, int* count, double* cif, int* rcs, int* rc) {
+  *rc = sc_sep_boot(*nrow, *nsub, *nk, sub, k, y, d, c, a, *py, Xy, Xy0, Xy1, *pd, Xd, Xd0, Xd1, *pc, *pc > 0 ? Xc : nullptr,
+                    *pc > 0 ? Xc0 : nullptr, *pc > 0 ? Xc1 : nullptr, *pa, *pa > 0 ? Xa : nullptr, *has_w ? w : nullptr, *method,
+                    *has_t ? tsens : nullptr, sy, sd, *pc > 0 ? sc : nullptr, *pa > 0 ? sa : nullptr, *nb, count, cif, rcs);
 }
 void SX_sep_cover(int* nr, int* id, double* start, double* stop, int* nsub, int* nb, double* breaks, int* row, int* rc) {
   *rc = sc_sep_cover(*nr, id, start, stop, *nsub, *nb, breaks, row);
@@ -1075,6 +1118,7 @@ void SX_rf_min_depth(int* ntree, int* tree_start, int* var, int* left, int* righ
 void SX_rf_partial(int* ntree, int* tree_start, int* var, int* left, int* right, int* coef_start, int* coef_n, int* level_start, int* has_coef_var, int* coef_var, double* cut, double* miss, double* gain, int* has_coef_val, double* coef_val, int* has_level_bits, int* level_bits, int* n, int* p, double* X, int* xtype, int* d, double* value, int* xvar, int* ngrid, double* xgrid, int* nthreads, double* out, int* has_ice, double* ice, int* rc) {
   *rc = sc_rf_partial(*ntree, tree_start, var, left, right, coef_start, coef_n, level_start, *has_coef_var ? coef_var : nullptr, cut, miss, gain, *has_coef_val ? coef_val : nullptr, *has_level_bits ? level_bits : nullptr, *n, *p, X, xtype, *d, value, *xvar, *ngrid, xgrid, *nthreads, out, *has_ice ? ice : nullptr);
 }
+void SX_rf_linkage_order(int* n, double* D, int* out, int* rc) { *rc = sc_rf_linkage_order(*n, D, out); }
 void SX_rf_proximity(int* n, int* ntree, int* leaf, int* inbag, int* oob, int* nthreads, double* prox, int* rc) {
   *rc = sc_rf_proximity(*n, *ntree, leaf, inbag, *oob, *nthreads, prox);
 }

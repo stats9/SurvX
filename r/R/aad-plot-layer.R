@@ -1,4 +1,4 @@
-# Shared layer of the base figures (R9 step S8, project rule 15): the texts of a figure (title, subtitle, axis titles, caption: default
+# Shared layer of the base figures (project rule 15): the texts of a figure (title, subtitle, axis titles, caption: default
 # text, a string, or NULL for none), the margins that follow the texts and the legend, and a legend placed below the panel so that it
 # never covers the data. The ggplot2 figures use `.sx_gg_texts()`. Layout code only, no statistics (project rule 10(d)).
 
@@ -7,6 +7,23 @@
   lb <- .sx_override(lb, title, subtitle, xlab, ylab)
   lb["caption"] <- list(if (inherits(caption, "sx_auto")) cap0 else caption)
   lb
+}
+
+# the line types of n curves, so that they differ without colour too (project rule 15 (1)): solid first; those given by the user are recycled.
+# skip: types that another line of the figure has (2: a dashed reference line, 3: the dotted limits of a simultaneous band);
+# ncol: length of the palette (two curves of the same colour have different types)
+.sx_lty <- function(n, lty = NULL, skip = NULL, ncol = 8L) {
+  .sx_check_domain("lty", lty)
+  if (!is.null(lty)) return(rep_len(lty, n))
+  all <- setdiff(c(1L, 2L, 4L, 3L, 5L, 6L), skip); i <- seq_len(n) - 1L
+  all[(i %% ncol + i %/% ncol) %% length(all) + 1L]
+}
+
+# line types given as names and as numbers in one vector: the numbers as names (c() would turn 2 into "2", which is no line type)
+.sx_lty_c <- function(...) {
+  a <- list(...); a <- a[lengths(a) > 0L]
+  if (!any(vapply(a, is.character, NA))) return(unlist(a))
+  unlist(lapply(a, function(v) if (is.character(v)) v else c("blank", "solid", "dashed", "dotted", "dotdash", "longdash", "twodash")[v + 1L]))
 }
 
 # lines of the bottom margin that a legend below the panel needs, and the number of columns that fit the width of the device
@@ -37,11 +54,15 @@
   graphics::par(mar = c(bottom, left, top, right))
 }
 
+# lines of the top margin that the name of a single panel takes (argument top of .sx_base_margins(), argument panel of .sx_decorate())
+.sx_panel_lines <- 1.4
+
 # title, subtitle (wrapped) and caption (under the axis title, above a legend placed below, left-aligned) of a base figure after the plot is drawn
-.sx_decorate <- function(lb, legend = NULL, legend_cex = 0.8, legend_ncol = NULL, legend_at = c("below", "above"), bottom = 4.4) {
+.sx_decorate <- function(lb, legend = NULL, legend_cex = 0.8, legend_ncol = NULL, legend_at = c("below", "above"), bottom = 4.4, panel = "") {
   legend_at <- match.arg(legend_at)
   plan <- .sx_legend_plan(legend, legend_cex, legend_ncol)
   up <- if (legend_at == "above") plan$lines else 0
+  if (nzchar(panel)) { graphics::mtext(panel, side = 3, line = 0.3 + up, cex = 0.9); up <- up + .sx_panel_lines }      # the name of the panel, below the subtitle
   sub <- if (is.null(lb$sub) || !nzchar(lb$sub)) character() else .gs_wrap(lb$sub, .sx_line_chars(graphics::par("pin")[1L])); ns <- length(sub)
   .sx_title(lb$title, line = 0.9 * ns + 1.0 + up, cex.main = 1.05)
   for (i in seq_len(ns)) graphics::mtext(sub[i], side = 3, line = 0.9 * (ns - i) + 0.2 + up, cex = 0.8)
@@ -85,7 +106,9 @@
   plan <- .sx_legend_plan(legend, legend_cex, avail = graphics::par("din")[1L])
   sub <- if (is.null(lb$sub) || !nzchar(lb$sub)) character() else .gs_wrap(lb$sub, 100)
   cap <- if (is.null(lb$caption) || !nzchar(lb$caption)) character() else .gs_wrap(lb$caption, 110)
-  top <- (if (!is.null(lb$title) && nzchar(lb$title)) 1.8 else 0) + 0.95 * length(sub)
+  # the lines of an outer margin shrink with par("cex"), its texts do not
+  top <- ((if (!is.null(lb$title) && nzchar(lb$title)) 1.8 else 0) + 0.95 * length(sub)) * max(1, 1 / graphics::par("cex"))
+  if (top > 0) top <- top + 0.3
   bot <- (if (length(cap)) 0.9 * length(cap) + 0.5 else 0) + plan$lines
   graphics::par(oma = c(bot, 0, top, 0))
 }
@@ -95,8 +118,9 @@
   plan <- .sx_legend_plan(legend, legend_cex, avail = graphics::par("din")[1L])
   sub <- if (is.null(lb$sub) || !nzchar(lb$sub)) character() else .gs_wrap(lb$sub, 100); ns <- length(sub)
   cap <- if (is.null(lb$caption) || !nzchar(lb$caption)) character() else .gs_wrap(lb$caption, 110)
-  for (i in seq_len(ns)) graphics::mtext(sub[i], side = 3, outer = TRUE, line = 0.95 * (ns - i) + 0.2, cex = 0.8)
-  if (!is.null(lb$title) && nzchar(lb$title)) graphics::mtext(lb$title, side = 3, outer = TRUE, line = 0.95 * ns + 0.6, font = 2, cex = 1.05)
+  k <- max(1, 1 / graphics::par("cex"))
+  for (i in seq_len(ns)) graphics::mtext(sub[i], side = 3, outer = TRUE, line = k * 0.95 * (ns - i) + 0.2, cex = 0.8)
+  if (!is.null(lb$title) && nzchar(lb$title)) graphics::mtext(lb$title, side = 3, outer = TRUE, line = k * (0.95 * ns + 0.6), font = 2, cex = 1.05)
   for (i in seq_along(cap)) graphics::mtext(cap[i], side = 1, outer = TRUE, line = plan$lines + 0.9 * (i - 1) + 0.4 - 0.2 + 0.4, adj = 0.01, cex = 0.7, col = "grey25")
   if (length(legend)) {
     graphics::par(fig = c(0, 1, 0, 1), oma = c(0, 0, 0, 0), mar = c(0, 0, 0, 0), new = TRUE)
@@ -108,9 +132,10 @@
 
 # ---- a caption for figures whose drawing code is shared by many helpers (designs, power, simulation study) ------------------------------
 # written over the finished figure, in absolute inches from the foot of the device, between the axis title and the legend
+.sx_caption_lines <- function(txt) strwrap(txt, width = max(30L, as.integer(graphics::par("din")[1L] * 14)))
 .sx_caption_overlay <- function(txt, y_in = 0.45) {
   din <- graphics::par("din")
-  ln <- strwrap(txt, width = max(30L, as.integer(din[1L] * 14)))
+  ln <- .sx_caption_lines(txt)
   op <- graphics::par(fig = c(0, 1, 0, 1), oma = c(0, 0, 0, 0), mar = c(0, 0, 0, 0), new = TRUE); on.exit(graphics::par(op))
   graphics::plot.new(); graphics::plot.window(c(0, 1), c(0, 1))
   for (i in seq_along(ln)) graphics::text(0.012, (y_in + 0.14 * (length(ln) - i)) / din[2L], ln[i], adj = c(0, 0.5), cex = 0.7, col = "grey25", xpd = NA)
@@ -119,16 +144,31 @@
 # layer switches of the shared drawing code: set by the plot methods of the designs (legend, reference lines, intervals, shaded ranges)
 .sx_lay <- new.env(parent = emptyenv())
 .sx_on <- function(what) !identical(.sx_lay[[what]], FALSE)
-.sx_legend <- function(...) if (.sx_on("legend")) graphics::legend(...)
+.sx_legend <- function(...) if (.sx_on("legend")) {
+  a <- list(...); fin <- graphics::par("fin")[1L]; mai <- graphics::par("mai")
+  w <- do.call(graphics::legend, c(a, plot = FALSE))$rect$w / diff(graphics::par("usr")[1:2]) * graphics::par("pin")[1L]
+  room <- 0.93 * (fin - abs(mai[2L] - mai[4L]))                                                             # centred on the panel
+  if (identical(a[[1L]], "bottom") && w > room) a$cex <- (if (is.null(a$cex)) 1 else a$cex) * max(0.6, room / w)      # wider than the figure: smaller letters
+  h <- do.call(graphics::legend, a)$rect$h
+  .sx_lay$legend_in <- h / diff(graphics::par("usr")[3:4]) * graphics::par("pin")[2L]                 # its height in inches, for the caption above it
+}
+# bottom margin (lines) of a figure with its axis title on line 2.6, a legend of `rows` rows at the foot and, between them, the caption
+.sx_foot_lines <- function(rows = 1, cex = 0.8) {
+  if (!.sx_on("legend")) rows <- 0
+  cap <- if (is.null(.sx_lay$caption)) 0 else .sx_lay$caption
+  max(6.4, 3.8 + (if (rows > 0) (rows + 1) * cex + 0.4 else 0) + (if (cap > 0) 0.7 * cap + 0.4 else 0))
+}
 .sx_abline <- function(...) if (.sx_on("reference")) graphics::abline(...)
 .sx_segi <- function(...) if (.sx_on("interval")) graphics::segments(...)
 .sx_polyg <- function(...) if (.sx_on("shade")) graphics::polygon(...)
 .sx_plot_caption <- function(caption, draw, layers = list(), y_in = 0.45) {
+  .sx_lay$legend_in <- 0
+  .sx_lay$caption <- if (is.character(caption) && length(caption) == 1L && !is.na(caption) && nzchar(caption)) length(.sx_caption_lines(caption)) else 0
   for (k in c("legend", "reference", "interval", "shade")) .sx_lay[[k]] <- if (is.null(layers[[k]])) TRUE else isTRUE(layers[[k]])
-  on.exit(for (k in c("legend", "reference", "interval", "shade")) .sx_lay[[k]] <- TRUE)
-  r <- draw()
-  if (!is.null(caption) && !inherits(caption, "sx_auto") && nzchar(caption)) .sx_caption_overlay(caption, y_in)
-  r
+  on.exit({ for (k in c("legend", "reference", "interval", "shade")) .sx_lay[[k]] <- TRUE; .sx_lay$caption <- 0; .sx_lay$legend_in <- 0 }, add = TRUE)
+  r <- withVisible(draw())
+  if (!is.null(caption) && !inherits(caption, "sx_auto") && nzchar(caption)) .sx_caption_overlay(caption, if (.sx_lay$legend_in > 0) max(y_in, .sx_lay$legend_in + 0.16) else if (.sx_on("legend")) y_in else min(y_in, 0.12))
+  if (r$visible) r$value else invisible(r$value)
 }
 # ggplot2: the caption and the layer switches, by the kind of layer (reference lines, error bars, ribbons)
 .sx_autoplot_caption <- function(caption, g, layers = list()) {

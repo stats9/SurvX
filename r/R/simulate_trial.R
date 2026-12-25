@@ -82,6 +82,9 @@ sim_trial <- function(accrual, followup, events = NULL, calendar = NULL, count =
   if (!is.null(calendar) && (!is.numeric(calendar) || !length(calendar) || anyNA(calendar) || any(!is.finite(calendar)) || any(calendar <= 0) || is.unsorted(calendar, strictly = TRUE)))
     stop("'calendar' (the times of the analyses since the start of the study) must be increasing positive numbers", call. = FALSE)
   noncompliance <- .sim_trial_num(noncompliance, "noncompliance"); dropin <- .sim_trial_num(dropin, "dropin")
+  if (!is.null(count) && !((is.numeric(count) && length(count) == 1L && is.finite(count) && count >= 1 && count == round(count)) || (is.character(count) && length(count) == 1L && !is.na(count) && nzchar(count))))
+    stop("'count' must be NULL (the events of every cause) or one cause: its number or its name", call. = FALSE)
+  if (!is.null(treatment) && (!is.character(treatment) || length(treatment) != 1L || is.na(treatment) || !nzchar(treatment))) stop("'treatment' must be the name of one covariate", call. = FALSE)
   if ((noncompliance > 0 || dropin > 0) && (!is.character(treatment) || length(treatment) != 1L || is.na(treatment) || !nzchar(treatment)))
     stop("'noncompliance' and 'dropin' change the treatment arm: name the treatment covariate in 'treatment'", call. = FALSE)
   structure(list(accrual = accrual, followup = followup, events = events, calendar = calendar, count = count,

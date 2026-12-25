@@ -23,7 +23,7 @@ adaptive_plot(
 
 \item{engine}{\code{"base"} (default) or \code{"ggplot2"}; the ggplot2 engine returns an ordinary \code{ggplot} object that can be changed with \code{+}.}
 
-\item{row}{for the p-value function: the row of \code{x} (one trial) to draw; default 1.}
+\item{row}{for the p-value function: the row of \code{x} (one trial) to draw; default 1. No effect for hazard ratios.}
 
 \item{title, subtitle, xlab, ylab}{texts of the figure: the default is the package text, a string replaces it, \code{NULL} removes it.}
 

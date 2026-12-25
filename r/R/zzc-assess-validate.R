@@ -7,7 +7,7 @@
 .assess_fit_list <- function(fit, labs) {
   if (is.null(fit)) return(NULL)
   if (is.function(fit)) return(stats::setNames(rep(list(fit), length(labs)), labs))
-  if (is.list(fit) && !is.null(names(fit)) && all(nzchar(names(fit))) && all(vapply(fit, is.function, logical(1)))) {
+  if (is.list(fit) && !is.data.frame(fit) && length(fit) && !is.null(names(fit)) && all(nzchar(names(fit))) && all(vapply(fit, is.function, logical(1)))) {
     bad <- setdiff(names(fit), labs)
     if (length(bad)) stop("fit = has the names ", paste(bad, collapse = ", "), " which are not sources of x (", paste(labs, collapse = ", "), ")", call. = FALSE)
     out <- stats::setNames(vector("list", length(labs)), labs); out[names(fit)] <- fit; return(out)
@@ -23,10 +23,12 @@
   unname(split(seq_len(n), factor(cv, levels = unique(cv))))
 }
 
-.assess_validate <- function(fits, labs, risks, d, time, status, times, cause, pf, method, folds, B, seed, groups, level, cluster, cwt = NULL, clc = NULL, which = c("brier", "auc", "calibration"), extra = NULL) {
+.assess_validate <- function(fits, labs, risks, d, time, status, times, cause, pf, method, folds, B, seed, groups, level, cluster, cwt = NULL, clc = NULL, which = c("brier", "auc", "calibration"), extra = NULL, binary = NULL) {
   n <- length(time); nt <- length(times); M <- length(labs)
   units <- .assess_units(cluster, d, n); nu <- length(units)
-  risk_of <- function(model, nd, k) .assess_risk(model, nd, times, cause, nrow(nd), labs[k], pf[[labs[k]]])
+  # binary: the outcome of assess(outcome = ), whose predictions have no time and whose calibration curve is a logistic model
+  risk_of <- function(model, nd, k) if (is.null(binary)) .assess_risk(model, nd, times, cause, nrow(nd), labs[k], pf[[labs[k]]]) else .binary_risk(model, nd, nrow(nd), labs[k], pf[[labs[k]]], binary)
+  measured <- function(tm, st, r, mask, w, cl) (if (is.null(binary)) .sx_assess(tm, st, list(r), times, cause, groups, level, NULL, mask, w, cl) else .binary_assess(st, list(r), groups, level, mask, w, cl))$a[, , 1L, drop = FALSE]
   rows <- list(); notes <- character(0); thr_rows <- list()
   xw <- if (!is.null(extra)) intersect(which, .assess_extra_names) else character(0)
   cal <- "calibration" %in% which
@@ -42,7 +44,7 @@
   for (k in seq_len(M)) {
     fk <- fits[[labs[k]]]
     if (is.null(fk)) { notes <- c(notes, paste0(labs[k], ": no fit function was given for this source, it is not validated")); next }
-    app <- .sx_assess(time, status, list(risks[[k]]), times, cause, groups, level, NULL, 7L, cwt, clc)$a[, , 1L, drop = FALSE]
+    app <- measured(time, status, risks[[k]], 7L, cwt, clc)
     nfail <- 0L
     # the statistics of the extra block: the apparent values, with the score of the model for D and the concordance index
     xk <- xw
@@ -66,7 +68,7 @@
         else pooled[te, ] <- r
       }
       if (nfail) { notes <- c(notes, paste0(labs[k], ": ", nfail, " of ", folds, " folds failed, the cross-validated measures are missing")); val <- NULL }
-      else val <- .sx_assess(time, status, list(pooled), times, cause, groups, level, NULL, 7L, cwt, clc)$a[, , 1L, drop = FALSE]
+      else val <- measured(time, status, pooled, 7L, cwt, clc)
       get <- function(a, nm) if (is.null(a)) rep(NA_real_, nt) else a[nm, , 1L]
       cols <- list(source = rep(labs[k], nt), time = times)
       for (nm in c(if ("brier" %in% which) c("brier", "ipa"), if ("auc" %in% which) "auc", if (cal) c("oe", "ici"))) {
@@ -89,23 +91,27 @@
           m <- fk(d[rr, , drop = FALSE])
           rb <- risk_of(m, d[rr, , drop = FALSE], k); ro <- risk_of(m, d, k)
           mk <- if (cal) 7L else 3L
-          ab <- .sx_assess(time[rr], status[rr], list(rb), times, cause, groups, level, NULL, mk, cwt[rr])$a[, , 1L, drop = FALSE]
-          ao <- .sx_assess(time, status, list(ro), times, cause, groups, level, NULL, mk, cwt)$a[, , 1L, drop = FALSE]
+          ab <- measured(time[rr], status[rr], rb, mk, cwt[rr], NULL)
+          ao <- measured(time, status, ro, mk, cwt, NULL)
           if (length(xk)) {
             sb <- if (any(c("d", "cindex") %in% xk)) score_of(m, d[rr, , drop = FALSE], rb)
             so <- if (any(c("d", "cindex") %in% xk)) score_of(m, d, ro)
             xb <- .vstats(xk, time[rr], status[rr], rb, times, cause, cwt[rr], NULL, sb, extra$ctx)
             xo <- .vstats(xk, time, status, ro, times, cause, cwt, NULL, so, extra$ctx)
-            optx[, b] <- unlist(xb, use.names = FALSE) - unlist(xo, use.names = FALSE)
+            optx[, b] <- .sx_ew("sub", unlist(xb, use.names = FALSE), unlist(xo, use.names = FALSE))
           }
           nmv <- c("brier", "ipa", "auc", if (cal) c("oe", "ici"))
           do.call(rbind, lapply(nmv, function(v) .sx_ew("sub", ab[v, , 1L], ao[v, , 1L])))
         }, error = function(e) NULL)
         if (is.null(res)) nfail <- nfail + 1L else opt[, , b] <- res
       }
-      ok <- which(!apply(opt, 3L, anyNA) & (xlen == 0L | !apply(optx, 2L, anyNA)))
-      if (length(ok) < B / 2) { notes <- c(notes, paste0(labs[k], ": ", B - length(ok), " of ", B, " bootstrap replicates failed or were undefined, the corrected measures are missing")); mo <- matrix(NA_real_, nr, nt) }
-      else { mo <- apply(opt[, , ok, drop = FALSE], c(1L, 2L), function(v) .sx_reduce("mean", v)); if (nfail) notes <- c(notes, paste0(labs[k], ": ", nfail, " bootstrap replicates failed and were left out")) }
+      # every number is corrected by the mean of the replicates in which it is defined (a predictive value is not when nobody is on its
+      # side of the cutoff); with fewer than half of them it is missing
+      if (nfail) notes <- c(notes, paste0(labs[k], ": ", nfail, " of ", B, " bootstrap replicates failed and were left out"))
+      gain <- function(v) { v <- v[!is.na(v)]; if (2L * length(v) < B) NA_real_ else .sx_reduce("mean", v) }
+      mo <- apply(opt, c(1L, 2L), gain); mox <- if (xlen) apply(optx, 1L, gain) else numeric(0)
+      few <- c(rowSums(!is.na(matrix(opt, nr * nt))), rowSums(!is.na(optx)))
+      if (any(2L * few < B)) notes <- c(notes, paste0(labs[k], ": corrected values are missing where fewer than half of the ", B, " bootstrap replicates gave a value (the fewest: ", min(few), ")"))
       cols <- list(source = rep(labs[k], nt), time = times)
       if ("brier" %in% which) {
         cols$brier <- app["brier", , 1L]; cols$brier_validated <- .sx_ew("sub", app["brier", , 1L], mo[1L, ])
@@ -116,7 +122,6 @@
       if ("auc" %in% which) cols$optimism_auc <- mo[3L, ]
       if (cal) { cols$oe <- app["oe", , 1L]; cols$oe_validated <- .sx_ew("sub", app["oe", , 1L], mo[4L, ]); cols$ici <- app["ici", , 1L]; cols$ici_validated <- .sx_ew("sub", app["ici", , 1L], mo[5L, ]) }
       if (length(xk)) {
-        mox <- if (length(ok) < B / 2) rep(NA_real_, xlen) else apply(optx[, ok, drop = FALSE], 1L, function(v) .sx_reduce("mean", v))
         xval <- .vsplit(.sx_ew("sub", unlist(xapp, use.names = FALSE), mox), xapp)
         cols <- .vcols(cols, xapp, xval, nt)
         if ("threshold" %in% xk) thr_rows[[length(thr_rows) + 1L]] <- .vthreshold(labs[k], times, extra$ctx$cutoffs, xapp$th, xval$th)
@@ -124,15 +129,18 @@
       rows[[k]] <- .df(cols)
     }
   }
-  tab <- do.call(rbind, Filter(Negate(is.null), rows))
+  # a source whose score was given as numbers has no validated D and concordance index: its values are missing beside those of the others
+  every <- unique(unlist(lapply(rows, names)))
+  rows <- lapply(Filter(Negate(is.null), rows), function(r) { r[setdiff(every, names(r))] <- NA_real_; r[every] })
+  tab <- do.call(rbind, rows)
   info <- if (method == "cv") paste0(folds, "-fold cross-validation: the model is refitted on the other folds, the risks of every subject come from the fold that left it out, ",
                                      "and the pooled out-of-fold risks are scored with the same measures (Hastie et al. 2009, sec. 7.10)")
           else paste0("optimism-corrected bootstrap, ", B, " replicates: the model is refitted in each bootstrap sample and scored there and on the original data; ",
                       "the average difference (the optimism) is subtracted from the apparent value (Efron 1983; Harrell et al. 1996)")
-  notes <- c(notes, if (method == "bootstrap") "bootstrap validation: no published study validates the optimism correction for the censoring-weighted Brier score and AUC, with or without competing risks (Gerds and Schumacher 2007 treat the Brier score without competing risks with a different bootstrap estimator); it is offered as the standard correction applied to these measures, and the censoring weights are re-estimated (Kaplan-Meier) in every sample",
+  notes <- c(notes, if (method == "bootstrap" && is.null(binary)) "bootstrap validation: no published study validates the optimism correction for the censoring-weighted Brier score and AUC, with or without competing risks (Gerds and Schumacher 2007 treat the Brier score without competing risks with a different bootstrap estimator); it is offered as the standard correction applied to these measures, and the censoring weights are re-estimated (Kaplan-Meier) in every sample",
              "the intervals of the apparent table do not apply to the validated values; the validation refits the model, which is the part the user function fit = defines")
   if (!is.null(cluster)) notes <- c(notes, "whole clusters are kept together in the folds and resampled in the bootstrap")
-  if (length(xw)) notes <- c(notes, paste0("validated ", paste(xw, collapse = ", "), ": the same estimators as the apparent values, scored on the pooled out-of-fold risks or corrected for the bootstrap optimism; ",
+  if (length(xw) && is.null(binary)) notes <- c(notes, paste0("validated ", paste(xw, collapse = ", "), ": the same estimators as the apparent values, scored on the pooled out-of-fold risks or corrected for the bootstrap optimism; ",
                                            "D and the concordance index use the linear predictor of the refitted model (the risk at the first time when it has none); the correction of a rank-based index is offered without a published study of it for censored data"))
   list(table = tab, method = method, info = info, notes = notes, threshold = if (length(thr_rows)) do.call(rbind, thr_rows))
 }

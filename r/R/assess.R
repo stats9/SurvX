@@ -64,7 +64,7 @@
   fm <- if (is.null(cl)) Event(time, status) ~ lp else Event(time, status) ~ lp + cluster(.cl)
   f <- tryCatch(suppressWarnings(if (is.null(w)) fg(fm, data = df, cause = cause) else fg(fm, data = df, cause = cause, weights = w)), error = function(e) NULL)
   if (is.null(f)) return(na)
-  b <- unname(stats::coef(f)[1L]); se <- unname(sqrt(diag(stats::vcov(f)))[1L])
+  b <- unname(stats::coef(f)[1L]); se <- .sx_ew("sqrt", unname(stats::vcov(f)[1L, 1L]))
   c(b, se, .sx_ew("sub", b, .sx_ew("mul", z, se)), .sx_ew("add", b, .sx_ew("mul", z, se)))
 }
 
@@ -124,7 +124,8 @@
 #' @param object a fitted model of the package, or a numeric risk score (higher = earlier event),
 #'   one per subject of \code{time} and \code{status}.
 #' @param time,status follow-up time and status (0 = censored, 1..K = cause) when \code{object} is a
-#'   score; for a fitted model the data it was fitted to (or \code{newdata}).
+#'   score: finite times from 0 and whole numbers, without missing values. Not given with a fitted model, which is evaluated on the
+#'   outcome of its own data or of \code{newdata}.
 #' @param newdata for a fitted model (a numeric score takes none): data on which to compute C (default: the data of the fit;
 #'   must contain the outcome variables).
 #' @param cause cause of interest.
@@ -142,10 +143,12 @@
 #'   recommend a \code{tau} where follow-up is still adequate).
 #' @param times (a numeric score takes none) for a model without a linear predictor for the cause (Fine-Gray, cause-specific,
 #'   direct, parametric and cure models), the risk score is the predicted risk at this one time;
-#'   default: the median follow-up time. A Cox model uses its linear predictor.
+#'   default: the median follow-up time, or the time of the fit for \code{\link{cifreg_binom}} and \code{\link{pseudo_glm}} at one
+#'   time. A Cox model uses its linear predictor.
 #' @param level confidence level.
 #' @param weights case weights, one per subject (a vector, or a column of \code{newdata}): the pair weight is multiplied by the weights of both subjects, as in the data set in which each subject is repeated \code{weights[i]} times; the censoring distribution is estimated with the weights.
 #' @param cluster clusters of dependent subjects (a vector, or a column of \code{newdata}): the standard error then sums the jackknife influences within clusters.
+#'   Rows of \code{newdata} with a missing value in a variable of the model are left out, with their weights and clusters.
 #' @param x the result of \code{cindex()}.
 #' @param digits number of decimals printed.
 #' @param ... not used.
@@ -176,6 +179,9 @@
 #'   \item{\code{cindex() needs a regression model ...}}{a curve or table was passed instead of a model.}
 #'   \item{\code{give newdata (the data of the fit could not be found)}}{the data used for the fit no longer exists under its
 #'     name; pass it as \code{newdata}.}
+#'   \item{\code{the score is missing or infinite for ... subjects}}{no subject is left out silently: remove them first.
+#'     For a model, a covariate far outside the data or a separated effect can give an infinite score.}
+#'   \item{\code{time and status belong to a numeric score}}{with a fitted model give \code{newdata} instead.}
 #'   \item{\code{times must be one time}}{the score of a model without a linear predictor is its risk at one time.}
 #'   \item{\code{concordance} is \code{NA} with 0 pairs}{no pair is comparable: no event of the cause, or \code{tau} lies
 #'     before the first event.}
@@ -183,8 +189,8 @@
 #' A value below 0.5 usually means that the score is oriented the wrong way: a higher score must mean an earlier event.
 #' @section Works with:
 #' Fitted models of the package (\code{\link{cox}}, \code{\link{fg}}, \code{\link{csc}}, \code{\link{directcif}},
-#' \code{\link{parsurv}}, \code{\link{cure}}) or any numeric score. The result has \code{print()} and
-#' \code{\link{sx_references}}; it is not a model and has no \code{plot()} or \code{predict()}. \code{\link{assess}} with
+#' \code{\link{parsurv}}, \code{\link{cure}}) or any numeric score. The result has \code{print()}, \code{summary()},
+#' \code{as.data.frame()} (one row), \code{nobs()} and \code{\link{sx_references}}; it is not a model and has no \code{plot()} or \code{predict()}. \code{\link{assess}} with
 #' \code{measures = "cindex"} reports the same index next to the other measures; for risks at a time use \code{\link{auc_t}}.
 #' @section Validation:
 #' Harrell's C and its standard error equal \code{survival::concordance(..., reverse = TRUE)} and,
@@ -238,26 +244,38 @@ cindex <- function(object, time = NULL, status = NULL, newdata = NULL, cause = 1
                    tau = Inf, times = NULL, level = 0.95, weights = NULL, cluster = NULL,
                    tied_censoring = c("control", "exclude")) {
   .sx_check_args()
-  if (!missing(newdata)) newdata <- .sx_data(newdata)
+  if (!missing(newdata)) newdata <- .sx_data_frame(newdata, "newdata")
   method <- match.arg(method)
   tied_censoring <- match.arg(tied_censoring)
   if (is.numeric(object) && is.null(dim(object))) {
     score <- as.double(object)
     if (is.null(time) || is.null(status)) stop("cindex: give time and status with a numeric score", call. = FALSE)
+    .sx_check_outcome("cindex", time, status)
+    if (length(score) != length(time)) stop("cindex: the score has ", length(score), " values but time has ", length(time), "; give one value per subject", call. = FALSE)
     if (!is.null(newdata) || !is.null(times)) stop("cindex: newdata and times are used with a fitted model; a numeric score is already one value per subject, with time and status of the same subjects", call. = FALSE)
   } else {
+    if (!is.null(times) && !all(times > 0)) stop("cindex: times must be positive", call. = FALSE)
+    .sx_risk_forest(object, "cindex: ")
     if (!S7::S7_inherits(object) || is.null(tryCatch(object@time, error = function(e) NULL)) || is.null(tryCatch(object@status, error = function(e) NULL)))
       stop("cindex() takes a fitted model (cox, fg, csc, directcif, ...) or a numeric score with time and status; an object of class '",
            class(object)[1L], "' carries no outcome and no risk score for each subject (for predicted risks given as numbers use ",
            "assess(risk_input(matrix, times = ), time = , status = , data = ))", call. = FALSE)
+    if (!is.null(time) || !is.null(status))
+      stop("cindex: time and status belong to a numeric score; a fitted model is evaluated on the outcome of its own data, or on that of newdata", call. = FALSE)
     sc <- .cindex_score(object, newdata, cause, times)
     score <- sc$score; time <- sc$time; status <- sc$status
+    # rows of newdata with a missing value in a variable of the model are left out: weights and clusters follow
+    if (!is.null(sc$kept) && !all(sc$kept)) {
+      if (length(weights) == length(sc$kept)) weights <- weights[sc$kept]
+      if (length(cluster) == length(sc$kept)) cluster <- cluster[sc$kept]
+      newdata <- newdata[sc$kept, , drop = FALSE]
+    }
   }
   time <- as.double(time); status <- as.integer(status); n <- length(time)
   if (length(score) != n || length(status) != n) stop("cindex: score, time and status must have the same length", call. = FALSE)
+  if (!all(is.finite(score)))
+    stop("cindex: the score is missing or infinite for ", sum(!is.finite(score)), " of ", n, " subjects; remove them (from score, time and status) first", call. = FALSE)
   des <- .assess_design(weights, cluster, newdata, n, "cindex")
-  ok <- is.finite(score) & is.finite(time) & !is.na(status)
-  if (!all(ok)) { score <- score[ok]; time <- time[ok]; status <- status[ok]; n <- length(time); des <- .assess_design_sub(des, which(ok), "cindex") }
   cw <- des$w; cl <- des$cl
   r <- .C("SX_concordance", as.integer(n), time, status, as.integer(cause), score, as.double(tau), as.integer(method == "uno") + 2L * as.integer(tied_censoring == "exclude"),
           as.double(.sx_qnorm(.sx_upper_prob(level))), out = double(8), dfbeta = double(n), 0L, double(1), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw), as.integer(!is.null(cl)), if (is.null(cl)) integer(1) else as.integer(cl), rc = integer(1), NAOK = TRUE,
@@ -276,6 +294,30 @@ cindex <- function(object, time = NULL, status = NULL, newdata = NULL, cause = 1
   stop(fn, "(): the data have delayed entry, which these measures from time 0 cannot take into account; use assess(model, data = , landmark = s) ",
        "(measures = \"cindex\" for concordance) or roc_curve(definition = \"incident\")", call. = FALSE)
 
+# the variables that a model reads from its data (outcome, covariates, strata, offsets), those present in nd
+.sx_used_vars <- function(object, nd) {
+  more <- c(.sx_slot(object, "strata_vars"), .sx_slot(object, "offset_terms"))
+  used <- c(all.vars(stats::formula(object)), unlist(lapply(more[!is.na(more)], function(v) all.vars(str2lang(v)))))
+  intersect(unique(used), names(nd))
+}
+
+# time and status of the subjects of nd by the left-hand side of the formula of the model. The covariates are not looked at: they may
+# be constant in the evaluated subjects (validation in one centre, one sex), where only a prediction is needed and nothing is fitted
+.sx_outcome <- function(fn, object, nd, entry_ok = FALSE) {
+  fm <- stats::formula(object)
+  .sx_refuse_interval(fn, object)
+  fm[[3L]] <- 1
+  f <- .sx_frame(fm, nd, entry_ok = TRUE, what = paste0(fn, "()"))
+  if (!entry_ok) .sx_refuse_entry(fn, f$entry)
+  list(time = f$time, status = f$status)
+}
+.sx_refuse_interval <- function(fn, object) {
+  left <- stats::formula(object)[[2L]]
+  if (is.call(left) && identical(sub("^.*:", "", deparse(left[[1L]])[1L]), "Interval"))
+    stop(fn, "(): the model was fitted to interval-censored times; this measure needs exact or right-censored times, given as time and status ",
+         "with the predicted risks as numbers", call. = FALSE)
+}
+
 # risk score of a fitted model: the linear predictor where the model has one for the cause (higher
 # = earlier event), else the predicted risk of the cause at one time
 .cindex_score <- function(object, newdata, cause, times) {
@@ -283,31 +325,38 @@ cindex <- function(object, time = NULL, status = NULL, newdata = NULL, cause = 1
     stop("cindex() needs a regression model (cox, fg, csc, directcif, ...) or a numeric score with time and status; an object of class '",
          class(object)[1L], "' gives no risk score for each subject", call. = FALSE)
   if (S7::S7_inherits(object) && .sx_is_landmark_super(object)) .cv_refuse(object, cause)
-  nd <- newdata
+  .sx_risk_forest(object, "cindex: ")
+  .sx_refuse_interval("cindex", object)
+  nd <- newdata; kept <- NULL
   if (is.null(nd)) { time <- object@time; status <- object@status; .sx_refuse_entry("cindex", tryCatch(object@entry, error = function(e) NULL)) }
   else {
-    vars <- intersect(all.vars(stats::formula(object)), names(nd))
-    nd <- nd[stats::complete.cases(nd[, vars, drop = FALSE]), , drop = FALSE]
-    f <- .sx_frame(stats::formula(object), nd, entry_ok = TRUE, specials_ok = TRUE, frailty_ok = TRUE, offset_ok = TRUE)
+    kept <- stats::complete.cases(nd[, .sx_used_vars(object, nd), drop = FALSE])
+    if (!any(kept)) stop("cindex: every row of newdata has a missing value in a variable of the model", call. = FALSE)
+    nd <- nd[kept, , drop = FALSE]
+    f <- .sx_outcome("cindex", object, nd)
     time <- f$time; status <- f$status
-    .sx_refuse_entry("cindex", f$entry)
   }
   if (S7::S7_inherits(object, CoxFit) && is.null(object@tt))
-    return(list(score = as.double(stats::predict(object, newdata = nd, type = "lp")), time = time, status = status))
-  if (is.null(times)) times <- .sx_quantile(time, 0.5)         # median follow-up time (core)
+    return(list(score = as.double(stats::predict(object, newdata = nd, type = "lp")), time = time, status = status, kept = kept))
+  # a model of one time has its score there; every other model at the median follow-up time (core)
+  if (is.null(times) && S7::S7_inherits(object, BinRegFit)) times <- object@horizon
+  if (is.null(times) && S7::S7_inherits(object, PseudoGLMFit) && length(object@times) == 1L) times <- object@times
+  if (is.null(times)) times <- .sx_quantile(time, 0.5)
   if (length(times) != 1L) stop("cindex: times must be one time", call. = FALSE)
-  d <- if (is.null(nd)) .cindex_data(object) else nd
+  # a forest is evaluated on its own data by the out-of-bag risks: trees that have seen a subject rank it much too well
+  d <- if (!is.null(nd)) nd else if (!S7::S7_inherits(object, SurvXForest)) .cindex_data(object)
   r <- .cv_predict(object, d, times, cause)
-  list(score = as.double(r[, 1L]), time = time, status = status)
+  list(score = as.double(r[, 1L]), time = time, status = status, kept = kept)
 }
 
 # the data of a fit (for predictions at the fitted subjects)
 .cindex_data <- function(object) {
   cl <- object@model_call
   d <- tryCatch(eval(cl$data, envir = environment(stats::formula(object))), error = function(e) NULL)
-  if (is.null(d)) stop("cindex: give newdata (the data of the fit could not be found)", call. = FALSE)
+  if (is.null(d)) stop("the data of the fit could not be found: give the data to evaluate on (newdata = of cindex(), data = of assess())", call. = FALSE)
   vars <- intersect(all.vars(stats::formula(object)), names(d))
-  d[stats::complete.cases(d[, vars, drop = FALSE]), , drop = FALSE]
+  ok <- stats::complete.cases(d[, vars, drop = FALSE])
+  structure(d[ok, , drop = FALSE], sx_left_out = sum(!ok))
 }
 
 #' @rdname cindex
@@ -327,6 +376,17 @@ print.SurvXConcordance <- function(x, digits = 4L, ...) {
   invisible(x)
 }
 
+#' @rdname cindex
+#' @export
+summary.SurvXConcordance <- function(object, ...) { print(object); invisible(object) }
+
+#' @rdname cindex
+#' @export
+as.data.frame.SurvXConcordance <- function(x, ...)
+  data.frame(concordance = x$concordance, se = x$se, lower = x$lower, upper = x$upper, pairs = x$counts[["pairs"]], n = x$n, method = x$method, cause = x$cause)
+
+nobs.SurvXConcordance <- function(object, ...) object$n
+
 #' Decision curve analysis
 #'
 #' @description
@@ -343,16 +403,17 @@ print.SurvXConcordance <- function(x, digits = 4L, ...) {
 #' (\code{\link{compare_models}}). Net benefit does not measure the effect of the treatment itself.
 #' @param risks a named list of predicted risks of the cause by \code{t} (numeric vectors, one per
 #'   subject), or of fitted models of the package (their predictions for \code{data} at \code{t}).
-#'   A single numeric vector or model is allowed.
+#'   A single numeric vector or model is allowed. The names must differ; without names the sources are called "model 1", "model 2", ...
 #' @param time,status follow-up time and status (0 = censored, 1..K = cause: whole numbers, one for each time); with fitted models and
 #'   \code{data} they may be omitted (taken from the formula of the first model).
-#' @param data data for the predictions of fitted models.
+#' @param data data for the predictions of fitted models. When \code{time} and \code{status} are omitted, the rows with a missing value in a
+#'   variable of any of the models are left out for every source, so that all are compared on the same subjects.
 #' @param t the time horizon.
 #' @param cause cause of interest.
-#' @param thresholds risk thresholds \eqn{p} in \eqn{[0, 1)}.
+#' @param thresholds risk thresholds \eqn{p} in \eqn{[0, 1)}; they are put in increasing order and repeated values are used once.
 #' @param weights case weights, one per subject (a vector or a column of \code{data}): the Kaplan-Meier and Aalen-Johansen estimates and the share above each threshold are weighted.
-#' @param x the result of \code{decision_curve()}.
-#' @param ylim,col,lwd graphical parameters; \code{ylim} defaults to a range from a
+#' @param x,object the result of \code{decision_curve()}.
+#' @param ylim,col,lty,lwd graphical parameters (every model has a colour and a line type of its own when \code{col} and \code{lty} are not given); \code{ylim} defaults to a range from a
 #'   little below 0 to the largest net benefit.
 #' @param title,subtitle,xlab,ylab,caption the texts of the figure: the package text when not given, a string to replace it,
 #'   \code{NULL} to remove it. The default caption explains how to read the curves. \code{main} is the earlier name of \code{title}.
@@ -366,7 +427,8 @@ print.SurvXConcordance <- function(x, digits = 4L, ...) {
 #' above the threshold and \eqn{F_p(t)} the Kaplan-Meier (Aalen-Johansen) risk of the cause by
 #' \eqn{t} among them: true positives minus false positives per subject, the false ones weighted by
 #' the odds of the threshold. Treating everybody has \eqn{F(t) - \{1 - F(t)\} p/(1-p)}, treating
-#' nobody 0.
+#' nobody 0. When the follow-up of the few subjects above a high threshold ends before \eqn{t}, their estimate at the last time is used:
+#' read the curve only where enough subjects are above the threshold.
 #' @section Interpreting the result:
 #' A model is useful at threshold \eqn{p} when its net benefit is above both "treat all" and
 #' "treat none". A net benefit of 0.05 means the same as finding 5 more true cases per 100 subjects
@@ -377,6 +439,7 @@ print.SurvXConcordance <- function(x, digits = 4L, ...) {
 #'     \code{status}.}
 #'   \item{\code{the risks of ... must be probabilities in [0, 1], one per subject}}{a linear predictor or a percentage was
 #'     passed, or the length differs from the number of subjects.}
+#'   \item{\code{the names of risks must differ}}{two sources with one name could not be told apart in the table and the figure.}
 #'   \item{\code{thresholds must be in [0, 1)}}{thresholds are probabilities; at 1 the weight \eqn{p/(1-p)} is infinite.}
 #'   \item{\code{t must be one positive finite time}}{one horizon per call.}
 #'   \item{\code{... is an object of class '...', which predicts no risk for each subject}}{a curve or table (for example the
@@ -386,7 +449,7 @@ print.SurvXConcordance <- function(x, digits = 4L, ...) {
 #' @section Works with:
 #' \code{risks} takes numeric vectors or fitted models of the package (\code{\link{cox}}, \code{\link{fg}},
 #' \code{\link{csc}}, \code{\link{parsurv}}, \code{\link{directcif}} and others that predict a risk). The result has
-#' \code{print()}, \code{plot()}, \code{ggplot2::autoplot()}, \code{as.data.frame()} and \code{\link{sx_references}}. It is not
+#' \code{print()}, \code{summary()}, \code{plot()}, \code{ggplot2::autoplot()}, \code{as.data.frame()}, \code{nobs()} and \code{\link{sx_references}}. It is not
 #' a model: \code{predict()} and \code{coef()} are not defined. The same curve is computed by \code{\link{assess}} with
 #' \code{measures = "decision"}.
 #' @section Validation:
@@ -427,31 +490,34 @@ print.SurvXConcordance <- function(x, digits = 4L, ...) {
 decision_curve <- function(risks, time = NULL, status = NULL, data = NULL, t, cause = 1L,
                            thresholds = seq(0, 0.5, by = 0.01), weights = NULL) {
   .sx_check_args()
-  if (!missing(data)) data <- .sx_data(data)
+  if (!missing(data)) data <- .sx_data_frame(data)
   if (!length(risks)) stop("decision_curve: risks must be a model or numeric risks, or a named list of them", call. = FALSE)
   if (!is.list(risks) || (is.object(risks) && !is.data.frame(risks))) risks <- list(model = risks)   # one model, also one of another package
   if (is.null(names(risks)) || any(names(risks) == "")) names(risks) <- paste0("model ", seq_along(risks))
+  if (anyDuplicated(names(risks))) stop("decision_curve: the names of risks must differ (", names(risks)[anyDuplicated(names(risks))], " occurs more than once)", call. = FALSE)
+  if (any(names(risks) %in% c("treat all", "treat none"))) stop("decision_curve: \"treat all\" and \"treat none\" are the names of the two default strategies; give the model another name", call. = FALSE)
   if (length(t) != 1L || !is.finite(t) || t <= 0) stop("decision_curve: t must be one positive finite time", call. = FALSE)
-  if (!is.null(time) && (!is.numeric(time) || anyNA(time))) stop("decision_curve: time must be numbers, without missing values", call. = FALSE)
-  thresholds <- as.double(thresholds)
-  if (any(!is.finite(thresholds) | thresholds < 0 | thresholds >= 1)) stop("decision_curve: thresholds must be in [0, 1)", call. = FALSE)
+  thresholds <- .risk_thresholds(thresholds, "decision_curve")
   for (k in seq_along(risks))
     if (!is.numeric(risks[[k]]) && !inherits(tryCatch(stats::formula(risks[[k]]), error = function(e) NULL), "formula"))
       stop("decision_curve: ", names(risks)[k], " is an object of class '", class(risks[[k]])[1L], "', which predicts no risk for each subject; ",
            "give a regression model (cox, fg, csc, directcif, ...) or a numeric vector of risks", call. = FALSE)
   for (r in risks) if (S7::S7_inherits(r) && .sx_is_landmark_super(r)) .cv_refuse(r, cause)
-  if (is.null(time) || is.null(status)) {
+  if (is.null(time) != is.null(status)) stop("decision_curve: give both time and status, or neither (the outcome is then that of the models in data)", call. = FALSE)
+  if (is.null(time)) {
     first <- Filter(function(r) !is.numeric(r), risks)
     if (!length(first) || is.null(data)) stop("decision_curve: give time and status, or fitted models with data", call. = FALSE)
-    f <- .sx_frame(stats::formula(first[[1L]]), data, frailty_ok = TRUE, offset_ok = TRUE)
-    time <- f$time; status <- f$status
-    vars <- intersect(all.vars(stats::formula(first[[1L]])), names(data))
+    # the subjects with a missing value in a variable of any of the models are left out of all of them; vectors of the same length follow
+    vars <- unique(unlist(lapply(first, .sx_used_vars, nd = data)))
     okc <- stats::complete.cases(data[, vars, drop = FALSE])
+    if (!any(okc)) stop("decision_curve: every row of data has a missing value in a variable of the models", call. = FALSE)
     if (!is.null(weights) && !is.character(weights) && length(weights) == length(okc)) weights <- weights[okc]
+    risks <- lapply(risks, function(r) if (is.numeric(r) && length(r) == length(okc)) r[okc] else r)
     data <- data[okc, , drop = FALSE]
+    f <- .sx_outcome("decision_curve", first[[1L]], data)
+    time <- f$time; status <- f$status
   }
-  if (!(is.numeric(status) || is.logical(status)) || length(status) != length(time) || anyNA(status) || any(status != trunc(status) | status < 0))
-    stop("decision_curve: status must be whole numbers, 0 for censored, one for each element of time (", length(time), ")", call. = FALSE)
+  .sx_check_outcome("decision_curve", time, status)
   time <- as.double(time); status <- as.integer(status); n <- length(time); m <- length(thresholds)
   cw <- .assess_design(weights, NULL, data, n, "decision_curve")$w
   if (n && t > .sx_reduce("max", time))
@@ -485,7 +551,8 @@ print.DecisionCurve <- function(x, ...) {
   w <- matrix(w, nrow = length(show), dimnames = list(NULL, mods))
   df <- data.frame(threshold = format(show), stringsAsFactors = FALSE)
   for (j in seq_along(mods)) df[[mods[j]]] <- .num(w[, j], 4L)
-  cat("Decision curve: net benefit at time ", format(x$t), " (cause ", x$cause, "; n = ", x$n, ")\n", sep = "")
+  if (is.na(x$t)) cat("Decision curve: net benefit (n = ", x$n, ")\n", sep = "")          # a binary outcome (assess(outcome = ))
+  else cat("Decision curve: net benefit at time ", format(x$t), " (cause ", x$cause, "; n = ", x$n, ")\n", sep = "")
   cat(.table_lines(df), sep = "\n")
   cat("A model helps at a threshold where its net benefit is above both 'treat all' and 'treat none'.\n")
   invisible(x)
@@ -497,20 +564,26 @@ as.data.frame.DecisionCurve <- function(x, ...) x$table
 
 #' @rdname decision_curve
 #' @export
-plot.DecisionCurve <- function(x, ylim = NULL, col = NULL, lwd = 2, legend = TRUE, reference = TRUE,
+summary.DecisionCurve <- function(object, ...) { print(object); invisible(object) }
+
+nobs.DecisionCurve <- function(object, ...) object$n
+
+#' @rdname decision_curve
+#' @export
+plot.DecisionCurve <- function(x, ylim = NULL, col = NULL, lty = NULL, lwd = 2, legend = TRUE, reference = TRUE,
                                title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto,
                                main = NULL, ...) {
   tb <- x$table
   if (is.null(title) || inherits(title, "sx_auto")) { if (!is.null(main)) title <- main }       # `main` is the earlier name of `title`
   mods <- unique(tb$model); mm <- setdiff(mods, c("treat all", "treat none"))
   if (is.null(col)) col <- rep_len(c("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9"), length(mm))
-  col <- rep_len(col, length(mm))
+  col <- rep_len(col, length(mm)); lty <- .sx_lty(length(mm), lty, skip = if (reference) 2L, ncol = 6L)
   nb <- tb$net_benefit[tb$model %in% c(mm, "treat none")]
   if (is.null(ylim)) {
     top <- max(c(nb, tb$net_benefit[tb$model == "treat all"]), na.rm = TRUE)
     ylim <- c(-0.05 * max(top, 0.01), max(top, 0.01) * 1.05)
   }
-  lb <- .sx_text_set(list(title = paste0("Decision curve at time ", format(x$t)),
+  lb <- .sx_text_set(list(title = if (is.na(x$t)) "Decision curve" else paste0("Decision curve at time ", format(x$t)),
                           sub = "Net benefit against the risk threshold, with the two default strategies", xlab = "risk threshold", ylab = "net benefit"),
                      title, subtitle, xlab, ylab, caption,
                      cap0 = "How to read: a model helps at a threshold where its net benefit is above both 'treat all' and 'treat none'.")
@@ -521,8 +594,8 @@ plot.DecisionCurve <- function(x, ylim = NULL, col = NULL, lwd = 2, legend = TRU
     s <- tb[tb$model == "treat all", ]; graphics::lines(s$threshold, s$net_benefit, col = "grey45", lwd = 1, lty = 2)
     graphics::abline(h = 0, col = "grey20", lwd = 1)
   }
-  for (k in seq_along(mm)) { s <- tb[tb$model == mm[k], ]; graphics::lines(s$threshold, s$net_benefit, col = col[k], lwd = lwd) }
-  if (!is.null(leg)) .sx_legend_below(leg, col = c(col, if (reference) c("grey45", "grey20")), lty = c(rep(1, length(mm)), if (reference) c(2, 1)),
+  for (k in seq_along(mm)) { s <- tb[tb$model == mm[k], ]; graphics::lines(s$threshold, s$net_benefit, col = col[k], lwd = lwd, lty = lty[k]) }
+  if (!is.null(leg)) .sx_legend_below(leg, col = c(col, if (reference) c("grey45", "grey20")), lty = .sx_lty_c(lty, if (reference) c(2, 1)),
                                       lwd = c(rep(lwd, length(mm)), if (reference) c(1, 1)), cex = 0.85)
   .sx_decorate(lb, leg, 0.85)
   invisible(x)
@@ -539,7 +612,7 @@ plot.DecisionCurve <- function(x, ylim = NULL, col = NULL, lwd = 2, legend = TRU
     stop("anova: weighted direct models maximise a pseudo-likelihood; use the Wald tests of summary()", call. = FALSE)
   if (S7::S7_inherits(fit, DirectCIFFit) && isTRUE(fit@robust))
     warning("anova: the likelihood-ratio test ignores the clustering of the robust variance", call. = FALSE)
-  if (S7::S7_inherits(fit, CoxFit) && isTRUE(fit@robust))
+  if ((S7::S7_inherits(fit, CoxFit) || S7::S7_inherits(fit, ParSurvFit) || S7::S7_inherits(fit, CSCFit) || S7::S7_inherits(fit, ParCSCFit) || S7::S7_inherits(fit, CureFit)) && isTRUE(fit@robust))
     warning("anova: the likelihood-ratio test ignores the clustering of the robust variance", call. = FALSE)
   invisible(TRUE)
 }
@@ -553,24 +626,47 @@ plot.DecisionCurve <- function(x, ylim = NULL, col = NULL, lwd = 2, legend = TRU
 # Gompertz and the generalised gamma; the Weibull within the generalised gamma and the proportional-hazards spline model;
 # the log-normal within the generalised gamma); strata, offsets, ties, links, knots and cut points must be the same.
 .sx_nested <- function(a, b) {
+  whole <- list(a, b)
   if (!identical(class(a)[1L], class(b)[1L])) return("the two models are of different kinds")
   lost <- setdiff(.anova_terms(a), .anova_terms(b))
   if (length(lost)) return(paste0("the terms ", paste(lost, collapse = ", "), " are missing from the larger model"))
+  written <- function(v) if (is.list(v)) lapply(v, function(k) if (inherits(k, "formula")) deparse(k, width.cutoff = 500L) else k) else v      # the text of a formula, not its environment
   for (nm in c("strata_vars", "strata_levels", "offset_terms", "cause_offset_formulas", "ties", "link", "estimation", "kind", "type", "cluster_var", "constraint"))
-    if (!identical(.sx_slot(a, nm), .sx_slot(b, nm))) return(paste0("the two models differ in ", sub("_.*", "", nm), ", so their likelihoods are not nested"))
+    if (!identical(written(.sx_slot(a, nm)), written(.sx_slot(b, nm))))
+      return(paste0("the two models differ in ", if (nm == "cause_offset_formulas") "cause_offset" else sub("_.*", "", nm), ", so their likelihoods are not nested"))
+  if (S7::S7_inherits(a, FrailtyFit)) { a <- .sx_slot(a, "base") %||% a; b <- .sx_slot(b, "base") %||% b }     # parametric frailty models: their baselines
+  direct <- S7::S7_inherits(a, DirectCIFFit)
+  knots_of <- function(x) if (S7::S7_inherits(x, ParCSCFit)) lapply(x@models, function(m) m@knots) else .sx_slot(x, "knots")
   da <- .sx_slot(a, "dist") %||% .sx_slot(a, "baseline"); db <- .sx_slot(b, "dist") %||% .sx_slot(b, "baseline")
   if (is.character(da) && is.character(db)) {
     if (identical(da, db)) {
       if (!identical(.sx_slot(a, "scale"), .sx_slot(b, "scale"))) return("the two models put the covariates on different scales")
-      if (any(da %in% c("rp", "pwexp")) && !identical(.sx_slot(a, "knots"), .sx_slot(b, "knots"))) return("the two baselines have different knots or cut points")
+      if (any(da %in% c("rp", "pwexp", "spline")) && !identical(knots_of(a), knots_of(b))) return("the two baselines have different knots or cut points")
     } else {
       within <- list(exponential = c("weibull", "gompertz", "gengamma"), weibull = c("gengamma", "rp"), lognormal = "gengamma")
+      if (direct) within <- list(gompertz = "gompertz3", weibull = "spline")      # zeta = 0; log u(t) linear in log t
       ok <- length(da) == length(db) && all(mapply(function(x, y) x == y || y %in% within[[x]], da, db))
       if (!ok) return(paste0("the ", paste(da, collapse = "/"), " distribution is not a special case of the ", paste(db, collapse = "/"), " distribution"))
-      if (any(db == "rp" & da != "rp") && !identical(.sx_slot(b, "scale"), "PH")) return("the Weibull model is a special case of the spline model on the proportional-hazards scale only")
+      if (any(db == "rp" & da != "rp" & .sx_slot(b, "scale") != "PH")) return("the Weibull model is a special case of the spline model on the proportional-hazards scale only")
     }
   }
-  if (S7::S7_inherits(a, SurvXFit) && (!identical(a@time, b@time) || !identical(a@status, b@status))) return("the two models were not fitted to the same outcome")
+  if (S7::S7_inherits(a, ParSurvFit) && !is.null(a@anc)) {                              # shape covariates of the smaller model
+    lost <- vapply(names(a@anc$terms), function(k) length(setdiff(attr(a@anc$terms[[k]], "term.labels"), attr(b@anc$terms[[k]], "term.labels"))) > 0L, NA)
+    if (any(lost)) return("covariates of the shape parameters (anc) are missing from the larger model")
+  }
+  if (S7::S7_inherits(a, CureFit)) {
+    if (!identical(a@mixture, b@mixture)) return("one is a mixture and the other a non-mixture cure model")
+    lost <- setdiff(attr(a@cure_terms, "term.labels"), attr(b@cure_terms, "term.labels"))
+    if (length(lost)) return(paste0("the covariates ", paste(lost, collapse = ", "), " of the cured fraction are missing from the larger model"))
+    if (!identical(a@weights, b@weights)) return("the two models have different case weights")
+  }
+  if (direct) {
+    if (!identical(a@cond, b@cond)) return("the two models have different time distributions (cond) of the competing causes")
+    own <- function(x) names(x@coefficients)[x@index$role %in% c("tvc", "timing", "shape")]
+    if (length(lost <- setdiff(own(a), own(b)))) return(paste0("the parameters ", paste(lost, collapse = ", "), " are missing from the larger model"))
+  }
+  a <- whole[[1L]]; b <- whole[[2L]]
+  if ((S7::S7_inherits(a, SurvXFit) || S7::S7_inherits(a, CSCFit) || S7::S7_inherits(a, ParCSCFit)) && (!identical(a@time, b@time) || !identical(a@status, b@status))) return("the two models were not fitted to the same outcome")
   NULL
 }
 
@@ -595,6 +691,10 @@ plot.DecisionCurve <- function(x, ylim = NULL, col = NULL, lwd = 2, legend = TRU
   lr <- .sx_lr(lv[-1L], lv[-K], dd[-1L])                        # 2 (ll_k - ll_{k-1}) and its chi-square p-value
   chi <- c(NA_real_, lr$stat); p <- c(NA_real_, lr$p)
   forms <- vapply(fits, function(f) paste(deparse(stats::formula(f)[[3L]], width.cutoff = 500L), collapse = ""), "")
+  for (k in seq_along(fits)) if (S7::S7_inherits(fits[[k]], CureFit)) {        # the second formula of a cure model
+    tl <- attr(fits[[k]]@cure_terms, "term.labels")
+    forms[k] <- paste0(forms[k], "; cured fraction: ~ ", if (length(tl)) paste(tl, collapse = " + ") else "1")
+  }
   tab <- data.frame(loglik = lv, Df = dd, Chisq = chi, `Pr(>|Chi|)` = p, check.names = FALSE,
                     row.names = paste("Model", seq_along(fits)))
   structure(tab, heading = c("Likelihood-ratio tests of nested models\n", paste0(" Model ", seq_along(fits), ": ~ ", forms, collapse = "\n"), "\n"),
@@ -716,3 +816,10 @@ S7::method(anova, ParCSCFit) <- function(object, ...) .sx_anova(object, ...)
     if (all(is.na(v))) NA_integer_ else if (by == "auc") which.max(v) else which.min(v) }, integer(1))
 }
 
+# the risk thresholds of a decision curve, increasing and without repeated values
+.risk_thresholds <- function(thresholds, who) {
+  if (!is.numeric(thresholds) || !length(thresholds)) stop(who, ": thresholds must be numbers in [0, 1)", call. = FALSE)
+  thresholds <- sort(unique(as.double(thresholds)), na.last = TRUE)
+  if (any(!is.finite(thresholds) | thresholds < 0 | thresholds >= 1)) stop(who, ": thresholds must be in [0, 1)", call. = FALSE)
+  thresholds
+}

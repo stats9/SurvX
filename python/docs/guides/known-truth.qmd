@@ -1,0 +1,119 @@
+---
+title: "11. Data with known truth"
+order: 11
+---
+
+## The question
+
+Real data never say whether an analysis was right, because the truth is not known. To check a method, plan a study or
+teach, one needs data **drawn from a stated mechanism**, together with the true values that an analysis should
+recover.
+
+## A first data set
+
+Two causes, two covariates and random censoring; `sim_surv()` returns the data and remembers how they were made.
+
+```{python}
+import numpy as np
+import pandas as pd
+import survx
+
+pd.set_option("display.width", 110, "display.max_columns", None)
+```
+
+```{python}
+causes = {"relapse": {"baseline": "weibull", "rate": 0.15, "shape": 1.2, "formula": "~ trt + age", "coef": [-0.5, 0.3]},
+          "death": {"baseline": "gompertz", "rate": 0.05, "shape": 0.08, "formula": "~ age", "coef": 0.5}}
+d = survx.sim_surv(n=500, covariates={"age": survx.sim_normal(), "trt": survx.sim_binary(0.5)}, causes=causes,
+                   censoring=survx.cens_uniform(2, 12), times=[2, 5, 10], rng=1)
+print(d.to_frame().head(4))
+```
+
+## The truth that belongs to it
+
+```{python}
+new = pd.DataFrame({"age": 0.0, "trt": [0, 1]})
+s = survx.sim_surv(causes=causes, data=new, times=[2, 5, 10], rng=1)
+print(s.truth["cif"][:, :, 0])                 # true incidence of relapse, control and treated
+```
+
+An analysis can now be compared with the number it is supposed to estimate:
+
+```{python}
+fit = survx.csc("Event(time, status) ~ trt + age", d.to_frame())
+print(fit.predict(new, times=[2, 5, 10], cause=1))
+```
+
+The differences are sampling error: one data set of 500 is one realisation. Whether a method is unbiased is judged
+over many (document 12).
+
+## What can be built in
+
+| Feature | Argument |
+|---|---|
+| competing events; subdistribution or cumulative incidence models | `causes`, `scale=` |
+| time-varying effects | `tt=`, `tvc=` |
+| cured fraction | `cure=` |
+| clusters and frailty | `cluster=`, `frailty=` |
+| censoring that depends on covariates or on the frailty | `cens_dependent()`, `cens_informative()` |
+| delayed entry, interval censoring, rounded (tied) times | `entry=`, `interval=`, `round=` |
+| a stated proportion of censoring or share of each cause | `target=` |
+| assignment of treatment that depends on covariates | `sim_binary(formula=)` |
+| a recruiting trial with interim looks | `trial=sim_trial()` |
+
+```{python}
+m = survx.sim_surv(n=4000, covariates={"x": survx.sim_normal()},
+                   causes={"baseline": "weibull", "rate": 0.2, "shape": 1.3, "formula": "~ x", "coef": 0.6},
+                   target={"censored": 0.3}, censoring=survx.cens_exponential(0.1), rng=2)
+print((m.to_frame()["status"] == 0).mean())      # the censored share asked for
+```
+
+```{python}
+#| fig-cap: "Kaplan-Meier estimate from the data and the truth of the mechanism."
+import matplotlib.pyplot as plt
+u = survx.sim_surv(n=500, causes={"baseline": "weibull", "rate": 0.2, "shape": 1.5}, censoring=survx.cens_uniform(2, 8), rng=3)
+fig, ax = plt.subplots(figsize=(7, 4.5))
+survx.km("Event(time, status) ~ 1", u.to_frame()).plot(ax=ax, risk_table=False, title="500 subjects and the true survival")
+t = np.linspace(0, 8, 200)
+ax.plot(t, np.exp(-0.2 * t**1.5), color="#D55E00", ls="--", label="truth")
+ax.legend(frameon=False);
+```
+
+## Report how the data were made
+
+```{python}
+print(survx.sim_describe(d))
+```
+
+The text can go into the methods section or supplement of a paper; with the same `rng` the data are
+reproduced exactly, in R as well (`seed =` and `rng = "core"` there).
+
+## Fitted models as mechanisms
+
+`simulate()` draws new event times from a fitted model, for a parametric bootstrap or a plasmode study:
+
+```{python}
+sims = fit.simulate(nsim=2, rng=4, newdata=new)
+print(sims)
+```
+
+## When not to rely on simulated data
+
+* A result holds for the mechanisms simulated, not for all data. Choose them near the real application and include
+  ones that break the assumptions.
+* A method that wins on data from its own model is only shown to be consistent with itself.
+* Numbers drawn with a version before 1.0.1 may differ; record the version and `rng`.
+
+## References
+
+Beyersmann J, Latouche A, Buchholz A, Schumacher M (2009). Simulating competing risks data in survival analysis.
+*Statistics in Medicine* 28:956-971.
+
+Morris TP, White IR, Crowther MJ (2019). Using simulation studies to evaluate statistical methods. *Statistics in
+Medicine* 38:2074-2102.
+
+All sources of the methods: `sx_references("sim_surv")`.
+
+```{python}
+survx.show_versions();
+```

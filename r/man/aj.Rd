@@ -102,6 +102,8 @@ that are at least \eqn{Q}; the suprema are those of \eqn{|\tilde W^{(1)} - \tild
 \eqn{(1-\alpha)} quantile of the suprema, cut to [-1, 1]. The band is the attribute \code{"diff_band"} of \code{tests}
 (a list with \code{level}, \code{B}, the boundary values \code{q}, the group names and the data frame \code{curves} with
 columns \code{cause}, \code{time}, \code{diff}, \code{lower}, \code{upper}). The band has the same level as the intervals.
+The printed column "band of the difference" is \eqn{q}: one value for all times. If \eqn{Q > q}, the band leaves out 0 at some time, that is, the
+curves differ; if not, 0 is inside the band at every time. An interval for the difference at one chosen time is narrower as a rule.
 }
 \subsection{Simultaneous band}{
 With \code{band}, the process \eqn{\sqrt{n}\{\hat F_k(t) - F_k(t)\}} is approximated by resampling: the martingale

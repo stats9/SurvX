@@ -140,8 +140,17 @@ of the model and should not be reported as data-based.
     shape parameters needs them in \code{newdata}.
   \item "... is not available for a model with time-varying coefficients (tt())": the effect of a
     \code{tt()} term depends on time; \code{\link{tt_effect}} reports it at chosen times.
-  \item "newdata does not have the variable(s) of the model: 'x'" names the missing columns;
+  \item "newdata does not have the variable(s) of the model: 'x'" names the missing columns. Every variable
+    of the model that was a column of the data of the fit must be a column of \code{newdata}; a variable of the
+    same name in the workspace is not used. Other names in the formula, such as the constant \code{k} of
+    \code{I(age - k)}, are read where the formula was written, and "newdata has ... row(s) but ..." says that
+    such a variable has another length than \code{newdata};
     "newdata: factor ... has new level ..." names a level that the fit did not see.
+  \item A missing covariate in \code{newdata} gives a missing prediction. The figures (\code{plot()}, \code{autoplot()}) and
+    \code{\link{cif_data}} stop with "newdata has missing values in row(s) ...", because a curve needs every covariate.
+  \item "the prediction cannot be computed: the covariates are far from 0" (models with \code{frailty()} terms): the baseline
+    hazard refers to covariate values of 0; use \code{I(year - 2000)}, say, in the formula and fit again. The predictions of the
+    other models do not depend on the origin of a covariate.
 }
 }
 

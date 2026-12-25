@@ -20,11 +20,7 @@
   if (is.null(fm)) return(matrix(0, n, 0L))
   if (!inherits(fm, "formula") || length(fm) != 2L) stop(what, ": 'formula' must be one-sided, for example ~ trt + age", call. = FALSE)
   if (is.null(data)) stop(what, ": 'formula' needs 'data' or 'covariates'", call. = FALSE)
-  mm <- .sim_mm_fast(fm, data)
-  if (is.null(mm)) mm <- tryCatch(stats::model.matrix(fm, data), error = function(e) stop(what, ": the formula cannot be evaluated in 'data': ", conditionMessage(e), call. = FALSE))
-  X <- mm[, colnames(mm) != "(Intercept)", drop = FALSE]
-  if (nrow(X) != n) stop(what, ": the formula dropped rows with missing values; give complete covariates", call. = FALSE)
-  X
+  .sim_mm(fm, data, n, what, "")
 }
 
 # breaks, intercepts (nk x 2), coefficients (columns x nk) and design matrices of the two discrete causes

@@ -4,6 +4,7 @@
 // R wrappers size them.
 #include "survcore/survcore.h"
 #include "memcheck_forest.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -134,12 +135,29 @@ int main(int argc, char** argv) {
         tally(sc_coxph_score(n, p, nullptr, d.time.data(), d.status.data(), nullptr, X, nullptr, off.data(), ties, b3.data(), Us.data()));
       }
       tally(sc_coxph_baseline(n, p, d.time.data(), d.status.data(), X, nullptr, 1, b.data(), nullptr, ot.data(), ch.data(), &m));
-      // many time-varying designs of the same rows: column 0 times one and two columns of a basis of time, on 1 and 3 threads
-      V Bt(static_cast<size_t>(n) * 2), tvll(3); I tvok(3), st = {0, 0, 1, 3}, src = {0, 0, p - 1}, bc = {0, 0, 1};
-      for (int i = 0; i < n; ++i) { Bt[2 * i] = std::log(d.time[i] + 1.0); Bt[2 * i + 1] = std::sqrt(d.time[i]); }
-      for (int th = 1; th <= 3; th += 2)
-        tally(sc_coxph_tv_batch(n, p, d.entry.data(), d.time.data(), d.status.data(), d.strata.data(), X, nullptr, nullptr, 0, 50, 1e-9,
-                                2, Bt.data(), 3, st.data(), src.data(), bc.data(), th, tvll.data(), tvok.data()));
+      // effects that change with time: a smooth function (one group per event time), two steps (two groups, rows that start or end inside a group) and
+      // both, with and without strata, entry, weights and offset, on 1 and 3 threads
+      V et; for (int i = 0; i < n; ++i) if (d.status[i] != 0) et.push_back(d.time[i]);
+      std::sort(et.begin(), et.end()); et.erase(std::unique(et.begin(), et.end()), et.end());
+      if (const int mt = static_cast<int>(et.size())) {
+        V Bt(static_cast<size_t>(mt) * 3), tvll(4), wt(n), of(n); I tvok(4), st = {0, 0, 1, 2, 4}, src = {0, p - 1, 0, p - 1}, bc = {0, 1, 0, 2};
+        for (int j = 0; j < mt; ++j) { Bt[3 * j] = std::log(et[j] + 1.0); Bt[3 * j + 1] = j > mt / 2; Bt[3 * j + 2] = j > mt / 3; }
+        for (int i = 0; i < n; ++i) { wt[i] = i % 5 == 0 ? 0.0 : 0.5 + i % 3; of[i] = 0.2 * std::sin(1.0 + i); }
+        V tb(4 * p + 4), tvv(4 * static_cast<size_t>((p + 2) * (p + 2))), tU(static_cast<size_t>(n) * (p + 2)), tt(n), th_(n); I ts(n); int tm = 0;
+        for (int k = 0; k < 4; ++k) {
+          const double *en = k & 1 ? d.entry.data() : nullptr, *ww = k & 2 ? wt.data() : nullptr, *oo = k & 2 ? of.data() : nullptr;
+          const int* ss = k == 1 || k == 2 ? d.strata.data() : nullptr;
+          tally(sc_coxph_tv_batch(n, p, en, d.time.data(), d.status.data(), ss, X, ww, oo, k % 2, 50, 1e-9, mt, et.data(), 3, Bt.data(), 4, st.data(),
+                                  src.data(), bc.data(), 1 + 2 * (k / 2), tvll.data(), tvok.data(), k ? tb.data() : nullptr, k ? tvv.data() : nullptr));
+          V b0(p + 2, 0.1);
+          for (int u = 0; u < 2; ++u) {
+            tally(sc_coxph_tv_score(n, p, en, d.time.data(), d.status.data(), ss, X, ww, oo, u, mt, et.data(), 3, Bt.data(), 2, src.data() + 2 * u,
+                                    bc.data() + u, b0.data(), tU.data()));
+            tally(sc_coxph_tv_baseline(n, p, en, d.time.data(), d.status.data(), ss, X, ww, oo, u, mt, et.data(), 3, Bt.data(), 2, src.data() + 2 * u,
+                                       bc.data() + u, b0.data(), tt.data(), th_.data(), ts.data(), &tm));
+          }
+        }
+      }
       V lp(5, 0.2), out(static_cast<size_t>(5) * m);
       tally(sc_predict_from_cumhaz(m, ch.data(), 5, lp.data(), 0, out.data()));
       tally(sc_predict_from_cumhaz(m, ch.data(), 5, lp.data(), 1, out.data()));
@@ -425,7 +443,7 @@ int main(int argc, char** argv) {
       V out(static_cast<size_t>(M) * nt * 23); I ref(nt);
       tally(sc_assess(n, d.time.data(), d.cause.data(), 1, nt, tm.data(), M, rk.data(), 10, 1.96, out.data(), ref.data(), nullptr, 7, nullptr, nullptr, 0, 0, nullptr, nullptr));
       tally(sc_assess(n, d.time.data(), d.cause.data(), 1, nt, tm.data(), M, rk.data(), 10, 1.96, out.data(), ref.data(), nullptr, 7, nullptr, nullptr, 1, 0, nullptr, nullptr));
-      for (int mk : {1, 2, 4, 3, 5, 6}) tally(sc_assess(n, d.time.data(), d.cause.data(), 1, nt, tm.data(), M, rk.data(), 10, 1.96, out.data(), ref.data(), nullptr, mk, nullptr, nullptr, 0, 0, nullptr, nullptr));
+      for (int mk : {1, 2, 4, 3, 5, 6, 12, 15, 20, 28, 31}) tally(sc_assess(n, d.time.data(), d.cause.data(), 1, nt, tm.data(), M, rk.data(), 10, 1.96, out.data(), ref.data(), nullptr, mk, nullptr, nullptr, 0, 0, nullptr, nullptr));
       { V oi(static_cast<size_t>(M) * 9); I rf(1);
         tally(sc_assess_integrated(n, d.time.data(), d.cause.data(), 1, nt, tm.data(), M, rk.data(), 1.96, oi.data(), rf.data(), nullptr, nullptr, nullptr, 0, 0, nullptr, nullptr)); }
       { V th(n + 1), se(n + 1), sp(n + 1); int mm = 0;
@@ -442,6 +460,21 @@ int main(int argc, char** argv) {
       V obs(n), ici(3);
       tally(sc_smooth_calibration(n, d.time.data(), d.cause.data(), 1, rk.data(), 1.0, obs.data(), ici.data(), nullptr, 0, nullptr, nullptr));
       tally(sc_smooth_calibration(n, d.time.data(), d.cause.data(), 1, rk.data() + 2 * nt * n, 1.0, nullptr, ici.data(), nullptr, 0, nullptr, nullptr));
+      {
+        std::vector<int> y01(n), bcl(n), ybad(n, 1); V bw(n), bo(11), bg = {0.0, 0.3, 1.0}, bgo(3), pbad(n, 1.5);
+        for (int i = 0; i < n; ++i) { y01[i] = i % 3 == 0; bcl[i] = i % 7; bw[i] = i % 4; }
+        tally(sc_binary_calibration(n, y01.data(), rk.data(), 1.96, nullptr, nullptr, obs.data(), bo.data(), 3, bg.data(), bgo.data()));
+        tally(sc_binary_calibration(n, y01.data(), rk.data(), 1.96, bw.data(), bcl.data(), nullptr, bo.data(), 0, nullptr, nullptr));
+        V same(n, 0.5), sep(n); for (int i = 0; i < n; ++i) sep[i] = y01[i] ? 1.0 : 0.0;
+        tally(sc_binary_calibration(n, y01.data(), same.data(), 1.96, nullptr, bcl.data(), obs.data(), bo.data(), 3, bg.data(), bgo.data()));
+        tally(sc_binary_calibration(n, y01.data(), sep.data(), 1.96, bw.data(), nullptr, obs.data(), bo.data(), 3, bg.data(), bgo.data()));
+        int refused = 0;
+        refused += sc_binary_calibration(n, ybad.data(), rk.data(), 1.96, nullptr, nullptr, obs.data(), bo.data(), 0, nullptr, nullptr) != 0;
+        refused += sc_binary_calibration(n, y01.data(), pbad.data(), 1.96, nullptr, nullptr, obs.data(), bo.data(), 0, nullptr, nullptr) != 0;
+        refused += sc_binary_calibration(0, y01.data(), rk.data(), 1.96, nullptr, nullptr, obs.data(), bo.data(), 0, nullptr, nullptr) != 0;
+        refused += sc_binary_calibration(n, y01.data(), rk.data(), 1.96, nullptr, nullptr, obs.data(), bo.data(), 2, nullptr, bgo.data()) != 0;
+        if (refused != 4) { std::printf("sc_binary_calibration accepted %d invalid calls\n", 4 - refused); return 1; }
+      }
       V pobs(n), pps(n), pout(4), pg = {0.0, 0.2, 0.9}, pgo(3);
       tally(sc_pseudo_calibration(n, d.time.data(), d.cause.data(), 1, rk.data(), 1.0, NAN, pobs.data(), pps.data(), pout.data(), 3, pg.data(), pgo.data()));
       tally(sc_pseudo_calibration(n, d.time.data(), d.cause.data(), 1, rk.data(), 1.0, 0.1, nullptr, nullptr, pout.data(), 0, nullptr, nullptr));
@@ -648,6 +681,13 @@ int main(int argc, char** argv) {
       tally(sc_par_frailty2(n, 1, 1, 0, 0, 0, nullptr, nullptr, t.data(), nullptr, s.data(), X1.data(), nullptr, nullptr, 1,
                             Vv.data(), vg.data(), cl.data(), 5, nullptr, 50, 1e-8, th.data(), va.data(), &inf, nullptr, nullptr));   // valid flags
     }
+    { // sc_cure_fit2 in a sample large enough for the search of starting values in a subsample; without and with entry, weights and clusters
+      const int m = 4100; V tt(m), en(m), x1(m), wt(m), th(8), va(64), sc(static_cast<std::size_t>(m) * 8); I st(m), cc(m); sc_fit_info inf{};
+      for (int i = 0; i < m; ++i) { tt[i] = 0.05 + 0.001 * ((i * 7919) % m); en[i] = i % 3 ? 0.0 : 0.3 * tt[i]; x1[i] = ((i * 31) % 17) / 8.0 - 1.0; wt[i] = 1.0 + i % 2; st[i] = tt[i] < 2.5 && i % 4; cc[i] = i / 10; }
+      for (int mix = 0; mix < 2; ++mix) for (int more = 0; more < 2; ++more)
+        tally(sc_cure_fit2(m, 1, 1, 1, 0, 0, nullptr, mix, more ? en.data() : nullptr, tt.data(), st.data(), x1.data(), x1.data(), more ? wt.data() : nullptr, more ? cc.data() : nullptr,
+                           more ? 410 : 0, nullptr, 50, 1e-8, th.data(), va.data(), va.data(), sc.data(), &inf));
+    }
     { // sc_cure_fit2: negative and NaN weight, all event weights 0, cluster out of range, n_cluster 0, theta null
       I cl(n), clb(n), s1(n, 0); for (int i = 0; i < n; ++i) { cl[i] = i / 2; clb[i] = i / 2; } clb[9] = 5; s1[3] = 1;
       V wn(n, 1.0), wnan(n, 1.0), w0(n, 1.0), X1(n, 0.3), th(8), va(64); wn[2] = -1.0; wnan[5] = NAN; w0[3] = 0.0;
@@ -805,28 +845,36 @@ int main(int argc, char** argv) {
       int arm[6] = {0, 1, 0, 1, 0, 1}; double e6[6] = {0.5, 0.5, 0.5, 0.5, 0.5, 0.5};
       V Fo(24, 0.1), So(24, 0.9), Go(24, 0.95), Fa6(12, 0.2), dl(24, 0.01); double psi[2], se2[2], df[1], dfs[1], rt[1], lr[1];
       for (int aug = 0; aug <= 1; ++aug) for (int sl = 0; sl <= 1; ++sl) {
-        tally(sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, aug, sl, nullptr, psi, se2, df, dfs, rt, lr));
-        tally(sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), dl.data(), aug, sl, nullptr, psi, se2, df, dfs, rt, lr)); }
+        tally(sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, aug, sl, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr));
+        tally(sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), dl.data(), aug, sl, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr)); }
       V Gz = Go; Gz[23] = 0.0; V e0(6, 0.5); e0[0] = 0.0; double tbad[1] = {1.5}; int arm_bad[6] = {0, 1, 0, 1, 0, 2}; double dlbad[24]; for (int i = 0; i < 24; ++i) dlbad[i] = -0.5;
-      ++tried; refused += sc_aiptw_cif(1, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, psi, se2, df, dfs, rt, lr) != 0;
-      ++tried; refused += sc_aiptw_cif(n6, 1, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, psi, se2, df, dfs, rt, lr) != 0;
-      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, nullptr, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, psi, se2, df, dfs, rt, lr) != 0;
-      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 0, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, psi, se2, df, dfs, rt, lr) != 0;
-      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tbad, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, psi, se2, df, dfs, rt, lr) != 0;
-      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e0.data(), Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, psi, se2, df, dfs, rt, lr) != 0;
-      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm_bad, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, psi, se2, df, dfs, rt, lr) != 0;
-      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Gz.data(), Fa6.data(), nullptr, 1, 1, nullptr, psi, se2, df, dfs, rt, lr) != 0;
-      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), dlbad, 1, 1, nullptr, psi, se2, df, dfs, rt, lr) != 0;
-      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 2, 1, nullptr, psi, se2, df, dfs, rt, lr) != 0;
-      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, nullptr, se2, df, dfs, rt, lr) != 0;
+      ++tried; refused += sc_aiptw_cif(1, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+      ++tried; refused += sc_aiptw_cif(n6, 1, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, nullptr, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 0, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tbad, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e0.data(), Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm_bad, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Gz.data(), Fa6.data(), nullptr, 1, 1, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), dlbad, 1, 1, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 2, 1, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+      ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, nullptr, se2, df, dfs, rt, lr) != 0;
+      { // target populations, estimated treatment model, clusters
+        double Pm[12] = {0.6, 0.4, 0.3, 0.7, 0.5, 0.5, 0.2, 0.8, 0.7, 0.3, 0.4, 0.6}, Xm[12] = {1, 0.1, 1, 0.9, 1, 0.4, 1, 1.2, 1, 0.3, 1, 0.7}, wm[6], hm[6]; int cl6[6] = {0, 0, 1, 1, 2, 2}, clb[6] = {0, -1, 0, 0, 0, 0};
+        for (int g = 0; g < 4; ++g) { tally(sc_balancing_weights(n6, 2, Pm, arm, g, 1, 0, wm, hm, nullptr));
+          tally(sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, 2, g % 2 ? Xm : nullptr, Pm, g, 1, wm, g < 2 ? cl6 : nullptr, psi, se2, df, dfs, rt, lr)); }
+        ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, 2, Xm, nullptr, 2, 0, wm, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+        ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, 2, Xm, Pm, 5, 0, wm, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+        ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, 2, Xm, Pm, 1, 2, wm, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+        ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, clb, psi, se2, df, dfs, rt, lr) != 0; }
       { // case weights, event times between grid times, censoring times off the grid
         double cwv[6] = {1, 2, 1, 3, 1, 2}, cwneg[6] = {1, -2, 1, 3, 1, 2}, cwz[6] = {0, 0, 0, 0, 0, 0}; double tm2[6] = {1, 2, 2.5, 1, 2, 3}, tm3[6] = {1, 1.5, 3, 1, 2, 3};
         for (int aug = 0; aug <= 1; ++aug) {
-          tally(sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, aug, 1, cwv, psi, se2, df, dfs, rt, lr));
-          tally(sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm2, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, aug, 1, nullptr, psi, se2, df, dfs, rt, lr)); }
-        ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, cwneg, psi, se2, df, dfs, rt, lr) != 0;
-        ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, cwz, psi, se2, df, dfs, rt, lr) != 0;
-        ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm3, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, psi, se2, df, dfs, rt, lr) != 0; } }
+          tally(sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, aug, 1, cwv, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr));
+          tally(sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm2, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, aug, 1, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr)); }
+        ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, cwneg, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+        ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, cwz, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr) != 0;
+        ++tried; refused += sc_aiptw_cif(n6, 2, 1, ng, grid, tau, tm3, st6, 1, arm, e6, Fo.data(), So.data(), Go.data(), Fa6.data(), nullptr, 1, 1, nullptr, 0, nullptr, nullptr, 0, 0, nullptr, nullptr, psi, se2, df, dfs, rt, lr) != 0; } }
     ++tried; refused += sc_kaplan_meier(0, t.data(), s.data(), nullptr, o.data(), o.data(), o.data(), o.data(), o.data(), &m) != 0;
     ++tried; refused += sc_kaplan_meier(n, nullptr, s.data(), nullptr, o.data(), o.data(), o.data(), o.data(), o.data(), &m) != 0;
     ++tried; refused += sc_kaplan_meier(n, tneg.data(), s.data(), nullptr, o.data(), o.data(), o.data(), o.data(), o.data(), &m) != 0;
@@ -848,17 +896,31 @@ int main(int argc, char** argv) {
     { // non-finite offset (ADR-011): refused by all four offset-carrying Cox functions
       V onan(n, 0.0), oinf(n, 0.0); onan[4] = NAN; oinf[7] = INFINITY; V xx(n); for (int i = 0; i < n; ++i) xx[i] = i % 3;
       V mt(n), xb(n), U(n);
-      { V Bt(n, 1.0), ll(1); I ok(1), st = {0, 1}, zero = {0}, out = {5}, back = {1, 0};
+      { V et; for (int i = 0; i < n; ++i) if (s[i] != 0) et.push_back(t[i]);
+        std::sort(et.begin(), et.end()); et.erase(std::unique(et.begin(), et.end()), et.end());
+        const int me = static_cast<int>(et.size());
+        V Bt(n, 1.0), ll(1), late(et), U2(2 * n), b2(2, 0.1); I ok(1), st = {0, 1}, zero = {0}, out = {5}, back = {1, 0}, ks(n); int mm = 0;
+        for (int j = 0; j < me; ++j) Bt[j] = j;
         auto call = [&](const double* B, const I& a, const I& s_, const I& bc, int th, const double* off) {
-          return sc_coxph_tv_batch(n, 1, nullptr, t.data(), s.data(), nullptr, xx.data(), nullptr, off, 0, 10, 1e-8, 1, B, 1, a.data(),
-                                   s_.data(), bc.data(), th, ll.data(), ok.data()); };
+          return sc_coxph_tv_batch(n, 1, nullptr, t.data(), s.data(), nullptr, xx.data(), nullptr, off, 0, 10, 1e-8, me, et.data(), 1, B, 1, a.data(),
+                                   s_.data(), bc.data(), th, ll.data(), ok.data(), nullptr, nullptr); };
         ++tried; refused += call(nullptr, st, zero, zero, 1, nullptr) != 0;
         ++tried; refused += call(Bt.data(), back, zero, zero, 1, nullptr) != 0;
         ++tried; refused += call(Bt.data(), st, out, zero, 1, nullptr) != 0;
         ++tried; refused += call(Bt.data(), st, zero, out, 1, nullptr) != 0;
         ++tried; refused += call(Bt.data(), st, zero, zero, 0, nullptr) != 0;
-        // a non-finite offset is not an invalid call of the batch: every model is reported as not converged
-        ++tried; refused += call(Bt.data(), st, zero, zero, 1, onan.data()) == 0 && ok[0] == 0; }
+        ++tried; refused += call(Bt.data(), st, zero, zero, 1, onan.data()) != 0;
+        for (double& v : late) v += 1.0;                                       // events at times that are not in et
+        std::reverse(et.begin(), et.end());
+        if (me < 2) et[0] = NAN;
+        for (const V& e : {late, et}) {
+          ++tried; refused += sc_coxph_tv_batch(n, 1, nullptr, t.data(), s.data(), nullptr, xx.data(), nullptr, nullptr, 0, 10, 1e-8, me, e.data(), 1, Bt.data(), 1,
+                                                st.data(), zero.data(), zero.data(), 1, ll.data(), ok.data(), nullptr, nullptr) != 0;
+          ++tried; refused += sc_coxph_tv_score(n, 1, nullptr, t.data(), s.data(), nullptr, xx.data(), nullptr, nullptr, 0, me, e.data(), 1, Bt.data(), 1, zero.data(),
+                                                zero.data(), b2.data(), U2.data()) != 0;
+          ++tried; refused += sc_coxph_tv_baseline(n, 1, nullptr, t.data(), s.data(), nullptr, xx.data(), nullptr, nullptr, 0, me, e.data(), 1, Bt.data(), 1, zero.data(),
+                                                   zero.data(), b2.data(), mt.data(), xb.data(), ks.data(), &mm) != 0;
+        } }
       ++tried; refused += sc_coxph_ext(n, 1, nullptr, t.data(), s.data(), nullptr, xx.data(), nullptr, onan.data(), 0, 10, 1e-8, b.data(), v.data(), &info) != 0;
       ++tried; refused += sc_coxph_ext(n, 1, nullptr, t.data(), s.data(), nullptr, xx.data(), nullptr, oinf.data(), 1, 10, 1e-8, b.data(), v.data(), &info) != 0;
       V ot(n), ch(n); I os(n);
@@ -918,6 +980,7 @@ int main(int argc, char** argv) {
           { ++tried; refused += sc_assess(n, t.data(), c.data(), 1, 1, t.data(), 1, r.data(), 10, 1.96, o.data(), ref.data(), b[1] ? Wm.data() : nullptr, 3, nullptr, nullptr, b[0], 2, Xc.data(), nullptr) != 0; }
         ++tried; refused += sc_assess(n, t.data(), c.data(), 1, 1, t.data(), 1, r.data(), 10, 1.96, o.data(), ref.data(), Wm.data(), 3, nullptr, nullptr, 2, 0, nullptr, sgbad.data()) != 0;
         ++tried; refused += sc_assess(n, t.data(), c.data(), 1, 1, t.data(), 1, r.data(), 10, 1.96, o.data(), ref.data(), Wm.data(), 3, nullptr, nullptr, 3, 2, Xnan.data(), nullptr) != 0;
+        ++tried; refused += sc_assess(n, t.data(), c.data(), 1, 1, t.data(), 1, r.data(), 10, 1.96, o.data(), ref.data(), nullptr, 32, nullptr, nullptr, 0, 0, nullptr, nullptr) != 0;
         ++tried; refused += sc_assess(n, t.data(), c.data(), 1, 1, t.data(), 1, r.data(), 10, 1.96, o.data(), ref.data(), Wm.data(), 3, nullptr, nullptr, 3, 2, Xc.data(), sgbad.data()) != 0;
       }
       tally(sc_concordance(n, t.data(), c.data(), 1, pp2.data(), 1e300, 0, 1.96, o6.data(), nullptr, nullptr, wok.data(), cl.data()));
@@ -977,9 +1040,19 @@ int main(int argc, char** argv) {
     ++tried; refused += sc_roc_multiclass(n, 3, y.data(), 1, x.data(), nullptr, a.data(), &M) != 0;   // a class without subjects
     ++tried; refused += sc_roc_multiclass(n, 3, y3.data(), 2, P.data(), nullptr, a.data(), &M) != 0;
     ++tried; refused += sc_roc_multiclass(n, 3, y3.data(), 1, x.data(), wneg.data(), a.data(), &M) != 0;
+    {
+      std::vector<int> mp(6);
+      std::vector<double> se1(static_cast<std::size_t>(2 * n + 3)), sp1(se1.size()), se2(2 * se1.size()), sp2(se2.size());   // exactly the room stated in survcore.h
+      tally(sc_roc_pairs(n, 3, y3.data(), 3, P.data(), nullptr, mp.data(), se2.data(), sp2.data()));
+      tally(sc_roc_pairs(n, 3, y3.data(), 1, x.data(), w.data(), mp.data(), se1.data(), sp1.data()));
+      ++tried; refused += sc_roc_pairs(n, 3, y.data(), 1, x.data(), nullptr, mp.data(), se1.data(), sp1.data()) != 0;
+      ++tried; refused += sc_roc_pairs(n, 3, y3.data(), 2, P.data(), nullptr, mp.data(), se2.data(), sp2.data()) != 0;
+      ++tried; refused += sc_roc_pairs(n, 3, y3.data(), 1, x.data(), wneg.data(), mp.data(), se1.data(), sp1.data()) != 0;
+      ++tried; refused += sc_roc_pairs(n, 3, y3.data(), 1, x.data(), nullptr, nullptr, se1.data(), sp1.data()) != 0;
+    }
     V po(8);
     for (int design = 0; design < 3; ++design) for (int method = 0; method < 2; ++method) for (int index = 0; index < 3; ++index) for (int solve = 0; solve < 3; ++solve) {
-      V par = {index == 1 ? 0.06 : (index == 2 ? 0.5 : 0.7), index == 1 ? 0.12 : (index == 2 ? 1.2 : 0.85), 1.0, 1.2, 1.5, 0.05, 2.0, 0.8, 60.0,
+      V par = {index == 1 ? 0.06 : (index == 2 ? 0.5 : 0.7), index == 1 ? 0.12 : (index == 2 ? 0.8 : 0.85), 1.0, 1.2, 1.5, 0.05, 2.0, 0.8, 60.0,
                index == 2 ? 0.2 : 0.0, index == 1 ? 0.2 : 1.0, 0.4, 0.5};
       if (method == 0 && (index != 0 || design == 2)) { ++tried; refused += sc_roc_power(design, method, index, solve, par.data(), 13, po.data()) != 0; }
       else tally(sc_roc_power(design, method, index, solve, par.data(), 13, po.data())); }
@@ -1096,6 +1169,9 @@ int main(int argc, char** argv) {
         tally(run(nullptr, ca, method, span, 5.0, nullptr, x, tt));
         tally(run(en.data(), ca, method, span, 100.0, w.data(), x, tt));
       }
+    for (int method = 0; method < 3; ++method)                // without the values at every event time
+      tally(sc_roc_id(n, nullptr, tm.data(), ca.data(), 1, 2, x.data(), nullptr, method, 0.5, 5.0, 2, tt.data(), m.data(), th.data(), se.data(),
+                      sp.data(), au.data(), ga.data(), &ne, et.data(), nullptr, nullptr, nullptr));
     V late = {50.0, 60.0};
     tally(run(nullptr, ca, 2, 0.5, 5.0, nullptr, x, late));   // no subject at risk: empty curves
     I cnone(n, 0); V xbad(x); xbad[2] = NAN; V wneg(w); wneg[0] = -1; V enbad(en); enbad[0] = tm[0]; V tz = {0.0, 1.0};
@@ -1128,6 +1204,8 @@ int main(int argc, char** argv) {
           tally(run(st, link, basis, 1, rho, 0.02, 3.0, nullptr, x, tt));
           tally(run(st, link, basis, 3, rho, 0.0, 3.0, w.data(), x, tt));
         }
+    tally(sc_roc_static(n, tm.data(), st.data(), 2, x.data(), nullptr, 0, 0, 1, 1.0, 0.02, 3.0, 2, tt.data(), m.data(), th.data(), se.data(),
+                        sp.data(), au.data(), &ne, et.data(), nullptr, co.data(), ba.data()));
     I none(n, 0), two(st); two[0] = 2; V xbad(x); xbad[2] = NAN; V wneg(w); wneg[0] = -1; V late = {1.0, 5.0};
     ++tried; refused += run(none, 0, 0, 1, 1.0, 0.02, 3.0, nullptr, x, tt) != 0;
     ++tried; refused += run(two, 0, 0, 1, 1.0, 0.02, 3.0, nullptr, x, tt) != 0;
@@ -2104,6 +2182,16 @@ int main(int argc, char** argv) {
       tally(sc_fg_fit_baseline(n, 2, e2.data(), t.data(), st.data(), 1, X.data(), ww2.data(), oo2.data(), nullptr, nullptr, 1, 2, Z.data(), 1, Z.data(), 1, b.data(), X.data(), bt.data(), ht.data(), os.data(), &m));
       tally(sc_fg_fit_baseline(n, 2, e2.data(), t.data(), st.data(), 1, X.data(), nullptr, nullptr, nullptr, nullptr, 1, 2, Z.data(), 0, nullptr, 1, b.data(), nullptr, bt.data(), ht.data(), os.data(), &m));
     }
+    {                                                    // nobody censored: no censoring model, weights 1 (without and with entry)
+      std::vector<double> e3(n), cb3(2), cv3(4), V3(4); std::vector<int> s3(n); sc_fit_info i3;
+      for (int i = 0; i < n; ++i) { e3[i] = i % 2 ? 0.0 : 0.4 * t[i]; s3[i] = 1 + i % 2; }
+      for (int ent = 0; ent < 2; ++ent) {
+        b[0] = b[1] = 0;
+        const int rc3 = sc_fg_fit(n, 2, ent ? e3.data() : nullptr, t.data(), s3.data(), 1, X.data(), nullptr, nullptr, nullptr, nullptr, 1, 2, Z.data(), 0, nullptr, 1, nullptr, 0, 50, 1e-9, b.data(), V1.data(), nullptr, V3.data(), nullptr, cb3.data(), cv3.data(), nullptr, nullptr, nullptr, &i3);
+        tally(rc3);
+        if (rc3 != 0) std::printf("sc_fg_fit without censored subjects: %d\n", rc3);
+      }
+    }
     // invalid (also: all entries 0 with p_trunc > 0): strata with entry (-8), p_trunc without entry, Z_trunc NULL with p_trunc > 0, NaN in Z_trunc, p_trunc with Kaplan-Meier censoring
     {
       std::vector<double> e2(n); for (int i = 0; i < n; ++i) e2[i] = (i % 3 == 0) ? 0.5 * t[i] : 0.0;
@@ -2136,6 +2224,14 @@ int main(int argc, char** argv) {
         tally(sc_binreg_fit(n, 2, t.data(), st.data(), 1, 10.0, link, X.data(), ww, oo, gg, pc, pc ? Z.data() : nullptr, cc, 8, 50, 1e-9, b.data(), V1.data(), V2.data(), infl.data(), cb.data(), cv.data(), ipw.data(), &info));
         tally(sc_binreg_fit(n, 2, t.data(), st.data(), 2, 10.0, link, X.data(), ww, oo, gg, pc, pc ? Z.data() : nullptr, nullptr, 0, 50, 1e-9, b.data(), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr));
       }
+    { V Xf = X, Xo(2 * n), tt(n, 3.0);                               // a covariate far from 0, a design without a column of ones, one time only
+      for (int i = 0; i < n; ++i) { Xf[2 * i + 1] += 1e6; Xo[2 * i] = X[2 * i + 1]; Xo[2 * i + 1] = Z[2 * i]; }
+      for (int link = 0; link <= 1; ++link) for (const V* x : {&Xf, &Xo}) {
+        b[0] = b[1] = 0;
+        tally(sc_binreg_fit(n, 2, t.data(), st.data(), 1, 10.0, link, x->data(), nullptr, nullptr, gr.data(), 2, Z.data(), cl.data(), 8, 50, 1e-9, b.data(), V1.data(), V2.data(), infl.data(), cb.data(), cv.data(), ipw.data(), &info));
+      }
+      b[0] = b[1] = 0;
+      tally(sc_binreg_fit(n, 2, tt.data(), st.data(), 1, 3.0, 0, X.data(), nullptr, nullptr, nullptr, 0, nullptr, nullptr, 0, 50, 1e-9, b.data(), V1.data(), V2.data(), infl.data(), nullptr, nullptr, ipw.data(), &info)); }
     auto bad = [&](int cause, double tau, int link, const double* X_, const double* ww, int pc, const double* Zp, const int* cc, int ncl, int nn, const double* tt) {
       ++tried; refused += sc_binreg_fit(nn, 2, tt, st.data(), cause, tau, link, X_, ww, nullptr, nullptr, pc, Zp, cc, ncl, 50, 1e-9, b.data(), V1.data(), nullptr, nullptr, nullptr, nullptr, nullptr, &info) != 0; };
     bad(1, 10.0, 2, X.data(), nullptr, 0, nullptr, nullptr, 0, n, t.data());              // link 2
@@ -2173,6 +2269,24 @@ int main(int argc, char** argv) {
     for (int meth = 0; meth <= 3; ++meth) tally(call(sub, kk, yy, dd, cc, a, Xy0, w.data(), pc, meth, nr, 2));
     V tv(2 * static_cast<size_t>(G)); for (int q = 0; q < 2 * G; ++q) tv[q] = 0.01 * ((q % 5) - 2);   // sensitivity function (ADR-024)
     tally(call(sub, kk, yy, dd, cc, a, Xy0, nullptr, pc, 3, nr, 0, tv.data())); tally(call(sub, kk, yy, dd, cc, a, Xy0, w.data(), pc, 0, nr, 2, tv.data()));
+    { // sc_sep_boot: counts, weights, starting values, a sample without an event (NaN and its code); invalid inputs refused
+      const int nb = 5; I cnt(static_cast<size_t>(nb) * ns), rcs(nb); V cb(static_cast<size_t>(nb) * 12 * nk);
+      for (int q = 0; q < nb * ns; ++q) cnt[q] = (q * 7 + q / ns) % 3;
+      for (int i = 0; i < ns; ++i) cnt[2 * ns + i] = 0;
+      auto boot = [&](int meth, const double* ww, const double* sy, int nb_, const int* cn, int nr_, int pa_, const double* ts) {
+        return sc_sep_boot(nr_, ns, nk, sub.data(), kk.data(), yy.data(), dd.data(), cc.data(), a.data(), py, Xy.data(), Xy0.data(), Xy1.data(), pd, Xd.data(),
+                           Xd0.data(), Xd1.data(), pc, Xc.data(), Xc0.data(), Xc1.data(), pa_, pa_ ? Xa.data() : nullptr, ww, meth, ts, sy, nullptr, nullptr,
+                           nullptr, nb_, cn, cb.data(), rcs.data()); };
+      for (int meth = 0; meth <= 3; ++meth) { tally(boot(meth, nullptr, nullptr, nb, cnt.data(), nr, 2, nullptr)); tally(boot(meth, w.data(), by.data(), nb, cnt.data(), nr, 0, nullptr)); }
+      tally(boot(3, nullptr, by.data(), nb, cnt.data(), nr, 2, tv.data()));
+      I cneg(cnt); cneg[3] = -1; V sbig(py, 1e4), snan(py, NAN);
+      tally(boot(0, nullptr, sbig.data(), nb, cnt.data(), nr, 2, nullptr)); tally(boot(0, nullptr, snan.data(), nb, cnt.data(), nr, 2, nullptr));
+      ++tried; refused += boot(0, nullptr, nullptr, 0, cnt.data(), nr, 2, nullptr) != 0;        // no samples
+      ++tried; refused += boot(0, nullptr, nullptr, nb, nullptr, nr, 2, nullptr) != 0;          // counts NULL
+      ++tried; refused += boot(0, nullptr, nullptr, nb, cneg.data(), nr, 2, nullptr) != 0;      // negative count
+      ++tried; refused += boot(4, nullptr, nullptr, nb, cnt.data(), nr, 2, nullptr) != 0;       // method 4
+      ++tried; refused += boot(1, nullptr, nullptr, nb, cnt.data(), nr, 2, tv.data()) != 0;     // sensitivity with the g-formula
+      ++tried; refused += boot(0, nullptr, nullptr, nb, cnt.data(), 0, 2, nullptr) != 0; }      // no rows
     V tnan(tv); tnan[7] = NAN; V tbig(tv); for (double& v : tbig) v = 5.0;
     ++tried; refused += call(sub, kk, yy, dd, cc, a, Xy0, nullptr, pc, 1, nr, 0, tv.data()) != 0;     // sensitivity with the g-formula
     ++tried; refused += call(sub, kk, yy, dd, cc, a, Xy0, nullptr, pc, 2, nr, 0, tv.data()) != 0;     // sensitivity with method 2
@@ -2685,6 +2799,28 @@ int main(int argc, char** argv) {
     bad(infl(0, nullptr, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, 0, tm.data()));
     bad(infl(n, t.data(), nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, 0, tm.data()));
     bad(infl(n, e.data(), nullptr, nullptr, sg.data(), nullptr, 1, Z.data(), nullptr, 0, tm.data()));
+    {  // ---- sc_fg_cif_se ----
+      std::vector<double> xn = {0.0, 1.0, -2.0, 0.0, 1.0, 1.0}, at = {5.0, 0.0, 2.0, 30.0}, on = {0.0, 0.1, 0.2}, ff(12), ss(12);
+      std::vector<int> sn = {0, 1, 7}, sw = {0, -1, 0};
+      auto cse = [&](int nn, const double* en, const double* ww, const int* str_, const int* g_, int cm, int ew, const int* c_, int nc, int n_new,
+                     const double* off, const int* s_new, int nt, const double* when) {
+        return sc_fg_cif_se(nn, p, en, t.data(), st.data(), 1, X.data(), ww, nullptr, str_, g_, cm, cm, cm ? Z.data() : nullptr, 0, nullptr, ew, c_, nc,
+                            100, 1e-10, n_new, xn.data(), off, s_new, nt, when, ff.data(), ss.data(), cm ? 1 : 3); };
+      tally(cse(n, nullptr, nullptr, nullptr, nullptr, 0, 0, nullptr, 0, 3, nullptr, nullptr, 4, at.data()));
+      tally(cse(n, e.data(), w.data(), sg.data(), gg.data(), 0, 0, cl.data(), 10, 3, on.data(), sn.data(), 4, at.data()));
+      tally(cse(n, e.data(), w.data(), sg.data(), gg.data(), 0, 1, nullptr, 0, 3, nullptr, sn.data(), 1, at.data()));
+      tally(cse(n, nullptr, w.data(), sg.data(), gg.data(), 1, 0, nullptr, 0, 3, nullptr, sn.data(), 4, at.data()));
+      tally(cse(n, e.data(), nullptr, nullptr, nullptr, 1, 0, nullptr, 0, 3, nullptr, nullptr, 4, at.data()));
+      tally(cse(n, nullptr, nullptr, nullptr, nullptr, 0, 0, std::vector<int>(n, 0).data(), 1, 3, nullptr, nullptr, 4, at.data()));
+      bad(cse(0, nullptr, nullptr, nullptr, nullptr, 0, 0, nullptr, 0, 3, nullptr, nullptr, 4, at.data()));
+      bad(cse(n, nullptr, nullptr, nullptr, nullptr, 0, 0, nullptr, 0, 0, nullptr, nullptr, 4, at.data()));
+      bad(cse(n, nullptr, nullptr, nullptr, nullptr, 0, 0, nullptr, 0, 3, nullptr, nullptr, 0, at.data()));
+      bad(cse(n, nullptr, nullptr, nullptr, nullptr, 0, 0, nullptr, 0, 3, nullptr, sw.data(), 4, at.data()));
+      bad(cse(n, nullptr, nullptr, nullptr, nullptr, 0, 0, cl.data(), 3, 3, nullptr, nullptr, 4, at.data()));
+      bad(cse(n, e.data(), nullptr, sg.data(), nullptr, 1, 0, nullptr, 0, 3, nullptr, nullptr, 4, at.data()));
+      at[2] = -1.0;
+      bad(cse(n, nullptr, nullptr, nullptr, nullptr, 0, 0, nullptr, 0, 3, nullptr, nullptr, 4, at.data()));
+    }
     // two "causes": the same influence twice
     tally(infl(n, nullptr, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, 0, tm.data()));
     const int K = 2, nn = 3, nt = 3;
@@ -2710,7 +2846,8 @@ int main(int argc, char** argv) {
     bad(coh(2, 50, nullptr, nullptr, 2.0, 0.5, 0.95, tms.data()));
     bad(coh(2, 50, nullptr, nullptr, 14.0, 1.5, 0.95, tms.data()));
     bad(coh(2, 50, nullptr, nullptr, 14.0, 0.5, 1.5, tms.data()));
-    std::vector<int> wrong(nn * K, 5);
+    std::vector<int> empty(nn * K, 5), wrong(nn * K, -1);                  // a stratum without events of the cause; no stratum
+    tally(coh(2, 50, nullptr, empty.data(), 14.0, 0.5, 0.95, tms.data()));
     bad(coh(2, 50, nullptr, wrong.data(), 14.0, 0.5, 0.95, tms.data()));
     std::vector<double> grid(20), tin = {1.0, 3.0, 2.0, 30.0}, FF(2 * 3 * 6), g6 = {1, 2, 3, 4, 5, 6}, out(2 * 3 * 2), outG(2 * 3 * 2),
                         l3(6), r3(2), at = {0.5, 6.0};

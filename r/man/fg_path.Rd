@@ -99,7 +99,7 @@ Methods:
   \code{predict(x, newdata, times, lambda = NULL)} \tab cumulative incidence \cr
   \code{plot(x, type = )}, \code{autoplot(x, type = )} \tab coefficient paths (\code{"path"}), the
     criterion against \eqn{\lambda} (\code{"select"}) or both; \code{title}, \code{subtitle}, \code{xlab}, \code{ylab} replace (a string) or
-    remove (\code{NULL}) the texts; \code{caption} adds a note under the figure; \code{legend}, \code{reference} (marks of the chosen \eqn{\lambda} and the
+    remove (\code{NULL}) the texts; \code{caption} adds a note under the figure; \code{col}, \code{lty}, \code{lwd}: one colour and line type per column, and the line width; \code{legend}, \code{reference} (marks of the chosen \eqn{\lambda} and the
     zero line) and \code{interval} (the cross-validation bars) switch a layer off \cr
   \code{as.data.frame(x, what = )} \tab \code{"path"} or \code{"coef"} \cr
   \code{logLik}, \code{AIC}, \code{BIC}, \code{nobs}, \code{formula}, \code{update},
@@ -252,8 +252,9 @@ chosen by 10-fold cross-validation."}
 Every solution satisfies the optimality conditions of the objective to \code{tol}. With
 \eqn{\lambda = 0} the fit equals \code{\link{fg}} and integer weights equal replicated rows
 (\eqn{10^{-6}}{1e-6} or closer, tests of the package). Without competing events the LASSO, ridge
-and elastic net agree with \code{glmnet} (Cox, Breslow ties) and with competing events with
-\code{fastcmprsk::fastCrrp}.
+and elastic net agree with \code{glmnet} (Cox, Breslow ties) to \eqn{10^{-8}}{1e-8}, and with competing
+events with \code{fastcmprsk::fastCrrp} to \eqn{2 \times 10^{-8}}{2e-8}. With SCAD and MCP
+\code{fastCrrp} can stop at another point; its objective was never smaller than that of \code{fg_path()}.
 }
 
 \section{Refused calls}{

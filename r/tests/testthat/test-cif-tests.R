@@ -144,7 +144,7 @@ test_that("the tests refuse what they cannot do with clear messages", {
   expect_error(pepe_mori_test(d$time, d$status, rep(1:3, length.out = 100)), "exactly two groups")
   expect_error(pepe_mori_test(d$time, d$status, d$g, tau = 1e6), "beyond the follow-up")
   expect_error(pepe_mori_test(d$time, d$status, d$g, cause = 5), "no event of cause 5")
-  expect_error(pepe_mori_test(d$time, d$status, d$g, weight = "other"), "should be one of")
+  expect_error(pepe_mori_test(d$time, d$status, d$g, weight = "other"), "must be one of")
   expect_error(pepe_mori_test(d$time[-1], d$status, d$g), "same length")
   expect_error(fixed_time_test(d$time, d$status, d$g, t0 = 1e6), "beyond the follow-up")
   expect_error(fixed_time_test(d$time, d$status, d$g, t0 = 0.01), "variance of the estimate at t0 is 0")

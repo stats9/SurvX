@@ -33,7 +33,7 @@ Default 1 (no stopping), and 0.5 for \code{"circular"}, which needs a value up t
 \item{weight}{exponent \eqn{w > 0}{w > 0} of the weighted Fisher test (default 1), or first-stage weight \eqn{w_1}{w1} in (0, 1) of the
 inverse normal test (default \eqn{\sqrt{1/2}}{sqrt(1/2)}, equal information at the two stages); not used by \code{"circular"}.}
 
-\item{grid}{accuracy of the numerical integration of the inverse normal test (6 to 64); the default is that of \code{\link{gs_design}}.}
+\item{grid}{accuracy of the numerical integration of the inverse normal test, a whole number from 6 to 64; the default is that of \code{\link{gs_design}}. No effect with the other tests.}
 
 \item{k}{number of stages, a whole number from 2 to 6 (default 2). With \code{k} greater than 2 the design is a multi-stage combination test
 (Wassmer and Brannath 2016, eq. 6.17-6.19) and \code{alpha1}, \code{equal_levels} and \code{weight} are replaced by \code{weights},
@@ -56,12 +56,12 @@ at the last stage, equal levels before) or \code{"user"} (cumulative errors \cod
 An S7 object of class \code{SurvXAdaptiveDesign}. With \code{k > 2}, \code{as.data.frame()} gives one row per stage (\code{stage},
   \code{critical_value}: the threshold on the product of the p-values of the first stages for Fisher's test, the boundary of the combined \eqn{z}{z} statistic
   for the inverse normal test; \code{alpha0}, \code{stage_error}, \code{cumulative_error}); \code{cond_error()}, \code{adaptive_analysis()},
-  \code{cp_futility()}, \code{adaptive_inference()} and the figures are for \code{k = 2} only and stop with a message for \code{k > 2}. With \code{k = 2}, \code{as.data.frame()} gives one row with the test, \code{alpha},
+  \code{cp_futility()} and the figures are for \code{k = 2} only and stop with a message for \code{k > 2}; \code{adaptive_inference()} then takes the p-values in \code{p} (inverse normal test). With \code{k = 2}, \code{as.data.frame()} gives one row with the test, \code{alpha},
   \code{alpha1}, \code{alpha0} (futility), \code{critical_value} (product scale \eqn{c} for Fisher's test, \eqn{z} scale \eqn{u} for the
   others), \code{alpha2} (second-stage local level: the probability under the null hypothesis that the combination statistic reaches its critical
   value; not defined for the circular function) and \code{weight}. \code{plot()} and \code{autoplot()} draw the rejection region
-  (\code{what = "region"}) or the conditional error function (\code{what = "cef"}); \code{\link{cond_error}} evaluates the conditional
-  error function.
+  (\code{what = "region"}) or the conditional error function (\code{what = "cef"}), with the futility level where the design has one
+  (\code{futility < 1}); \code{\link{cond_error}} evaluates the conditional error function. \code{print()} ends with the source of the method.
 }
 \description{
 Plans a two-stage adaptive design for a one-sided hypothesis: the levels of the first stage (early rejection and stopping for
@@ -138,7 +138,8 @@ rule for stopping for futility is obeyed.
 all earlier p-values; use a design with \code{k = 2} or \code{as.data.frame()}. \code{stopping for futility is not built for the inverse normal test with more than two stages}:
 use Fisher's test, which takes one retention level per interim analysis, or no futility. \code{no adaptive design with these arguments}: the requested first-stage level is below the intrinsic boundary of Fisher's test
 (\eqn{\alpha_1 < c}{alpha1 < c}), or \code{futility} is too small for the test to reach \code{alpha}. \code{'futility' ... circular}: the circular function
-needs \eqn{\alpha_0 \le 0.5}{alpha0 <= 0.5}. \code{needs a first-stage level}: the inverse normal test without futility has no early rejection;
+needs \eqn{\alpha_0 \le 0.5}{alpha0 <= 0.5}. \code{belong to the inverse normal test} or to that of Fisher: with more than two stages an
+argument of the other test was given. \code{needs a first-stage level}: the inverse normal test without futility has no early rejection;
 the first-stage level is then 0 and the first stage never rejects.
 }
 

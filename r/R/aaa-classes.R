@@ -366,7 +366,8 @@ HazardFit <- S7::new_class("HazardFit", package = "SurvX",
     level = S7::class_numeric,
     time = S7::class_numeric,
     status = S7::class_integer,
-    group = S7::class_any
+    group = S7::class_any,
+    entry = S7::class_any             # entry times, or NULL
   ))
 
 # result of adjusted_risk(): risks by treatment value and their contrasts, by method
@@ -391,6 +392,7 @@ FrailtyFit <- S7::new_class("FrailtyFit", parent = SurvXFit, package = "SurvX",
     offset = S7::class_any,              # cox: sum of the offset() terms, one value per row (ADR-011), or NULL
     offset_terms = S7::class_any,        # text of the offset() terms, or NULL
     fg_cause = S7::class_any,            # Fine-Gray with frailty: the cause of the subdistribution hazard; NULL otherwise
+    weights = S7::class_any,             # case weights, one value per row, or NULL
     vcov_boot = S7::class_any,           # Fine-Gray with frailty and variance = "bootstrap": covariance of the coefficients over the resampled clusters; NULL otherwise
     strata = S7::class_any,              # strata() of the formula: 0-based stratum of every row, or NULL (a separate baseline hazard for each stratum)
     strata_levels = S7::class_any,
@@ -450,6 +452,7 @@ RiskAssessment <- S7::new_class("RiskAssessment", package = "SurvX",
     slope = S7::class_any,            # calibration slope (data frame, one row per source and time), or NULL
     threshold = S7::class_any,        # sensitivity, specificity, PPV, NPV at risk cutoffs with bootstrap intervals, or NULL
     dstat = S7::class_any,            # Royston-Sauerbrei D and R2_D (data frame, one row per source), or NULL
+    outcome = S7::class_any,          # a binary outcome: list(name, case, control), or NULL for a time to an event
     risks = S7::class_any,            # list (source) of n x times matrices of the predicted risks that were evaluated
     validation = S7::class_any,       # list(table, method, info) of the validation by refitting, or NULL
     pairs_data = S7::class_any,       # outcome and censoring weights, for the differences of every pair of sources
@@ -475,6 +478,8 @@ AdjustedRisk <- S7::new_class("AdjustedRisk", package = "SurvX",
     ok = S7::class_integer,
     level = S7::class_numeric,
     n = S7::class_integer,
+    estimand = S7::class_character,   # target population: ATE, ATT, ATC, overlap or matching
+    focal = S7::class_any,            # the treatment group of ATT and ATC, or NULL
     ps_formula = S7::class_any
   ))
 

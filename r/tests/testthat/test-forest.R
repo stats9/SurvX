@@ -278,3 +278,89 @@ test_that("ordinal forest: plurality voting of the trees and equal class weights
   expect_error(rforest(g ~ x2, d, seed = 1, rng = "core", class_rule = "vote"), "ordinal")
   expect_error(rforest(y ~ x1, d, seed = 1, rng = "core", class_rule = "rfq"), "it is for classification")
 })
+
+test_that("the refits of importance() keep the weights of the causes", {
+  set.seed(3); n <- 200; d <- data.frame(x = rnorm(n), z = rnorm(n), v = rnorm(n)); t1 <- rexp(n, exp(d$x)); t2 <- rexp(n, exp(d$z)); d$time <- pmin(t1, t2, 2); d$s <- ifelse(d$time == 2, 0L, ifelse(t1 < t2, 1L, 2L))
+  g <- function(w, f = Event(time, s) ~ x + z + v) rforest(f, d, ntree = 40, seed = 1, rng = "core", cause_weights = w, mtry = 2)
+  a <- g(c(1, 0)); h <- importance(a, type = "holdout")
+  # the forest without v grown by hand with the same weights gives the same difference of the errors
+  expect_equal(h$importance[h$variable == "v"], unname(g(c(1, 0), Event(time, s) ~ x + z)@error - a@error), tolerance = 1e-10)
+  expect_false(isTRUE(all.equal(importance(a, se = "delete_d", B = 10)$se, importance(g(c(1, 1)), se = "delete_d", B = 10)$se)))
+})
+
+test_that("the order of the proximity figure is that of average linkage", {
+  set.seed(3)
+  for (n in c(2L, 5L, 40L)) for (digits in c(1L, 8L)) {
+    D <- as.matrix(stats::dist(matrix(round(rnorm(3 * n), digits), n)))
+    r <- .C("SX_rf_linkage_order", n, as.double(D), order = integer(n), rc = integer(1), PACKAGE = "SurvX")
+    expect_identical(r$rc, 0L)
+    expect_identical(r$order + 1L, stats::hclust(stats::as.dist(D), method = "average")$order)
+  }
+})
+
+test_that("figures of forests: colours of heat maps, the splitting rule, no out-of-bag predictions", {
+  set.seed(4); d <- data.frame(x = rnorm(80), z = rnorm(80)); d$time <- rexp(80, exp(d$x)); d$st <- rbinom(80, 1, 0.7)
+  f <- rforest(Event(time, st) ~ x + z, d, ntree = 20, seed = 1, rng = "core")
+  expect_match(SurvX:::.rf_figure(f, "error")$lb$sub, "logrank splits")
+  skip_if_not_installed("ggplot2")
+  fills <- function(...) unique(unlist(lapply(ggplot2::ggplot_build(ggplot2::autoplot(f, "proximity", ...))$data, function(l) l$fill)))
+  expect_false(setequal(fills(), fills(colors = c("white", "black"))))
+  all <- rforest(Event(time, st) ~ x + z, d, ntree = 20, sample = "none", seed = 1, rng = "core")
+  expect_error(ggplot2::autoplot(all, "proximity"), "needs out-of-bag predictions")
+})
+
+test_that("a causal forest: rows in every sample have no standard error, unused and wrong arguments are refused", {
+  set.seed(5); n <- 60L; d <- data.frame(x = rnorm(n), a = rep(0:1, n / 2)); d$y <- rnorm(n)
+  f <- suppressWarnings(causal_forest(y ~ x, d, "a", ntree = 60, nuisance_trees = 100, bags = 30, propensity = 0.5, seed = 1, rng = "core"))
+  expect_true(anyNA(f@tau))
+  expect_identical(is.na(f@tau), is.na(f@tau) & is.na(f@variance))
+  one <- function(...) causal_forest(y ~ x, d, "a", ntree = 60, nuisance_trees = 60, seed = 1, rng = "core", ...)
+  for (p in list(1:2 / 4, 1, "a", NA)) expect_error(one(propensity = p), "propensity must be")
+  expect_error(importance(f, groups = list(a = "x")), "groups is not used")
+  expect_error(importance(f, measure = "brier"), "measure is not used")
+  r <- rforest(y ~ x, d, ntree = 20, seed = 1, rng = "core")
+  expect_error(forest_tree(r, times = 1), "times applies to")
+  expect_error(representative_tree(r, times = 1), "times applies to")
+  expect_false(any(grepl("NA", capture.output(print(forest_tree(r, 1))))))
+})
+
+test_that("forests in the other functions: out-of-bag concordance, delayed entry, forests without a risk", {
+  set.seed(8); n <- 150
+  d <- data.frame(x = rnorm(n), z = rnorm(n), arm = factor(rep(c("a", "b"), n / 2)))
+  d$time <- rexp(n, exp(d$x)) + 0.01; d$st <- rbinom(n, 1, 0.8); d$start <- d$time / 3; d$y <- rnorm(n)
+  one <- function(f, ...) rforest(f, d, ntree = 40, seed = 1, rng = "core", ...)
+  f <- one(Event(time, st) ~ x + z + arm)
+  m <- unname(stats::quantile(d$time, 0.5))
+  expect_equal(cindex(f)$concordance, cindex(as.double(predict(f, type = "risk", times = m)), d$time, d$st)$concordance)
+  expect_gt(cindex(f, newdata = d)$concordance, cindex(f)$concordance)
+  e <- one(Event(time, st, entry = start) ~ x + z + arm)
+  expect_equal(e@entry, d$start); expect_null(f@entry)
+  expect_error(cindex(e), "delayed entry")
+  ipw <- function(fit) as.data.frame(adjusted_risk(fit, d, "arm", times = 0.5, method = "ipw", B = 0))$risk
+  expect_equal(ipw(e), ipw(cox(Event(time, st, entry = start) ~ x + z + arm, d)))
+  r <- one(y ~ x + z)
+  for (k in list(function() cindex(r), function() assess(r, times = 0.5), function() roc_curve(r, data = d, times = 0.5)))
+    expect_error(k(), "a regression forest predicts no risk of an event")
+  g <- rforest(y ~ ., d[c("y", "x", "z")], ntree = 20, seed = 1, rng = "core")
+  expect_identical(formula(g), y ~ x + z, ignore_attr = TRUE)
+})
+
+test_that("the bootstrap sample has n rows; the threshold of the minimal depth counts split nodes", {
+  set.seed(9); d <- data.frame(x = rnorm(80), z = rnorm(80)); d$y <- d$x + rnorm(80)
+  size <- function(...) colSums(matrix(rforest(y ~ x + z, d, ntree = 4, sample = "bootstrap", seed = 1, rng = "core", ...)@inbag, 80))
+  expect_equal(size(), rep(80, 4)); expect_equal(size(sample_fraction = 0.5), rep(40, 4))
+  f <- rforest(y ~ x + z, d, ntree = 1, sample = "none", nodesize = 12, seed = 1, rng = "core")
+  t <- forest_tree(f, 1); D <- max(t$depth); inner <- t$depth[!t$leaf]
+  p <- vapply(seq_len(D) - 1, function(k) 0.5^sum(inner < k) * (1 - 0.5^sum(inner == k)), 0)
+  expect_equal(attr(min_depth(f), "threshold"), sum((seq_len(D) - 1) * p) + D * (1 - sum(p)))
+})
+
+test_that("a forest does not depend on the unit of the data", {
+  set.seed(10); d <- data.frame(x = rnorm(80), z = rnorm(80), s = rep(0:2, length.out = 80), t = rexp(80), same = 0.1); d$y <- d$x + rnorm(80)
+  k <- 2^-40; d$u <- d$y * k; d$v <- d$z * k
+  fit <- function(f, ...) rforest(f, d, ntree = 10, seed = 1, rng = "core", ...)
+  expect_identical(predict(fit(u ~ x + z), d) / k, predict(fit(y ~ x + z), d))
+  expect_equal(unname(predict(fit(y ~ x + v), d)), unname(predict(fit(y ~ x + z), d)), tolerance = 0)
+  expect_equal(predict(fit(Event(t, s) ~ x + z, cause_weights = c(k, 2 * k)), d, type = "cif", cause = 1), predict(fit(Event(t, s) ~ x + z, cause_weights = 1:2), d, type = "cif", cause = 1))
+  expect_equal(nrow(forest_tree(fit(same ~ x + z), 1)), 1L)
+})

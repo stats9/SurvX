@@ -208,9 +208,17 @@ The print gives the same reading for every covariate on its \code{Reading:} line
 \describe{
   \item{\code{WARNING: the fit did NOT converge}}{shown in the print with the reason. Usual
     causes: a covariate that perfectly separates events from non-events (its HR tends to 0 or
-    infinity; check a cross-table of the covariate against status), collinear covariates
-    (\code{information matrix not positive definite}), or covariates on a very large scale
-    (rescale them). Do not use the standard errors of such a fit.}
+    infinity; check a cross-table of the covariate against status) or very few events. The scale
+    of a covariate is not a cause: the fit works in scaled and, where needed, centred and
+    orthogonal coordinates. Do not use the standard errors of such a fit.}
+  \item{\code{reason: a parameter is diverging or drifts on a flat likelihood}}{the
+    likelihood has no finite maximum for a covariate, or is almost flat, although the search
+    has ended: the hazard ratio and its standard error are only the values at which it stopped. The print
+    then has the line \code{NOTE: the search ended, but an estimate is not reliable}. With a robust standard error the
+    Wald test of such a coefficient can look highly significant; it has no meaning.}
+  \item{\code{a linear combination of the other covariates and strata}}{a covariate that is constant within
+    the strata (or equal to a stratum indicator) has no effect that can be estimated next to the baseline hazard of every
+    stratum; the whole model is refused. Remove the covariate, or the \code{strata()} term.}
   \item{\code{cox() needs a 0/1 status}}{the data have several event types; use
     \code{\link{csc}} or \code{\link{fg}}.}
   \item{\code{entry must be smaller than time for every subject}}{rows with zero or negative

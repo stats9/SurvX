@@ -18,7 +18,7 @@ cens_uniform(min = 0, max)
 
 cens_informative(rate, shape = 1, strength = 1)
 
-cens_dependent(formula, coef, baseline = "exponential", ...)
+cens_dependent(formula, coef = NULL, baseline = "exponential", ...)
 }
 \arguments{
 \item{time}{the end of the study: every subject is censored at this time (one positive number). Equivalent to, and combined with,
@@ -35,7 +35,8 @@ the argument \code{tau} of \code{sim_surv} (the smaller applies), so that the tr
 
 \item{formula}{a one-sided formula of the covariates the censoring depends on, evaluated in the data of \code{sim_surv}.}
 
-\item{coef}{the coefficients of the formula (one per column of its design matrix, without intercept).}
+\item{coef}{the coefficients of the formula (one per column of its design matrix, without intercept); left out when they are given in
+\code{theta} (all parameters on the estimation scale, as for a cause of \code{sim_surv}).}
 
 \item{baseline}{the baseline distribution of the censoring time (as the \code{baseline} of a cause: \code{"exponential"}, \code{"weibull"}, ...).}
 

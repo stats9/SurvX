@@ -15,7 +15,8 @@ SurvXROCReg <- S7::new_class("SurvXROCReg", package = "SurvX",
   vars <- all.vars(dat$terms)
   miss <- setdiff(vars, names(newdata))
   if (length(miss)) stop("the covariate values must contain ", paste(miss, collapse = ", "), call. = FALSE)
-  mf <- stats::model.frame(dat$terms, newdata, xlev = dat$xlevels, na.action = stats::na.pass)
+  mf <- tryCatch(stats::model.frame(dat$terms, newdata, xlev = dat$xlevels, na.action = stats::na.pass),
+                 error = function(e) stop("the covariate values: ", conditionMessage(e), call. = FALSE))
   Z <- stats::model.matrix(dat$terms, mf, contrasts.arg = dat$contrasts)
   if (any(!is.finite(Z))) stop("the covariate values have missing or infinite entries", call. = FALSE)
   Z
@@ -204,7 +205,7 @@ roc_reg <- function(formula, data, outcome = NULL, time = NULL, status = NULL, a
   if (!is.numeric(points) || length(points) != 1L || !is.finite(points) || points != round(points) || points < 2) stop("points must be a whole number >= 2", call. = FALSE)
   column <- function(v, what) {
     if (is.null(v)) return(NULL)
-    if (is.character(v) && length(v) == 1L) { if (!v %in% names(data)) stop("'", v, "' is not a column of data", call. = FALSE); return(data[[v]]) }
+    if (is.character(v) && length(v) == 1L) return(.sx_column(v, data, what))
     if (length(v) != nrow(data)) stop(what, " must have one value per row of data", call. = FALSE)
     v
   }
@@ -306,6 +307,7 @@ roc_reg <- function(formula, data, outcome = NULL, time = NULL, status = NULL, a
   curves <- .df(list(at = rep(cell_at, each = ng), time = rep(cell_time, each = ng), fpr = rep(fpr, ncell), sensitivity = est$sens,
                      lower = if (is.null(boot)) rep(NA_real_, ncell * ng) else boot$sens$lower,
                      upper = if (is.null(boot)) rep(NA_real_, ncell * ng) else boot$sens$upper))
+  if (B == 0 && !is.null(cluster)) notes <- c(notes, "clusters have no effect without a standard error (B = 0)")
   if (omitted) notes <- c(notes, paste0(omitted, " rows with missing values were left out"))
   if (approach == "direct") notes <- c(notes, paste0("false positive rates of the estimating equation: ", points, " equally spaced values"))
   if (approach != "adjusted") rownames(at) <- NULL
@@ -354,8 +356,7 @@ S7::method(confint, SurvXROCReg) <- function(object, parm, level, ...) {
   m <- cbind(a$lower, a$upper)
   lab <- if (object@approach == "adjusted") "adjusted" else .rr_at_labels(object)[a$at]
   dimnames(m) <- list(if (object@approach == "survival") paste0(lab, " (time ", format(a$time, trim = TRUE), ")") else lab, c("lower", "upper"))
-  if (!missing(parm)) m <- m[parm, , drop = FALSE]
-  m
+  if (missing(parm)) m else .sx_parm_rows(m, parm, "row")
 }
 S7::method(predict, SurvXROCReg) <- function(object, newdata, ...) {
   .sx_check_args()

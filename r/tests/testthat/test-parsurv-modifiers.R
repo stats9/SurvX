@@ -133,7 +133,7 @@ test_that("messages of refused or incomplete input", {
   expect_error(predict(fit, data.frame(x1 = 0, o = 0, g = "z", v = 1), times = 1), "newdata has strata that are not in the data: z",
                fixed = TRUE)
   expect_error(parsurv(Event(time, status) ~ x1 + strata(x2), transform(d, x2 = x1 > 0, x1 = as.numeric(x1 > 0))),
-               "a linear combination of the other covariates and strata", fixed = TRUE)
+               "a linear combination of the other covariates and strata (its effect cannot be separated from theirs): x1;", fixed = TRUE)
 })
 
 test_that("the modified model works with the other functions of the package", {

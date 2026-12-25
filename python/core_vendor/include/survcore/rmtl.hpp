@@ -20,8 +20,10 @@
 #include <limits>
 #include <numeric>
 #include <vector>
+#include "survcore/rounding.hpp"
 #include "area_test.hpp"
 #include "linalg.hpp"
+#include "sorting.hpp"
 
 namespace survcore {
 
@@ -34,7 +36,7 @@ inline RmtlTable rmtl_table(const std::vector<double>& time, const std::vector<i
   const std::size_t n = time.size();
   std::vector<std::size_t> ord(n);
   std::iota(ord.begin(), ord.end(), 0);
-  std::stable_sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
+  stable_order(ord, time);
   std::vector<double> ent;
   if (entry) { ent = *entry; std::sort(ent.begin(), ent.end()); }
   std::size_t ne = 0;
@@ -191,7 +193,7 @@ inline bool mvn_maxabs(const std::vector<double>& corr, std::size_t p, int B, st
     if (!std::isnan(observed) && m >= observed) ++above;
   }
   std::sort(mx.begin(), mx.end());
-  std::size_t k = static_cast<std::size_t>(std::ceil(level * static_cast<double>(B)));
+  std::size_t k = static_cast<std::size_t>(ceil_near(level * static_cast<double>(B)));
   if (k < 1) k = 1;
   if (k > static_cast<std::size_t>(B)) k = static_cast<std::size_t>(B);
   crit = mx[k - 1];

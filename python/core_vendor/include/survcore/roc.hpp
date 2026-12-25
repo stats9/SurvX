@@ -8,7 +8,9 @@
 #include <numeric>
 #include <vector>
 
+#include "survcore/sorting.hpp"
 #include "survcore/area_test.hpp"
+#include "survcore/exp_nonpos.hpp"
 #include "survcore/assess.hpp"
 #include "survcore/linalg.hpp"
 #include "survcore/summaries.hpp"
@@ -46,7 +48,7 @@ inline BinaryRocCurve binary_roc_curve(std::size_t n, const int* y, const double
     if (y[i] == 1) w1 += wi; else w0 += wi;
   }
   if (!(w1 > 0.0) || !(w0 > 0.0)) return out;
-  std::sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return x[a] > x[b]; });
+  stable_order_down(ord, x);
   out.thr.push_back(std::numeric_limits<double>::infinity()); out.sens.push_back(0.0); out.spec.push_back(1.0);
   double c1 = 0.0, c0 = 0.0;
   for (std::size_t i = 0; i < ord.size();) {
@@ -68,7 +70,7 @@ inline double binary_roc_components(std::size_t n, const int* y, const double* x
   v.assign(n, 0.0);
   std::vector<std::size_t> ord(n);
   std::iota(ord.begin(), ord.end(), std::size_t(0));
-  std::sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return x[a] < x[b]; });
+  stable_order(ord, x);
   double below1 = 0.0, below0 = 0.0;  // weights of cases / controls strictly below the current block
   double auc = 0.0;
   for (std::size_t i = 0; i < n;) {
@@ -174,13 +176,15 @@ inline bool binary_roc_auc(std::size_t n, const int* y, std::size_t M, const dou
 //   16 maximum chi-square of the 2 x 2 table (minimum P value; Miller & Siegmund 1982), over points at which the proportion
 //      classified positive lies in [eps, 1 - eps]. *value is the chi-square statistic.
 // PPV and NPV follow from sens, spec and p by Bayes' theorem; points at which they are not defined are passed over.
-// Ties: the first point in the order of the curve (the highest threshold) is returned. *index = -1 when no point qualifies.
+// Ties: the first point in the order of the curve (the highest threshold) is returned. Values that differ by less than 1e-12 of their
+// size are ties, and a target is reached within 1e-12: rounding does not decide between two points of the same quality. *index = -1 when no point qualifies.
 // ------------------------------------------------------------------------------------------------
 inline int roc_cutoff(std::size_t m, const double* sens, const double* spec, int criterion, const double* params, int* index,
                       double* value) {
   *index = -1;
   *value = std::numeric_limits<double>::quiet_NaN();
   double best = -std::numeric_limits<double>::infinity();
+  const double target = params[2] - 1e-12;
   for (std::size_t k = 0; k < m; ++k) {
     double f, ppv = 0.0, npv = 0.0;
     if (criterion >= 12 && criterion <= 15) {
@@ -194,8 +198,8 @@ inline int roc_cutoff(std::size_t m, const double* sens, const double* spec, int
       case 1: f = -((1.0 - sens[k]) * (1.0 - sens[k]) + (1.0 - spec[k]) * (1.0 - spec[k])); break;
       case 2: f = params[0] * sens[k] + (1.0 - params[0]) * spec[k]; break;
       case 3: f = -(params[1] * params[0] * (1.0 - sens[k]) + (1.0 - params[0]) * (1.0 - spec[k])); break;
-      case 4: if (!(sens[k] >= params[2])) continue; f = spec[k]; break;
-      case 5: if (!(spec[k] >= params[2])) continue; f = sens[k]; break;
+      case 4: if (!(sens[k] >= target)) continue; f = spec[k]; break;
+      case 5: if (!(spec[k] >= target)) continue; f = sens[k]; break;
       case 6: f = -std::fabs(sens[k] - spec[k]); break;
       case 7: f = std::min(sens[k], spec[k]); break;
       case 8: f = sens[k] * spec[k]; break;
@@ -211,8 +215,8 @@ inline int roc_cutoff(std::size_t m, const double* sens, const double* spec, int
         break;
       }
       case 11: f = -std::max(params[0] * (1.0 - sens[k]), (1.0 - params[0]) * (1.0 - spec[k])); break;
-      case 12: if (!(ppv >= params[2])) continue; f = sens[k]; break;
-      case 13: if (!(npv >= params[2])) continue; f = spec[k]; break;
+      case 12: if (!(ppv >= target)) continue; f = sens[k]; break;
+      case 13: if (!(npv >= target)) continue; f = spec[k]; break;
       case 14: if (!std::isfinite(ppv - npv)) continue; f = -std::fabs(ppv - npv); break;
       case 15: if (!std::isfinite(ppv + npv)) continue; f = -((1.0 - ppv) * (1.0 - ppv) + (1.0 - npv) * (1.0 - npv)); break;
       case 16: {
@@ -224,7 +228,7 @@ inline int roc_cutoff(std::size_t m, const double* sens, const double* spec, int
       }
       default: return -8;
     }
-    if (f > best) { best = f; *index = static_cast<int>(k); }
+    if (*index < 0 ? !std::isnan(f) : f > best + 1e-12 * std::max(1.0, std::fabs(best))) { best = f; *index = static_cast<int>(k); }
   }
   const bool negated = criterion == 1 || criterion == 3 || criterion == 6 || criterion == 11 || criterion == 14 || criterion == 15;
   if (*index >= 0) *value = negated ? -best : best;
@@ -315,7 +319,9 @@ inline double roc_area(const CdRocCurve& c) {
 
 // estimator 0; wext: censoring weights of every subject at t (null: marginal Kaplan-Meier). Empty without a case or a control.
 inline CdRocCurve roc_cd_ipcw(const std::vector<double>& time, const std::vector<int>& cause, int interest, const double* pred,
-                              double t, bool event_free, const std::vector<double>* wext, const std::vector<double>* uw) {
+                              double t, bool event_free, const std::vector<double>* wext, const std::vector<double>* uw,
+                              const std::vector<std::size_t>* by_pred = nullptr) {
+  // by_pred (null: found here): the subjects in order of pred, for callers with several times
   const std::size_t n = time.size();
   std::vector<double> w = wext ? *wext : ipcw_weights(time, cause, t, uw);
   if (uw) for (std::size_t i = 0; i < n; ++i) w[i] *= (*uw)[i];
@@ -331,8 +337,8 @@ inline CdRocCurve roc_cd_ipcw(const std::vector<double>& time, const std::vector
   CdRocCurve out;
   if (!(wcase > 0.0) || !(wctrl > 0.0)) return out;
   std::vector<std::size_t> ord(n);
-  std::iota(ord.begin(), ord.end(), std::size_t(0));
-  std::sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return pred[a] > pred[b]; });
+  if (by_pred) std::reverse_copy(by_pred->begin(), by_pred->end(), ord.begin());
+  else { std::iota(ord.begin(), ord.end(), std::size_t(0)); stable_order_down(ord, pred); }
   const double nan = std::numeric_limits<double>::quiet_NaN();
   // predictive values: weighted true positives over weighted positives, weighted true negatives over weighted negatives (inverse probability
   // of censoring weights; Uno, Cai, Tian & Wei 2007, weighting estimator); both lie in [0, 1] and equal Bayes' rule with the prevalence wcase / (wcase + wctrl)
@@ -347,7 +353,8 @@ inline CdRocCurve roc_cd_ipcw(const std::vector<double>& time, const std::vector
     }
     if (listed) {
       const double tn = std::fmax(0.0, wctrl - ck), fn = std::fmax(0.0, wcase - cs);   // rounding may leave a tiny negative remainder
-      out.add(pred[ord[i]], cs / wcase, 1.0 - ck / wctrl, cs + ck > 0.0 ? cs / (cs + ck) : nan, tn + fn > total * 1e-12 ? tn / (tn + fn) : nan);
+      const double se = fn > wcase * 1e-12 ? cs / wcase : 1.0, sp = tn > wctrl * 1e-12 ? 1.0 - ck / wctrl : 0.0;     // exact at the ends of the curve
+      out.add(pred[ord[i]], se, sp, cs + ck > 0.0 ? cs / (cs + ck) : nan, tn + fn > total * 1e-12 ? tn / (tn + fn) : nan);
     }
     i = j;
   }
@@ -401,7 +408,7 @@ inline CdRocCurve roc_cd_surv(const std::vector<double>& time, const std::vector
   CdRocCurve out;
   std::vector<std::size_t> ord;                          // positive weight, predictor descending
   for (std::size_t i = 0; i < n; ++i) if (!uw || (*uw)[i] > 0.0) ord.push_back(i);
-  std::sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return pred[a] > pred[b]; });
+  stable_order_down(ord, pred);
   const std::size_t N = ord.size();
   auto u = [&](std::size_t i) { return uw ? (*uw)[i] : 1.0; };
   const KmSlots s(time, cause, interest, t);
@@ -563,63 +570,154 @@ inline double roc_id_smooth(const std::vector<double>& ev, const std::vector<dou
   return (s2 * t0 - s1 * t1) / det;
 }
 
-// locally weighted partial likelihood at t (Efron ties); ut: distinct event times. NaN without information or convergence.
-inline double roc_id_local(const IdRocData& d, const std::vector<double>& ut, double t, double span) {
-  const double nan = std::numeric_limits<double>::quiet_NaN();
-  const std::size_t U = ut.size();
-  const std::size_t nd = static_cast<std::size_t>(std::nearbyint(span * static_cast<double>(U) / 2.0));
-  auto bandwidth = [&](bool left) {
-    std::vector<double> a;
-    for (double s : ut) if (left ? s - t <= 0.0 : s - t >= 0.0) a.push_back(std::fabs(s - t));
-    if (a.empty()) return 1e-6;
-    std::sort(a.begin(), a.end());
-    return std::fmax(a.size() > nd ? a[nd - 1] : a.back(), 1e-6);
-  };
-  const double hl = bandwidth(true), hr = bandwidth(false);
-  struct Term { double s, k; std::vector<std::size_t> risk, dead; };
-  std::vector<Term> terms;
-  for (double s : ut) {
-    const double u = (s - t) / (s <= t ? hl : hr);
-    if (!(std::fabs(u) < 1.0)) continue;
-    Term q{s, 0.75 * (1.0 - u * u), {}, {}};
-    for (std::size_t i = 0; i < d.n; ++i) {
-      if (!d.at_risk(i, s)) continue;
-      q.risk.push_back(i);
-      if (d.time[i] == s && d.cause[i] == d.interest) q.dead.push_back(i);
+// The data of roc_id_local(), prepared once for a marker: the subjects with a positive weight in the order of decreasing time, the markers measured from
+// the middle of their range, and for every event time the number of subjects still under observation and the events.
+struct IdLocalData {
+  double half = 1.0;                                  // half of the range of the markers
+  std::vector<double> ut;                             // distinct event times, ascending
+  std::vector<double> z, w, entry;                    // by decreasing time (entry: empty without entry times)
+  std::vector<double> ez, ew;                         // the same subjects by decreasing entry time
+  std::vector<std::size_t> len, elen;                 // per event time s: the number with time >= s, and with entry >= s
+  std::vector<double> dz, dw;                         // events of interest, by event time
+  std::vector<std::size_t> dfrom;
+
+  IdLocalData(const IdRocData& d, const std::vector<double>& times) : ut(times) {
+    std::vector<std::size_t> ord;
+    double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+    for (std::size_t i = 0; i < d.n; ++i) if (d.wt(i) > 0.0) { ord.push_back(i); lo = std::fmin(lo, d.x[i]); hi = std::fmax(hi, d.x[i]); }
+    if (ord.empty()) return;
+    const double mid = lo + 0.5 * (hi - lo);
+    if (hi > lo) half = 0.5 * (hi - lo);
+    stable_order_down(ord, d.time);
+    const std::size_t U = ut.size();
+    len.assign(U, 0); dfrom.assign(U + 1, 0);
+    std::size_t k = 0;
+    for (std::size_t j = U; j-- > 0;) { while (k < ord.size() && d.time[ord[k]] >= ut[j]) ++k; len[j] = k; }
+    for (std::size_t i : ord) { z.push_back(d.x[i] - mid); w.push_back(d.wt(i)); if (d.entry) entry.push_back(d.entry[i]); }
+    for (std::size_t j = 0; j < U; ++j) {
+      for (std::size_t q = len[j]; q-- > 0 && d.time[ord[q]] == ut[j];) if (d.cause[ord[q]] == d.interest) { dz.push_back(z[q]); dw.push_back(w[q]); }
+      dfrom[j + 1] = dz.size();
     }
-    terms.push_back(std::move(q));
+    if (!d.entry) return;
+    stable_order_down(ord, d.entry);
+    elen.assign(U, 0);
+    k = 0;
+    for (std::size_t j = U; j-- > 0;) { while (k < ord.size() && d.entry[ord[k]] >= ut[j]) ++k; elen[j] = k; }
+    for (std::size_t i : ord) { ez.push_back(d.x[i] - mid); ew.push_back(d.wt(i)); }
+  }
+};
+
+namespace roc_detail {
+constexpr std::size_t kMoments = 20;                  // the powers 0 to 19 of the marker; exp(v) = sum v^k / k! up to k = 17, error 2e-16 for |v| <= 1
+
+// adds r_i u_i^k, k = 0, ..., 19, over a block of subjects
+inline void add_moments(const double* r, const double* u, std::size_t n, double* M) {
+  for (std::size_t i = 0; i < n; ++i) {
+    const double x = u[i], x2 = x * x, x4 = x2 * x2;
+    double p[4] = {r[i], r[i] * x, r[i] * x2, r[i] * x2 * x};
+    for (std::size_t k = 0; k < kMoments; k += 4)
+      for (std::size_t c = 0; c < 4; ++c) { M[k + c] += p[c]; p[c] *= x4; }
+  }
+}
+}  // namespace roc_detail
+
+// Locally weighted partial likelihood at t (Efron ties). NaN without information or convergence.
+// Numerical method: the coefficient at event time s is g = b0 + b1 (s - t), and the likelihood needs sum w exp(g x) x^k, k = 0, 1, 2, over the subjects at
+// risk at s. For event times whose g differ little from a common value c (by at most 1 / max |x|) the sums are power series in g - c whose
+// coefficients are the moments sum w exp(c x) x^k / k!. The sets of subjects under observation are nested, so that one pass over the subjects gives the
+// moments of all these times; subjects who have not yet entered are subtracted. The remaining times are summed one by one.
+inline double roc_id_local(const IdLocalData& d, double t, double span) {
+  using roc_detail::kMoments;
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const std::size_t U = d.ut.size();
+  const std::size_t nd = static_cast<std::size_t>(std::nearbyint(span * static_cast<double>(U) / 2.0));
+  const std::size_t nl = static_cast<std::size_t>(std::upper_bound(d.ut.begin(), d.ut.end(), t) - d.ut.begin());
+  const std::size_t fr = static_cast<std::size_t>(std::lower_bound(d.ut.begin(), d.ut.end(), t) - d.ut.begin()), nr = U - fr;
+  const double hl = nl == 0 ? 1e-6 : std::fmax(t - (nl > nd ? d.ut[nl - nd] : d.ut[0]), 1e-6);
+  const double hr = nr == 0 ? 1e-6 : std::fmax((nr > nd ? d.ut[fr + nd - 1] : d.ut[U - 1]) - t, 1e-6);
+  struct Term { std::size_t j; double s, k; };
+  std::vector<Term> terms;                                                 // ascending in time
+  for (std::size_t j = 0; j < U; ++j) {
+    const double s = d.ut[j], u = (s - t) / (s <= t ? hl : hr);
+    if (std::fabs(u) < 1.0) terms.push_back({j, s, 0.75 * (1.0 - u * u)});
   }
   if (terms.empty()) return nan;
-  bool slope = false;
-  for (const Term& q : terms) if (q.s != terms.front().s) slope = true;
+  const bool slope = terms.size() > 1, entry = !d.entry.empty();
+  const double H = d.half;
   struct Fit { double ll, g0, g1, h00, h01, h11; };
+  struct Sums { double s0, s1, s2, mx; };                                  // of w exp(g z - mx) z^k
+  std::vector<double> buf, r, u, er, eu;
+
+  auto one_by_one = [&](const Term& q, double g) {
+    const std::size_t n = d.len[q.j];
+    buf.assign(d.w.begin(), d.w.begin() + static_cast<std::ptrdiff_t>(n));
+    if (entry) for (std::size_t i = 0; i < n; ++i) if (!(d.entry[i] < q.s)) buf[i] = 0.0;
+    double lo = 0.0, hi = 0.0;
+    bool any = false;
+    for (std::size_t i = 0; i < n; ++i) if (buf[i] > 0.0) { lo = any ? std::fmin(lo, d.z[i]) : d.z[i]; hi = any ? std::fmax(hi, d.z[i]) : d.z[i]; any = true; }
+    Sums S{0.0, 0.0, 0.0, std::fmax(g * lo, g * hi)};
+    for (std::size_t i = 0; i < n; ++i) buf[i] *= exp_nonpos(std::min(g * d.z[i] - S.mx, 0.0));
+    for (std::size_t i = 0; i < n; ++i) { const double v = buf[i] * d.z[i]; S.s0 += buf[i]; S.s1 += v; S.s2 += v * d.z[i]; }
+    return S;
+  };
   auto eval = [&](double b0, double b1) {
     Fit f{0, 0, 0, 0, 0, 0};
-    for (const Term& q : terms) {
-      const double ds = q.s - t, g = b0 + b1 * ds;
-      double mx = -std::numeric_limits<double>::infinity();
-      for (std::size_t i : q.risk) mx = std::fmax(mx, g * d.x[i]);
-      double S0 = 0, S1 = 0, S2 = 0, D0 = 0, D1 = 0, D2 = 0, dw = 0, dx = 0;
-      for (std::size_t i : q.risk) {
-        const double r = d.wt(i) * std::exp(g * d.x[i] - mx);
-        S0 += r; S1 += r * d.x[i]; S2 += r * d.x[i] * d.x[i];
+    auto add = [&](const Term& q, double g, const Sums& S) {
+      const double ds = q.s - t;
+      double D0 = 0, D1 = 0, D2 = 0, dw = 0, dx = 0;
+      const std::size_t a = d.dfrom[q.j], m = d.dfrom[q.j + 1] - a;
+      for (std::size_t i = a; i < a + m; ++i) {
+        const double v = d.dw[i] * std::exp(g * d.dz[i] - S.mx);
+        D0 += v; D1 += v * d.dz[i]; D2 += v * d.dz[i] * d.dz[i];
+        dw += d.dw[i]; dx += d.dw[i] * d.dz[i];
       }
-      for (std::size_t i : q.dead) {
-        const double r = d.wt(i) * std::exp(g * d.x[i] - mx);
-        D0 += r; D1 += r * d.x[i]; D2 += r * d.x[i] * d.x[i];
-        dw += d.wt(i); dx += d.wt(i) * d.x[i];
-      }
-      const std::size_t m = q.dead.size();
-      double ll = dx * g, u = dx, v = 0.0;
+      double ll = dx * g, uu = dx, v = 0.0;
       for (std::size_t j = 0; j < m; ++j) {
-        const double fr = static_cast<double>(j) / static_cast<double>(m), a0 = S0 - fr * D0;
-        const double e = (S1 - fr * D1) / a0, wq = dw / static_cast<double>(m);
-        ll -= wq * (mx + std::log(a0));
-        u -= wq * e;
-        v += wq * ((S2 - fr * D2) / a0 - e * e);
+        const double part = static_cast<double>(j) / static_cast<double>(m), a0 = S.s0 - part * D0;
+        const double e = (S.s1 - part * D1) / a0, wq = dw / static_cast<double>(m);
+        ll -= wq * (S.mx + std::log(a0));
+        uu -= wq * e;
+        v += wq * ((S.s2 - part * D2) / a0 - e * e);
       }
-      f.ll += q.k * ll; f.g0 += q.k * u; f.g1 += q.k * u * ds;
+      f.ll += q.k * ll; f.g0 += q.k * uu; f.g1 += q.k * uu * ds;
       f.h00 += q.k * v; f.h01 += q.k * v * ds; f.h11 += q.k * v * ds * ds;
+    };
+    auto coef = [&](const Term& q) { return b0 + b1 * (q.s - t); };
+    for (std::size_t a = 0; a < terms.size();) {
+      std::size_t b = a + 1;
+      const double ga = coef(terms[a]);
+      while (b < terms.size() && std::fabs(coef(terms[b]) - ga) * H <= 2.0) ++b;
+      const double c = 0.5 * (ga + coef(terms[b - 1])), mx = std::fabs(c) * H;
+      if (b - a < 6 || !(mx < 300.0)) {
+        for (; a < b; ++a) add(terms[a], coef(terms[a]), one_by_one(terms[a], coef(terms[a])));
+        continue;
+      }
+      auto prepare = [&](const std::vector<double>& z, const std::vector<double>& w, std::size_t n, std::vector<double>& rr, std::vector<double>& uu) {
+        rr.resize(n); uu.resize(n);
+        for (std::size_t i = 0; i < n; ++i) rr[i] = w[i] * exp_nonpos(std::min(c * z[i] - mx, 0.0));
+        for (std::size_t i = 0; i < n; ++i) uu[i] = z[i] / H;
+      };
+      prepare(d.z, d.w, d.len[terms[a].j], r, u);
+      if (entry) prepare(d.ez, d.ew, d.elen[terms[a].j], er, eu);
+      double M[kMoments] = {0.0}, E[kMoments] = {0.0};
+      std::size_t have = 0, ehave = 0;
+      for (std::size_t q = b; q-- > a;) {                                  // from the last time, with the fewest subjects, to the first
+        const Term& T = terms[q];
+        const double g = coef(T);
+        roc_detail::add_moments(&r[0] + have, &u[0] + have, d.len[T.j] - have, M);
+        have = d.len[T.j];
+        if (entry && d.elen[T.j] > ehave) { roc_detail::add_moments(&er[0] + ehave, &eu[0] + ehave, d.elen[T.j] - ehave, E); ehave = d.elen[T.j]; }
+        if (E[0] > 0.0 && !(M[0] - E[0] > 1e-3 * M[0])) { add(T, g, one_by_one(T, g)); continue; }      // few of them have entered: digits would be lost
+        const double v = (g - c) * H;
+        Sums S{0.0, 0.0, 0.0, mx};
+        for (std::size_t k = kMoments - 2; k-- > 0;) {                     // Horner's scheme for the sums of v^k / k! times the moment
+          const double h = v / static_cast<double>(k + 1);
+          S.s0 = (M[k] - E[k]) + h * S.s0; S.s1 = (M[k + 1] - E[k + 1]) + h * S.s1; S.s2 = (M[k + 2] - E[k + 2]) + h * S.s2;
+        }
+        S.s1 *= H; S.s2 *= H * H;
+        add(T, g, S);
+      }
+      a = b;
     }
     return f;
   };
@@ -695,6 +793,42 @@ inline double roc_static_dens(int link, double l) {
   const double g = 1.0 / (1.0 + std::exp(-l));
   return g * (1.0 - g);
 }
+// g(l) and g'(l) from the Taylor series of order 5 at the nearest point of a grid of step 1/256 on [-8, 8] (exact functions
+// outside it). Probit: the derivatives of phi are Hermite polynomials times phi (Abramowitz & Stegun 1964, 26.2.28 and
+// 26.2.31); logit: with y = g (1 - g), g' = y and every further derivative is a polynomial in g. Relative error below 1e-13.
+struct LinkTable {
+  static constexpr int step = 256, half = 8 * step;
+  struct Point { double g, d[6]; };       // g and its derivatives 1 to 6, divided by the factorials used below
+  int link;
+  std::vector<Point> at0;
+  explicit LinkTable(int link_) : link(link_), at0(2 * half + 1) {
+    for (int i = 0; i <= 2 * half; ++i) {
+      const double a = static_cast<double>(i - half) / step, a2 = a * a, g = roc_static_inv(link, a), y = roc_static_dens(link, a);
+      const double s = std::tanh(-0.5 * a);             // 1 - 2 g
+      Point& p = at0[static_cast<std::size_t>(i)];
+      p.g = g; p.d[0] = y;
+      p.d[1] = y * (link == 0 ? -a : s);
+      p.d[2] = y * (link == 0 ? a2 - 1.0 : 1.0 - 6.0 * y) / 2.0;
+      p.d[3] = y * (link == 0 ? a * (3.0 - a2) : s * (1.0 - 12.0 * y)) / 6.0;
+      p.d[4] = y * (link == 0 ? a2 * (a2 - 6.0) + 3.0 : 1.0 + y * (120.0 * y - 30.0)) / 24.0;
+      p.d[5] = y * (link == 0 ? -a * (a2 * (a2 - 10.0) + 15.0) : s * (1.0 + y * (360.0 * y - 60.0))) / 120.0;
+    }
+  }
+  void at(double l, double& g, double& dg) const {
+    if (!(std::fabs(l) < 7.99)) { g = roc_static_inv(link, l); dg = roc_static_dens(link, l); return; }
+    const int i = static_cast<int>(l * step + half + 0.5);
+    const Point& p = at0[static_cast<std::size_t>(i)];
+    const double u = l - static_cast<double>(i - half) / step;
+    g = p.g + u * (p.d[0] + u * (p.d[1] / 2.0 + u * (p.d[2] / 3.0 + u * (p.d[3] / 4.0 + u * p.d[4] / 5.0))));
+    dg = p.d[0] + u * (p.d[1] + u * (p.d[2] + u * (p.d[3] + u * (p.d[4] + u * p.d[5]))));
+  }
+};
+
+inline const LinkTable& link_table(int link) {
+  static const LinkTable tables[2] = {LinkTable(0), LinkTable(1)};
+  return tables[link];
+}
+
 // g'(l) / {g(l) (1 - g(l))}, the weight of a binary observation with an observed event time (1 for the logit link);
 // g and dg are g(l) and g'(l), already computed (1 - g is recomputed where it would lose digits)
 inline double roc_static_weight(int link, double l, double g, double dg) {
@@ -763,7 +897,7 @@ inline StaticRocFit roc_static_fit(std::size_t n, const double* time, const int*
   // thresholds, their counts and v(y)
   std::vector<std::size_t> ord;
   for (std::size_t i = 0; i < n; ++i) if (wt(i) > 0.0) ord.push_back(i);
-  std::sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return x[a] > x[b]; });
+  stable_order_down(ord, x);
   std::vector<std::size_t> first;   // position in ord of the first subject of each threshold
   std::vector<double> v;
   for (std::size_t p = 0; p < ord.size(); ++p) {
@@ -801,6 +935,7 @@ inline StaticRocFit roc_static_fit(std::size_t n, const double* time, const int*
   fit.alpha.assign(q, any ? 0.0 : std::numeric_limits<double>::quiet_NaN());
   std::vector<double> alpha(q, 0.0);
 
+  const LinkTable& table = link_table(link);
   struct Curve {   // g and g' at the jumps, and their sums over the jumps after m weighted by dF
     std::vector<double> l, g, dg, P, Q, R;
   };
@@ -809,7 +944,8 @@ inline StaticRocFit roc_static_fit(std::size_t n, const double* time, const int*
     for (std::size_t k = K; k-- > 0;) {
       double l = h;
       if (std::isfinite(h)) for (std::size_t s = 0; s < q; ++s) l += a[s] * eta[k * q + s];
-      c.l[k] = l; c.g[k] = roc_static_inv(link, l); c.dg[k] = roc_static_dens(link, l);
+      c.l[k] = l;
+      table.at(l, c.g[k], c.dg[k]);
       c.P[k] = c.P[k + 1] + c.g[k] * dF[k]; c.Q[k] = c.Q[k + 1] + c.dg[k] * dF[k];
       for (std::size_t s = 0; s < q; ++s) c.R[k * q + s] = c.R[(k + 1) * q + s] + c.dg[k] * dF[k] * eta[k * q + s];
     }

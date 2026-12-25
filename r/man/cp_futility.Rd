@@ -18,7 +18,7 @@ cp_futility(
 \item{cp0}{conditional power threshold(s), in (0, 1).}
 
 \item{hr, theta, info2, events2, ratio}{the effect size and the second-stage size, as in \code{\link{adaptive_analysis}} (log-rank scale: \code{hr},
-\code{events2}, \code{ratio}; information scale: \code{theta}, \code{info2}).}
+\code{events2}, \code{ratio}; information scale: \code{theta}, \code{info2}; \code{ratio} then has no effect).}
 }
 \value{
 A data frame with \code{cp0}, \code{theta} (and \code{hr}), \code{information2} (and \code{events2}), the conditional error

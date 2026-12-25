@@ -140,9 +140,10 @@ test_that("calibration(smoother = \"pseudo\"): pseudo-values and nearest neighbo
   # a bandwidth of 1 is calibration in the large
   one <- attr(calibration(d$time, d$ev, r, t0, smoother = "pseudo", bandwidth = 1), "smooth")
   expect_equal(one$observed, rep(mean(ps), n), tolerance = 1e-12)
-  # automatic bandwidth: direct plug-in of the empirical distribution of the predictions (value of KernSmooth::dpik)
+  # automatic bandwidth: direct plug-in of the empirical distribution of the predictions (value of KernSmooth::dpik; the longer range
+  # makes it count the largest value, see the last test of this file)
   auto <- calibration(d$time, d$ev, r, t0, smoother = "pseudo")
-  if (requireNamespace("KernSmooth", quietly = TRUE)) expect_equal(attr(auto, "bandwidth"), KernSmooth::dpik(H / n, kernel = "box"), tolerance = 1e-10)
+  if (requireNamespace("KernSmooth", quietly = TRUE)) expect_equal(attr(auto, "bandwidth"), KernSmooth::dpik(H / n, kernel = "box", range.x = c(min(H / n), 1 + 1e-13)), tolerance = 1e-10)
   # the groups, O/E and the default smoother are not affected
   def <- calibration(d$time, d$ev, r, t0)
   expect_equal(as.data.frame(def), as.data.frame(auto), ignore_attr = TRUE)
@@ -213,7 +214,7 @@ test_that("tied_censoring: the two conventions differ only when a censoring ties
   t2 <- time + ifelse(status == 0L, 0.5, 0)                       # no censoring tied with an event
   expect_equal(cindex(score, t2, status, method = "uno")$concordance,
                cindex(score, t2, status, method = "uno", tied_censoring = "exclude")$concordance, tolerance = 1e-14)
-  expect_error(cindex(score, time, status, tied_censoring = "drop"), "should be one of")
+  expect_error(cindex(score, time, status, tied_censoring = "drop"), "must be one of")
   d <- data.frame(time = time, status = as.integer(status == 1L), x = score)
   f <- cox(Event(time, status) ~ x, data = d)
   as <- assess(f, times = 6, measures = "cindex", cindex_method = "uno", cindex_tied_censoring = "exclude")
@@ -237,7 +238,8 @@ test_that("measures = 'd': Royston-Sauerbrei D and R2_D of the prognostic index"
   r <- as.data.frame(a, what = "d")
   expect_equal(r$D, sqrt(8 / pi) * unname(coef(b)), tolerance = 1e-8)
   expect_equal(r$se, sqrt(8 / pi) * sqrt(as.numeric(vcov(b))), tolerance = 1e-8)
-  expect_equal(r$r2, r$D^2 / (r$D^2 + pi^2 / 6), tolerance = 1e-12)
+  expect_equal(r$r2, unname(coef(b))^2 / (unname(coef(b))^2 + pi^2 / 6), tolerance = 1e-8)
+  expect_equal(c(r$D, r$r2), unname(survival::royston(survival::coxph(survival::Surv(time, status) ~ x1 + x2, d))[c("D", "R.D")]), tolerance = 1e-7)
   expect_output(print(a), "R2_D")
   expect_error(assess(f, times = 2, measures = "d", weights = rep(1, n)), "weights")
   expect_error(as.data.frame(assess(f, times = 2, measures = "brier"), what = "d"), "not computed")
@@ -293,4 +295,31 @@ test_that("validation covers the slope, D, the concordance index and the values 
     expect_true(all(is.finite(th$ppv_validated)))
   }
   expect_error(as.data.frame(assess(f, data = d, times = 3, measures = "brier"), what = "validation_threshold"), "no validated values|no validation")
+})
+
+test_that("calibration(smoother = \"pseudo\"): tied largest predictions and bandwidths that are whole shares", {
+  # the largest value lies on the last grid point of the binned plug-in estimate; a range that is longer by a rounding error makes
+  # KernSmooth::dpik count it in every case
+  skip_if_not_installed("KernSmooth")
+  for (s in 1:40) {
+    set.seed(s)
+    n <- 300
+    r <- round(runif(n), 1)
+    H <- vapply(r, function(v) mean(r <= v), 0)
+    got <- attr(calibration(rexp(n), rbinom(n, 1, 0.6), r, 0.5, smoother = "pseudo"), "bandwidth")
+    expect_equal(got, KernSmooth::dpik(H, kernel = "box", range.x = c(min(H), max(H) + 1e-13)), tolerance = 1e-9)
+  }
+  # |H_n(p) - H_n(r)| <= 0.29 with n = 100 holds 29 ranks on either side, although 0.29 * 100 < 29 in binary arithmetic
+  set.seed(1)
+  n <- 100
+  time <- rexp(n); status <- rep(1, n); r <- sort(runif(n))
+  sm <- attr(calibration(time, status, r, 0.7, smoother = "pseudo", bandwidth = 0.29), "smooth")
+  expect_equal(sm$observed[50], mean((time <= 0.7)[21:79]), tolerance = 1e-12)
+})
+
+test_that("the same prediction for everybody has an AUC of 0.5 and no warning of a wrong direction", {
+  set.seed(4); d <- data.frame(t = rexp(200), e = rbinom(200, 1, 0.7), y = rbinom(200, 1, 0.4))
+  expect_null(SurvX:::.sx_reversed_text("m", 1:2, c(0.5, 0.5), c(0.5, 0.5 - 1e-15)))
+  expect_match(SurvX:::.sx_reversed_text("m", 1:2, c(0.4, 0.5), c(0.45, 0.5 - 1e-15)), "at time 1 is 0.400, with")
+  expect_null(SurvX:::.binary_reversed("m", 0.5, 0.5 - 1e-15, "1"))
 })

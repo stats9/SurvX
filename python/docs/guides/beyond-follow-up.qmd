@@ -1,0 +1,115 @@
+---
+title: "8. Beyond the follow-up: parametric and cure models"
+order: 8
+---
+
+## The question
+
+A study followed patients for some years. What will survival be later, and is there a group that will never have the
+event? Nonparametric and Cox curves stop at the last event. Anything beyond rests on an assumed shape, and different
+shapes that fit the observed years equally can disagree completely afterwards.
+
+## The data
+
+Recurrence of node-positive breast cancer in `rotterdam` (survival package; Royston and Altman 2013).
+
+```{python}
+import numpy as np
+import pandas as pd
+import survx
+
+pd.set_option("display.width", 110, "display.max_columns", None)
+```
+
+```{python}
+d = pd.read_csv("../data/rotterdam.csv")
+d = d[d["nodes"] > 0].copy()
+d["years"] = d["rtime"] / 365.25
+d["size"] = pd.Categorical(d["size"], ["<=20", "20-50", ">50"])
+```
+
+## Which shape?
+
+```{python}
+fits = {b: survx.parsurv("Event(years, recur) ~ 1", d, baseline=b) for b in ("weibull", "lognormal", "loglogistic", "gompertz")}
+print({b: round(float(x.AIC()), 1) for b, x in fits.items()})
+one = pd.DataFrame({"row": [1]})
+print(pd.DataFrame({b: x.predict(one, times=[5, 15, 25], type="survival")[0] for b, x in fits.items()}, index=[5, 15, 25]))
+```
+
+The rows are survival at 5, 15 and 25 years. The models agree at 5 years, inside the data, and separate later. AIC
+judges the fit to the observed years only.
+
+```{python}
+#| fig-cap: "Hazard of the best fitting family against the data."
+best = min(fits, key=lambda b: fits[b].AIC())
+survx.hazard_plot(fits[best]);
+```
+
+The hazard of the best family departs from the nonparametric estimate after a few years: it is the best of the
+candidates, not a description of every feature of the data.
+
+```{python}
+#| fig-cap: "Cox-Snell residuals of the log-normal model; a model that fits follows the diagonal."
+survx.dist_plot(fits["lognormal"]);
+```
+
+## A cured fraction
+
+If the Kaplan-Meier curve levels off, part of the population may not experience the event. A mixture cure model
+estimates that fraction and, separately, the timing for the others (Boag 1949; Farewell 1982).
+
+```{python}
+cu = survx.cure("Event(years, recur) ~ size", d, cure="~ size")
+print(cu)
+```
+
+Tumour size changes both the odds of being cured and the hazard of those who are not. A cured fraction is credible
+only when follow-up is long compared with the times of the events and there is a subject-matter reason for cure.
+
+*A sentence for a report:* "In a mixture cure model about a quarter of the women were estimated never to have a
+recurrence; larger tumours were associated with lower odds of cure and earlier recurrence."
+
+## Extrapolation: a simulation with known truth
+
+500 subjects followed for 5 time units; the target is survival at 10. Script:
+`r/vignettes/precompute/extrapolation_sim.R` (300 data sets per mechanism).
+
+```{python}
+#| echo: false
+pd.read_csv("../precomputed/extrapolation_sim.csv")[["mechanism", "method", "truth", "mean", "rmse"]].round(3)
+```
+
+* Each parametric model is accurate when its shape is the true one.
+* With the wrong shape the error is large, and nothing in the first 5 units announces it: the Weibull model misses a
+  cured fraction by 19 points, the cure model overstates survival by 12 points when nobody is cured (log-normal).
+* Carrying the last Kaplan-Meier value forward always overstates survival, because it assumes that nothing happens
+  any more.
+
+## When not to use these methods
+
+* Do not report values far beyond follow-up without external evidence about the shape.
+* A plateau caused by censoring is not evidence of cure.
+* Several shapes should be shown when the decision depends on the long run.
+
+## Using your own data
+
+1. Plot the hazard and the Kaplan-Meier curve first.
+2. Compare families by AIC **and** by plausibility of what they say after follow-up.
+3. Check against registry or population data where they exist.
+4. Report the range over plausible models (Latimer 2011).
+
+## References
+
+Boag JW (1949). *Journal of the Royal Statistical Society B* 11:15-53.
+
+Farewell VT (1982). The use of mixture models for the analysis of survival data with long-term survivors.
+*Biometrics* 38:1041-1046.
+
+Latimer NR (2011). *NICE DSU Technical Support Document 14.* University of Sheffield.
+
+Royston P, Altman DG (2013). *BMC Medical Research Methodology* 13:33.
+
+```{python}
+survx.show_versions();
+```

@@ -91,17 +91,17 @@ def test_rmst_matches_independent_implementation():
 
 @pytest.mark.parametrize("call,exc,text", [
     (lambda d: survx.logrank_test(d["time"], d["status"], np.zeros(400)), survx.InvalidInputError, "at least two groups are needed"),
-    (lambda d: survx.logrank_test(d["time"], d["status"], d["x"][:-1] > 0), survx.InvalidInputError, "group must have one value per subject"),
-    (lambda d: survx.logrank_test(d["time"], d["status"][:-1], d["x"] > 0), survx.InvalidInputError, "status must have one value per subject"),
+    (lambda d: survx.logrank_test(d["time"], d["status"], d["x"][:-1] > 0), survx.InvalidInputError, "time, status and group must have the same length"),
+    (lambda d: survx.logrank_test(d["time"], d["status"][:-1], d["x"] > 0), survx.InvalidInputError, "time, status and group must have the same length"),
     (lambda d: survx.logrank_test(d["time"], d["status"], np.where(np.arange(400) == 2, np.nan, d["x"] > 0)), survx.InvalidInputError, "group has missing values"),
     (lambda d: survx.logrank_test(d["time"], d["status"], d["x"] > 0, strata=np.where(np.arange(400) == 7, np.nan, 1.0)), survx.InvalidInputError, "strata has missing values"),
     (lambda d: survx.logrank_test(np.where(np.arange(400) == 3, np.inf, d["time"]), d["status"], d["x"] > 0), survx.InvalidInputError, "time must be finite: position 3"),
-    (lambda d: survx.logrank_test(d["time"], d["status"], d["x"] > 0, rho=np.nan), survx.InvalidInputError, "rho must be a number"),
-    (lambda d: survx.logrank_test(d["time"], d["status"], d["x"] > 0, rho=[0, 1]), survx.InvalidInputError, "rho must be a single number"),
+    (lambda d: survx.logrank_test(d["time"], d["status"], d["x"] > 0, rho=np.nan), survx.InvalidInputError, "rho must be one number"),
+    (lambda d: survx.logrank_test(d["time"], d["status"], d["x"] > 0, rho=[0, 1]), survx.InvalidInputError, "rho must be one number"),
     (lambda d: survx.logrank_test(d["time"], ["x"] * 400, d["x"] > 0), survx.InvalidTypeError, "status must be numeric"),
-    (lambda d: survx.gray_test(d["time"], d["status"], d["x"] > 0, cause=0), survx.InvalidInputError, "cause must be at least 1"),
+    (lambda d: survx.gray_test(d["time"], d["status"], d["x"] > 0, cause=0), survx.InvalidInputError, "cause must be a whole number, 1 or larger"),
     (lambda d: survx.gray_test(d["time"], d["status"] - 1, d["x"] > 0), survx.InvalidInputError, "status must not be negative"),
-    (lambda d: survx.rmst(d["time"], d["status"], 0), survx.InvalidInputError, "tau must be a finite number greater than 0"),
+    (lambda d: survx.rmst(d["time"], d["status"], 0), survx.InvalidInputError, "tau must be positive times"),
     (lambda d: survx.rmst(d["time"], d["status"], np.inf), survx.InvalidInputError, "tau must be a finite number greater than 0"),
     (lambda d: survx.rmst(-d["time"], d["status"], 1), survx.InvalidInputError, "time must be non-negative"),
     (lambda d: survx.rmst([], [], 1), survx.InvalidInputError, "time is empty"),
@@ -111,8 +111,8 @@ def test_precise_errors(call, exc, text):
         call(make_cr(seed=45))
 
 
-def test_result_prints_like_r_list():
+def test_result_is_a_named_list_with_a_short_report():
     d = make_cr(seed=46)
-    txt = repr(survx.logrank_test(d["time"], d["status"], d["x"] > 0))
-    assert txt.startswith('$method\n[1] "log-rank test"\n\n$statistic\n[1] ')
-    assert "\n$observed\nFALSE  TRUE \n" in txt
+    r = survx.logrank_test(d["time"], d["status"], d["x"] > 0)
+    assert isinstance(r, dict) and list(r) == ["method", "statistic", "df", "p.value", "observed", "expected"] and r.p_value == r["p.value"]
+    assert repr(r).startswith("log-rank test\n  statistic = ")

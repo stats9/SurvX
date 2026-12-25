@@ -8,9 +8,14 @@
 #include <limits>
 #include <vector>
 
+#include "exp_nonpos.hpp"
 #include "special.hpp"
 
 namespace survcore {
+
+// A value reaches a threshold also when it falls short of it by rounding only: the grid 0, 0.01, ..., 0.5 holds 0.35000000000000003 in place of
+// 0.35, and a risk of 0.35 is at that threshold. The relative tolerance is far below the difference of two predictions.
+inline double lowest_reaching(double threshold) { return threshold - 1e-12 * std::fabs(threshold); }
 
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 
@@ -29,31 +34,17 @@ inline double gamma_p(double a, double x) {
       ap += 1.0; del *= x / ap; sum += del;
       if (std::fabs(del) < std::fabs(sum) * 1e-17) break;
     }
-    return sum * std::exp(-x + a * std::log(x) - std::lgamma(a));
+    return sum * std::exp(-x + a * std::log(x) - lgamma_mt(a));
   }
   return 1.0 - gamma_q(a, x);
 }
 
-// standard normal distribution function and its inverse (Acklam's approximation refined by one
-// Halley step: full double precision; Acklam 2003)
+// standard normal distribution function and its inverse
 inline double pnorm_std(double x) { return 0.5 * std::erfc(-x / std::sqrt(2.0)); }
-inline double qnorm_p(double p) {
-  if (!(p > 0.0)) return p == 0.0 ? -INFINITY : kNaN;
-  if (!(p < 1.0)) return p == 1.0 ? INFINITY : kNaN;
-  if (p > 0.5) return -qnorm_p(1.0 - p);                 // 1 - p is exact for p >= 0.5 (Sterbenz)
-  static const double a[] = {-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00};
-  static const double b[] = {-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02, 6.680131188771972e+01, -1.328068155288572e+01};
-  static const double c[] = {-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00, -2.549732539343734e+00, 4.374664141464968e+00, 2.938163982698783e+00};
-  static const double d[] = {7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00, 3.754408661907416e+00};
-  double x;
-  if (p < 0.02425) { const double q = std::sqrt(-2 * std::log(p)); x = (((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1); }
-  else if (p > 1 - 0.02425) { const double q = std::sqrt(-2 * std::log1p(-p)); x = -(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1); }
-  else { const double q = p - 0.5, r = q * q; x = (((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q / (((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1); }
-  const double e = pnorm_std(x) - p;
-  const double u = e * 2.5066282746310002 * std::exp(x * x / 2);
-  x -= u / (1 + x * u / 2);
-  return x;
-}
+inline double qnorm_p(double p) { return p >= 0.0 && p <= 1.0 ? normal_quantile(p) : kNaN; }
+// Upper tail 1 - Phi(x) = Phi(-x) and upper quantile Phi^-1(1 - p) = -Phi^-1(p): by symmetry, without the subtraction that loses the small probabilities.
+inline double pnorm_up(double x) { return pnorm_std(-x); }
+inline double qnorm_up(double p) { return -qnorm_p(p); }
 
 // quantile of a gamma distribution (shape a, rate r): Newton on y = log x, safeguarded by
 // bisection on y; start from the small-x expansion P(a, x) ~ x^a / Gamma(a + 1) when it applies,
@@ -62,8 +53,8 @@ inline double qgamma_rate(double p, double a, double r) {
   if (!(a > 0.0) || !(r > 0.0) || !(p >= 0.0 && p <= 1.0)) return kNaN;
   if (p == 0.0) return 0.0;
   if (p == 1.0) return INFINITY;
-  const double lg = std::lgamma(a);
-  double y = (std::log(p) + std::lgamma(a + 1.0)) / a;       // log x of the small-x expansion
+  const double lg = lgamma_mt(a);
+  double y = (std::log(p) + lgamma_mt(a + 1.0)) / a;       // log x of the small-x expansion
   if (!(y < -1.0)) {
     const double z = qnorm_p(p), h = 1.0 / (9.0 * a);
     const double c = 1.0 - h + z * std::sqrt(h);
@@ -161,12 +152,41 @@ inline double quantile1_sorted(const std::vector<double>& x, double p) {
 // on Windows, and this runs for every time point of every curve). Same value up to rounding:
 // relative difference below |a log F| x 2.2e-16.
 inline void cif_interval(double F, double se, double zq, double& lower, double& upper) {
-  if (!(std::isfinite(F) && std::isfinite(se) && F > 0.0 && F < 1.0)) { lower = upper = kNaN; return; }
+  if (!(std::isfinite(F) && std::isfinite(se) && F > 0.0 && F < 1.0 - 1e-12)) { lower = upper = kNaN; return; }      // 1 up to rounding is 1: no interval
   const double L = std::log(F);
   const double e = zq * se / (F * L);
   const double a = std::exp(e);
   lower = std::exp(L / a);
   upper = std::exp(L * a);
+}
+
+// the same limits for n values, with the vectorised exponential and logarithm (numerical method only; difference of the order of rounding; a limit
+// below 1e-304 is 0). Blocks of fixed length, so that the loop becomes vector code also at -O2.
+inline void cif_intervals(std::size_t n, const double* F, const double* se, double zq, double* lower, double* upper) {
+  constexpr std::size_t B = 64;
+  const bool fast = zq >= 0.0 && zq < 1e6;
+  double p[B], e[B], bad[B], lo[B], up[B];
+  for (std::size_t b = 0; b < n; b += B) {
+    const std::size_t len = std::min(B, n - b);
+    double any = 0.0;
+    for (std::size_t i = 0; i < B; ++i) { p[i] = 0.5; e[i] = 0.0; bad[i] = 0.0; }
+    for (std::size_t i = 0; i < len; ++i) {
+      const double f = F[b + i], s = se[b + i];
+      if ((f >= 1e-290) & (f < 1.0 - 1e-12) & (s >= 0.0) & (s < 1e6)) { p[i] = f; e[i] = zq * s; }
+      else { bad[i] = 1.0; any = 1.0; }
+    }
+    if (fast) {
+      for (std::size_t i = 0; i < B; ++i) {
+        const double L = log_normal(p[i]), a = exp_nonpos(e[i] / (p[i] * L));
+        lo[i] = exp_nonpos(L / a);
+        up[i] = exp_nonpos(L * a);
+      }
+      for (std::size_t i = 0; i < len; ++i) { lower[b + i] = lo[i]; upper[b + i] = up[i]; }
+    }
+    if (any > 0.0 || !fast)                                                 // values outside the range of the fast form
+      for (std::size_t i = 0; i < len; ++i)
+        if (!fast || bad[i] > 0.0) cif_interval(F[b + i], se[b + i], zq, lower[b + i], upper[b + i]);
+  }
 }
 
 // ---------------------------------------------------------------------------------------------

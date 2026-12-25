@@ -27,10 +27,10 @@
          haybittle_peto = list(shape = c(rep(par, K - 1L), 1), free = c(rep(FALSE, K - 1L), TRUE)))
 }
 
-.gs_family_par <- function(fam, par, default_hsd) {
+.gs_family_par <- function(fam, par, default_hsd, what = "spending_par") {
   if (is.null(par)) return(if (fam == "hsd") default_hsd else .gs_default_par[[fam]])
-  if (fam %in% c("obf", "pocock")) stop("'", fam, "' has no parameter", call. = FALSE)
-  if (!is.numeric(par) || length(par) != 1L || !is.finite(par)) stop("a spending parameter must be one finite number", call. = FALSE)
+  if (fam %in% c("obf", "pocock")) stop("'", what, "': '", fam, "' has no parameter", call. = FALSE)
+  if (!is.numeric(par) || length(par) != 1L || !is.finite(par)) stop("'", what, "' must be one finite number (the parameter of the spending function)", call. = FALSE)
   if (fam == "kim_demets" && par <= 0) stop("the parameter of the Kim-DeMets family (rho) must be positive", call. = FALSE)
   as.double(par)
 }
@@ -227,7 +227,8 @@
 #' it, the boundaries do not: they depend only on the information fractions). The log-rank statistic has the canonical
 #' distribution only approximately in small trials (Jennison and Turnbull 2025, sec. 4.5).
 #' @section Messages and common problems:
-#' \code{'hr' must be below 'margin'}: the alternative is on the wrong side; swap the groups.
+#' \code{'hr' is required}: only a design with \code{equivalence} is planned without it. \code{'power' must be larger than the type I error}: a power
+#' at or below \code{alpha / sides} is reached without any effect. \code{'hr' must be below 'margin'}: the alternative is on the wrong side; swap the groups.
 #' \code{an equivalence design is planned for equal hazards}, \code{an equivalence design is two-sided},
 #' \code{'margin' (non-inferiority) cannot be combined with 'equivalence'}, \code{an equivalence design has the inner wedge as its rule}:
 #' \code{equivalence} fixes these arguments. \code{'design' is an equivalence design} (from \code{sample_size_surv()} and \code{power_surv()}):
@@ -340,7 +341,7 @@ gs_design <- function(hr, power = 0.9, alpha = 0.05, sides = 2L, k = 3L, timing 
   .sx_check_args()
   cl <- match.call()
   if (missing(hr)) {
-    if (is.null(equivalence)) stop("argument \"hr\" is missing, with no default", call. = FALSE)
+    if (is.null(equivalence)) stop("'hr' is required: the hazard ratio of the experimental to the control group (only a design with 'equivalence' is planned without it)", call. = FALSE)
     hr <- 1
   }
   boundary <- match.arg(boundary)
@@ -386,19 +387,20 @@ gs_design <- function(hr, power = 0.9, alpha = 0.05, sides = 2L, k = 3L, timing 
   if (hr >= margin) stop("'hr' must be below 'margin' (1 for a test of superiority): the experimental group is the one expected to do better; ",
                          "swap the groups for a hazard ratio above 1", call. = FALSE)
   tail <- if (sides == 2L) .sx_ew("div", alpha, 2) else alpha
+  if (.sx_cmp("le", power, tail)) {
+    if (!is.na(equiv)) stop("no equivalence design has such large risks: decrease 'alpha' or increase 'power'", call. = FALSE)
+    .pw_check_power(power, alpha, sides)
+  }
   if (futility == "binding" && sides != 1L) stop("futility = \"binding\" is defined for one-sided tests; for two-sided tests use \"inner_wedge\"", call. = FALSE)
   if (futility == "non_binding" && sides != 1L) stop("futility = \"non_binding\" is defined for one-sided tests; for two-sided tests use \"inner_wedge\"", call. = FALSE)
   if (futility == "inner_wedge" && sides != 2L) stop("futility = \"inner_wedge\" is defined for two-sided tests; for one-sided tests use \"binding\" or \"non_binding\"", call. = FALSE)
-  if (futility != "none" && margin > 1) {
-    # the futility rule is relative to the drift, which is positive here as well; nothing special is needed
-  }
   frac <- .gs_check_timing(k, timing)
   if (futility != "none" && length(frac) < 2L) stop("a futility rule needs at least two analyses", call. = FALSE)
   if (!is.numeric(ratio) || length(ratio) != 1L || !is.finite(ratio) || ratio <= 0) stop("'ratio' must be one positive number", call. = FALSE)
   if (!is.numeric(grid) || length(grid) != 1L || !is.finite(grid) || grid < 6 || grid > 64 || grid != round(grid)) stop("'grid' must be a whole number from 6 to 64", call. = FALSE)
   if (boundary != "spending") {
     if (futility != "none") stop("a fixed boundary family (boundary = \"", boundary, "\") has no futility rule: use boundary = \"spending\" with 'futility'", call. = FALSE)
-    if (boundary %in% c("pocock", "obf") && !is.null(boundary_par)) stop("'", boundary, "' has no parameter", call. = FALSE)
+    if (boundary %in% c("pocock", "obf") && !is.null(boundary_par)) stop("'boundary_par': '", boundary, "' has no parameter", call. = FALSE)
     if (boundary == "wang_tsiatis" && (!is.numeric(boundary_par) || length(boundary_par) != 1L || !is.finite(boundary_par) || boundary_par < -0.5 || boundary_par > 0.5))
       stop("boundary = \"wang_tsiatis\" needs 'boundary_par' (Delta) between -0.5 and 0.5: 0 gives O'Brien-Fleming and 0.5 Pocock boundaries", call. = FALSE)
     if (boundary == "haybittle_peto") {
@@ -410,7 +412,7 @@ gs_design <- function(hr, power = 0.9, alpha = 0.05, sides = 2L, k = 3L, timing 
     if (is.null(boundary_par)) boundary_par <- NA_real_
   } else if (!is.null(boundary_par)) stop("'boundary_par' is used with a fixed boundary family only", call. = FALSE)
   par <- .gs_family_par(spending, spending_par, -4)
-  fpar <- .gs_family_par(futility_spending, futility_par, -2)
+  fpar <- .gs_family_par(futility_spending, futility_par, -2, "futility_par")
   if (futility == "none" && (!is.null(futility_par))) stop("'futility_par' is used with a futility rule only", call. = FALSE)
   s <- list(hr = as.double(hr), power = as.double(power), alpha = as.double(alpha), sides = sides, tail = tail, frac = frac,
             spending = spending, spending_par = par, futility = futility, futility_spending = futility_spending,
@@ -568,10 +570,12 @@ gs_design <- function(hr, power = 0.9, alpha = 0.05, sides = 2L, k = 3L, timing 
 }
 
 # the first part of the subtitles
+.gs_count <- function(k) paste(k, if (k == 1L) "analysis" else "analyses")
+
 .gs_sub_head <- function(s) {
-  if (.gs_is_equiv(s)) return(paste0(length(s$frac), " analyses; equivalence margin ", .gs_fmt(s$equiv), " on the hazard ratio; risk at the margin ", .gs_fmt(1 - s$power),
-                                     ", power at hazard ratio 1 ", .gs_fmt(1 - s$alpha)))
-  paste0(length(s$frac), " analyses; ", if (s$sides == 2L) "two-sided" else "one-sided", " alpha = ", .gs_fmt(s$alpha))
+  if (.gs_is_equiv(s)) return(paste0(.gs_count(length(s$frac)), "; equivalence margin ", .gs_fmt(s$equiv), " on the hazard ratio; risk at the margin ",
+                                     .gs_fmt(.sx_ew("complement", s$power)), ", power at hazard ratio 1 ", .gs_fmt(.sx_ew("complement", s$alpha))))
+  paste0(.gs_count(length(s$frac)), "; ", if (s$sides == 2L) "two-sided" else "one-sided", " alpha = ", .gs_fmt(s$alpha))
 }
 
 .sx_cumsum <- function(x) {
@@ -615,33 +619,34 @@ gs_design <- function(hr, power = 0.9, alpha = 0.05, sides = 2L, k = 3L, timing 
   d <- .gs_template_check(design)
   if (isTRUE(supplied$sides) && as.integer(sides) != d@settings$sides)
     stop("'sides' differs from that of 'design' (", d@settings$sides, "); give a design made with the sides you need", call. = FALSE)
+  ds <- d@settings; own <- !is.null(ds$survival)                     # every argument that is not given is that of the design
+  pick <- function(nm, value, none) if (isTRUE(supplied[[nm]])) value else if (own) ds[[nm]] else none
   s <- .gs_settings(hr, power, if (supplied$alpha) alpha else d@settings$alpha, d@settings$sides, length(d@settings$frac), d@settings$frac,
                     d@settings$spending, if (d@settings$spending %in% c("obf", "pocock")) NULL else d@settings$spending_par, d@settings$futility,
                     d@settings$futility_spending, if (d@settings$futility == "none" || d@settings$futility_spending %in% c("obf", "pocock")) NULL else d@settings$futility_par,
                     d@settings$margin, if (supplied$ratio) ratio else d@settings$ratio,
-                    if (supplied$survival) survival else NULL, if (supplied$accrual) accrual else 0,
-                    if (supplied$followup) followup else NULL, if (supplied$loss) loss else 0, integration, d@settings$grid,
+                    pick("survival", survival, NULL), pick("accrual", accrual, 0), pick("followup", followup, NULL), pick("loss", loss, 0),
+                    if (isTRUE(supplied$integration)) integration else ds$integration, ds$grid,
                     d@settings$boundary, if (d@settings$boundary %in% c("wang_tsiatis", "haybittle_peto")) d@settings$boundary_par)
-  if (is.null(survival) && !is.null(d@settings$survival)) {
-    s$survival <- d@settings$survival; s$accrual <- d@settings$accrual; s$followup <- d@settings$followup; s$loss <- d@settings$loss
-    s$integration <- d@settings$integration
-  }
   .gs_build(cl, s)
 }
 
 # power of the planned boundaries of `design` when the trial has `n` subjects or `events` final events
 .gs_power <- function(cl, design, hr, n, events, supplied, alpha, ratio, accrual, followup, survival, loss, integration) {
-  d <- .gs_template_check(design)
+  d <- .gs_template_check(design, "power_surv")
   ds <- d@settings
   s <- ds
   s$hr <- as.double(hr)
   if (s$hr <= 0 || !is.finite(s$hr)) stop("'hr' must be positive", call. = FALSE)
   if (s$hr >= ds$margin) stop("'hr' must be below the margin of the design (1 for superiority)", call. = FALSE)
-  if (supplied$ratio) { s$ratio <- ratio; s$q <- .sx_ew("div", ratio, .sx_ew("add", ratio, 1)) }
+  if (supplied$ratio) { ratio <- .pw_scalar(ratio, "ratio", 0, TRUE); s$ratio <- ratio; s$q <- .sx_ew("div", ratio, .sx_ew("add", ratio, 1)) }
   if (supplied$survival) {
     s$survival <- .pw_hazard(survival, "survival")
-    s$accrual <- .pw_scalar(accrual, "accrual"); s$followup <- .pw_scalar(followup, "followup")
-    s$loss <- .pw_scalar(loss, "loss")
+    old <- function(nm, value, none) if (supplied[[nm]]) value else if (!is.null(ds$survival)) ds[[nm]] else none
+    s$accrual <- .pw_scalar(old("accrual", accrual, 0), "accrual"); s$loss <- .pw_scalar(old("loss", loss, 0), "loss")
+    if (is.null(followup <- old("followup", followup, NULL))) stop("'followup' is needed with 'survival'", call. = FALSE)
+    s$followup <- .pw_scalar(followup, "followup")
+    if (s$accrual + s$followup <= 0) stop("'accrual' + 'followup' must be positive", call. = FALSE)
   } else if (supplied$accrual || supplied$followup || supplied$loss) {
     if (is.null(ds$survival)) stop("'accrual', 'followup' and 'loss' are used with 'survival' only", call. = FALSE)
     if (supplied$accrual) s$accrual <- .pw_scalar(accrual, "accrual")
@@ -676,11 +681,11 @@ gs_design <- function(hr, power = 0.9, alpha = 0.05, sides = 2L, k = 3L, timing 
   s <- x@settings; sm <- x@result; tb <- x@table
   eq <- .gs_is_equiv(s)
   head <- paste0(if (x@kind == "power") "Power" else "Design", " of a group-sequential ", if (eq) "equivalence" else if (s$sides == 2L) "two-sided" else "one-sided",
-                 " test of the log-rank statistic, ", length(s$frac), " analyses")
+                 " test of the log-rank statistic, ", .gs_count(length(s$frac)))
   fut <- switch(s$futility, none = "no futility rule", non_binding = "non-binding futility, spending of the type II error",
                 binding = "binding futility, spending of the type II error", inner_wedge = "inner wedge (stopping to accept the null hypothesis)")
-  a <- if (eq) paste0("Equivalent when the hazard ratio lies between ", .gs_fmt(1 / s$equiv), " and ", .gs_fmt(s$equiv), "; risk of declaring equivalence at the margin ",
-                      .gs_fmt(1 - s$power), ", power at hazard ratio 1 ", .gs_fmt(1 - s$alpha), " (", .gs_rule_text(s, FALSE), "; ", .gs_family_label[[s$futility_spending]],
+  a <- if (eq) paste0("Equivalent when the hazard ratio lies between ", .gs_fmt(.sx_ew("div", 1, s$equiv)), " and ", .gs_fmt(s$equiv), "; risk of declaring equivalence at the margin ",
+                      .gs_fmt(.sx_ew("complement", s$power)), ", power at hazard ratio 1 ", .gs_fmt(.sx_ew("complement", s$alpha)), " (", .gs_rule_text(s, FALSE), "; ", .gs_family_label[[s$futility_spending]],
                       " spending for the declaration of equivalence); allocation ratio ", .gs_fmt(s$ratio))
        else paste0("Type I error ", .gs_fmt(s$alpha), " (", .gs_rule_text(s, FALSE), "); ", fut, "; hazard ratio ", .gs_fmt(s$hr), if (s$margin > 1) paste0(" against the margin ", .gs_fmt(s$margin)), "; allocation ratio ", .gs_fmt(s$ratio))
   r <- c(head, a, "")
@@ -703,7 +708,7 @@ gs_design <- function(hr, power = 0.9, alpha = 0.05, sides = 2L, k = 3L, timing 
 }
 
 S7::method(print, SurvXGSDesign) <- function(x, ...) {
-  cat(.gs_lines(x), sep = "\n")
+  cat(c(.gs_lines(x), "", .method_lines(.method_keys(x))), sep = "\n")
   invisible(x)
 }
 
@@ -759,9 +764,15 @@ S7::method(as.data.frame, SurvXGSDesign) <- function(x, ...) x@table
 # base-figure helpers: a legend inside the bottom margin whatever the size of the device, and a subtitle wrapped to the width of the figure
 .gs_legend_inset <- function(gap = 0.012) { p <- graphics::par("plt"); c(0, -(p[3] - gap) / (p[4] - p[3])) }
 .gs_wrap <- function(txt, width = 90) if (is.null(txt) || !nzchar(txt)) character() else strwrap(txt, width)
-.gs_top_extra <- function(lb, width = 90) 0.85 * max(0, length(.gs_wrap(lb$sub, width)) - 1L)
+# characters of a centred line at the size cex_sub: the panel is not in the middle of the figure (margins of 5.4 and 1 lines)
+.gs_sub_width <- function(width, cex_sub = 0.8) min(width, max(20, floor((graphics::par("fin")[1L] - 4.6 * graphics::par("csi")) / (0.066 * cex_sub / 0.8))))
+.gs_top_extra <- function(lb, width = 90) 0.85 * max(0, length(.gs_wrap(lb$sub, .gs_sub_width(width))) - 1L)
 .gs_top <- function(lb, cex_main = 1.1, cex_sub = 0.8, width = 90) {
-  ln <- .gs_wrap(lb$sub, width); n <- length(ln)
+  ln <- .gs_wrap(lb$sub, .gs_sub_width(width)); n <- length(ln)
+  if (!is.null(lb$title) && nzchar(lb$title)) {                                                   # a title wider than the figure is drawn smaller
+    w <- graphics::strwidth(lb$title, units = "inches", cex = cex_main, font = 2); room <- 0.95 * (graphics::par("fin")[1L] - 4.6 * graphics::par("csi"))
+    if (w > room) cex_main <- cex_main * max(0.5, room / w)
+  }
   .sx_title(lb$title, line = 2.2 + 0.85 * max(0, n - 1L), cex.main = cex_main)
   for (i in seq_len(n)) graphics::mtext(ln[i], side = 3, line = 0.8 + 0.85 * (n - i), cex = cex_sub)
 }
@@ -834,7 +845,7 @@ S7::method(as.data.frame, SurvXGSDesign) <- function(x, ...) x@table
     d <- .gs_expected_data(x)
     nq <- length(unique(d$quantity))
     m <- rbind(Alternative = d$percent[d$scenario == "Alternative"], `Null hypothesis` = d$percent[d$scenario == "Null hypothesis"])
-    op <- graphics::par(mar = c(6.4, 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
+    op <- graphics::par(mar = c(.sx_foot_lines(), 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
     bp <- .sx_canvas(list(...), .fun = graphics::barplot, m, beside = TRUE, names.arg = as.character(unique(d$quantity)), col = c(.gs_okabe[["eff"]], .gs_okabe[["fut"]]), density = c(NA, 25), angle = 45,
                             ylim = c(0, 115), las = 1, xlab = "", ylab = if (is.null(lb$ylab)) "" else lb$ylab)
     .sx_abline(h = 100, col = "grey60", lty = 3)
@@ -845,7 +856,7 @@ S7::method(as.data.frame, SurvXGSDesign) <- function(x, ...) x@table
                      legend = unname(nm$scn), fill = c(.gs_okabe[["eff"]], .gs_okabe[["fut"]]), density = c(NA, 25), angle = 45)
   } else {
     d <- .gs_timeline_data(x); K <- length(d$time)
-    op <- graphics::par(mar = c(6.4, 5.4, 3.6 + .gs_top_extra(lb, 100), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
+    op <- graphics::par(mar = c(.sx_foot_lines(), 5.4, 3.6 + .gs_top_extra(lb, 100), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
     xr <- range(c(0, d$time, d$time_null)); xr[2L] <- xr[2L] * 1.04
     .sx_canvas(list(...), NA, xlim = xr, ylim = c(0.4, 3.6), xlab = "", ylab = if (is.null(lb$ylab)) "" else lb$ylab, yaxt = "n", bty = "l")
     graphics::axis(2, at = c(1, 2, 3), labels = c("Accrual", "Follow-up", "Analyses"), las = 1, tick = FALSE)
@@ -922,7 +933,7 @@ S7::method(as.data.frame, SurvXGSDesign) <- function(x, ...) x@table
 
 .gs_plot_power <- function(x, lab, ...) {
   d <- .gs_power_data(x); lb <- .sx_override(.gs_power_labels(x), lab$title, lab$subtitle, lab$xlab, lab$ylab)
-  op <- graphics::par(mar = c(6.4, 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
+  op <- graphics::par(mar = c(.sx_foot_lines(), 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
   .sx_canvas(list(...), d$events, d$power, type = "n", xlab = "", ylab = if (is.null(lb$ylab)) "" else lb$ylab, ylim = c(0, 1), las = 1)
   .sx_mtext(lb$xlab, side = 1, line = 2.6)
   .gs_top(lb)
@@ -963,7 +974,7 @@ S7::method(as.data.frame, SurvXGSDesign) <- function(x, ...) x@table
   yy <- yy[is.finite(yy)]
   yy <- c(yy, switch(what, z = 0, hr = 1, p = x@settings$tail))
   logy <- if (what %in% c("p", "hr")) "y" else ""
-  op <- graphics::par(mar = c(6.4, 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
+  op <- graphics::par(mar = c(.sx_foot_lines(), 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
   .sx_canvas(list(...), d$x, d$efficacy, type = "n", xlab = "", ylab = if (is.null(lb$ylab)) "" else lb$ylab, ylim = range(yy), xlim = range(d$x), las = 1, log = logy)
   .sx_mtext(lb$xlab, side = 1, line = 2.6)
   .gs_top(lb)
@@ -1013,7 +1024,7 @@ S7::method(plot, SurvXGSDesign) <- function(
   s <- x@settings
   if (s$boundary != "spending") stop("a design with fixed boundaries (", s$boundary, ") has no spending function to draw; the cumulative type I error spent is in as.data.frame(x)$cum_alpha", call. = FALSE)
   cv <- .gs_spend_curve(s); lb <- .gs_plot_spending_labels(s, cv, lab)
-  op <- graphics::par(mar = c(6.4, 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
+  op <- graphics::par(mar = c(.sx_foot_lines(), 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
   yl <- c(0, max(cv$alpha, cv$beta))
   .sx_canvas(list(...), cv$t, cv$alpha, type = "l", lwd = 2, col = .gs_okabe[["eff"]], xlab = "", ylab = if (is.null(lb$ylab)) "" else lb$ylab,
                  ylim = yl, las = 1)
@@ -1075,5 +1086,8 @@ S7::method(autoplot, SurvXGSDesign) <- function(
     ylab = .sx_auto,
     caption = NULL,
     legend = TRUE, reference = TRUE, interval = TRUE, shade = TRUE,
-    ...) .sx_autoplot_caption(caption, layers = list(legend = legend, reference = reference, interval = interval, shade = shade), g = .gs_autoplot_impl(object, what = what, x_axis = x_axis, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, ...))
+    ...) {
+  .sx_check_args()
+  .sx_autoplot_caption(caption, layers = list(legend = legend, reference = reference, interval = interval, shade = shade), g = .gs_autoplot_impl(object, what = what, x_axis = x_axis, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, ...))
+}
 

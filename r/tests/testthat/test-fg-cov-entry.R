@@ -1,7 +1,7 @@
 # fg() with delayed entry in which the censoring time and the entry time depend on covariates
 # (censoring = ~ ..., truncation = ~ ...; plan R8 step 2). Reference values: an independent numpy implementation
-# (validation/fg_variance/fgproto_cov.py) run on exactly these data (after the time fix of the entry times that
-# Event() applies); case-weight jackknife: the same model refitted with perturbed case weights.
+# (validation/fg_variance/fgproto_cov.py) run on exactly these data (computed again on 2026-12-23: Event() no
+# longer ties the smallest entry times, ADR-039); case-weight jackknife: the same model refitted with perturbed case weights.
 
 .cov_entry_data <- function(n = 250L, seed = 11L) {
   set.seed(seed)
@@ -22,8 +22,8 @@
 test_that("fg with a censoring and an entry model agrees with the independent implementation", {
   d <- .cov_entry_data()
   fit <- fg(Event(time, status, entry = entry) ~ z1 + z2, d, censoring = ~ z1 + z2, truncation = ~ z1 + z2, tol = 1e-13, max_iter = 100)
-  expect_equal(unname(coef(fit)), c(0.5028134207, -0.3581321040), tolerance = 1e-8)
-  expect_equal(unname(sqrt(diag(vcov(fit)))), c(0.3289201836, 0.1684175706), tolerance = 1e-8)
+  expect_equal(unname(coef(fit)), c(0.500821303331, -0.358185420984), tolerance = 1e-8)
+  expect_equal(unname(sqrt(diag(vcov(fit)))), c(0.328403416106, 0.167908080986), tolerance = 1e-8)
   expect_identical(fit@variance, "analytic")
   expect_equal(length(fit@trunc_weight), nrow(d))
   expect_true(all(fit@trunc_weight >= 1))

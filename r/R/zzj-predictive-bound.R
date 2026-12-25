@@ -1,4 +1,4 @@
-# Lower predictive bounds for the time to an event (R9 step S6): layout and calls of the core (sc_lpb_calibrate, sc_lpb_bounds,
+# Lower predictive bounds for the time to an event: layout and calls of the core (sc_lpb_calibrate, sc_lpb_bounds,
 # survcore/lpb.hpp); no numerical computation in R. Farina, Tchetgen Tchetgen and Kuchibhotla (2026); Ezzatabadipour and Delino
 # (submitted), sec. 2-3.
 
@@ -36,13 +36,17 @@ SurvXPredictiveBound <- S7::new_class("SurvXPredictiveBound", package = "SurvX",
          paste(why, collapse = ", "), ". Fit the model without it, or use another way to quantify the uncertainty of a prediction", call. = FALSE)
 }
 
-# cumulative incidences of the cause of interest (and the others, when the model holds them) on the grid
-.pb_curves <- function(fit, cause, d, grid) {
-  parts <- tryCatch(.coherent_parts(fit, ""), error = function(e)
+# the causes that the model holds; a model without cumulative incidences is refused by name
+.pb_parts <- function(fit) tryCatch(.coherent_parts(fit, ""), error = function(e)
     stop(gsub("cif_coherent()", "predictive_bound()", conditionMessage(e), fixed = TRUE), call. = FALSE))
+
+# cumulative incidences of the causes that the model holds on the grid
+.pb_curves <- function(parts, cause, d, grid) {
   main <- Filter(function(p) p$cause == cause, parts)
   if (!length(main)) stop("the model holds no cumulative incidence of cause ", cause, call. = FALSE)
-  list(parts = parts, main = main[[1L]], F1 = .coherent_curve(main[[1L]], d, grid))
+  own <- match(TRUE, vapply(parts, function(p) p$cause == cause, NA))
+  curves <- lapply(parts, .coherent_curve, d, grid)       # every cause once: the others are needed for the all-cause survival function
+  list(parts = parts, main = main[[1L]], F1 = curves[[own]], curves = curves)
 }
 
 .pb_survival <- function(cur, survival, d, grid, competing) {
@@ -50,13 +54,13 @@ SurvXPredictiveBound <- S7::new_class("SurvXPredictiveBound", package = "SurvX",
     if (S7::S7_inherits(survival, CoxFit) || S7::S7_inherits(survival, ParSurvFit)) {
       .pb_refuse(survival)
       S <- stats::predict(survival, d, times = grid, type = "survival")
-      return(list(S = matrix(as.double(S), nrow(d), length(grid)), source = paste0("survival model: ", class(survival)[1L])))
+      return(list(S = matrix(as.double(S), nrow(d), length(grid)), source = paste0("survival model: ", sub("^SurvX::", "", class(survival)[1L]))))
     }
     stop("survival = takes a model of the all-cause survival function fitted by cox() or parsurv(); an object of class '",
          sub("^SurvX::", "", class(survival)[1L]), "' is not one", call. = FALSE)
   }
   if (length(cur$parts) > 1L) {
-    M <- do.call(cbind, lapply(cur$parts, function(p) as.double(.coherent_curve(p, d, grid))))
+    M <- do.call(cbind, lapply(cur$curves, as.double))
     tot <- .sx_cumsum_rows(M)[, ncol(M)]
     S <- .sx_ew("sub", 1, tot)
     # incidences that add up to slightly more than 1 (rounding of the model) are tolerated and the survival set to a small positive value
@@ -67,7 +71,8 @@ SurvXPredictiveBound <- S7::new_class("SurvXPredictiveBound", package = "SurvX",
   if (competing)
     stop("the calibration data have events of other causes and the model holds only cause ", cur$main$cause,
          ": give the all-cause survival function as survival = (a cox() model of the time to any event)", call. = FALSE)
-  list(S = matrix(.sx_ew("sub", 1, as.double(cur$F1)), nrow(d), length(grid)), source = "one minus the cumulative incidence (one event type)")
+  # the floor as above: an incidence of 1 leaves no survival
+  list(S = matrix(.sx_ew("pmax", .sx_ew("sub", 1, as.double(cur$F1)), 1e-8), nrow(d), length(grid)), source = "one minus the cumulative incidence (one event type)")
 }
 
 # survival function of the censoring time on the grid: Kaplan-Meier of the training rows of the model, or a model given
@@ -122,7 +127,7 @@ SurvXPredictiveBound <- S7::new_class("SurvXPredictiveBound", package = "SurvX",
 #'   cut into folds balanced by status: a share \eqn{1/K} (0.5, 0.25, 0.2) takes one of \eqn{K} folds, any other share the nearest whole
 #'   number of 20 folds, so that it is met to the nearest 5\% (0.7 takes 14 of 20). The function then fits the model to the rest and everything it needs (all-cause survival, censoring). Not used with a fitted model.
 #' @param model with a formula: \code{"csc"} (default; all causes, so no other model is needed) or \code{"fg"} (cause \code{cause}, with a
-#'   \code{\link{cox}} model of the time to any event for the survival function).
+#'   \code{\link{cox}} model of the time to any event for the survival function). Refused when a fitted model is given instead of a formula.
 #' @param seed,rng seed of the split and generator, as in the other functions with random numbers: \code{rng = "R"} (default) uses
 #'   R's generator after \code{set.seed(seed)}, \code{"core"} the generator of the core (needs a whole-number seed).
 #' @param beta increasing levels in \eqn{[0, 1]}{[0, 1]} searched, starting at 0.
@@ -131,11 +136,11 @@ SurvXPredictiveBound <- S7::new_class("SurvXPredictiveBound", package = "SurvX",
 #' (\eqn{\tau}{tau} if the set is empty). The level is the largest \eqn{\beta}{beta} for which the mean of the estimating function over
 #' the calibration data is not negative, the function being the inverse-probability-of-censoring weighted indicator minus
 #' \eqn{1-\alpha}{1 - alpha} (IPCW), its augmented version (AIPCW; Ezzatabadipour and Delino, submitted) or the mean predicted
-#' coverage (COR). The censoring survival function enters through its product-integral hazard. The guarantee is
+#' coverage (COR). A mean within 1e-12 of 0 counts as 0, so that rounding does not decide between two levels. The censoring survival function enters through its product-integral hazard. The guarantee is
 #' training-conditional and needs independent subjects, censoring independent of the event given the covariates, and calibration data
 #' independent of the training data; models with delayed entry, weights, strata, an offset or clusters are refused.
 #' The competing-risks form is cited as submitted. The model that supplies the cumulative incidence must not have seen the
-#' calibration data; the function cannot check this.
+#' calibration data; the function warns when both have the same times and event types, and cannot check more.
 #'
 #' The all-cause survival function \eqn{S} is needed for the augmentation: it is one minus the sum of the incidences when the
 #' model holds all causes, one minus the incidence when the data have one event type, and otherwise \code{survival}.
@@ -145,7 +150,8 @@ SurvXPredictiveBound <- S7::new_class("SurvXPredictiveBound", package = "SurvX",
 #' the Cox model of the censoring time given in \code{censoring} with \code{\link{ph_test}}, and compare it with the default
 #' Kaplan-Meier); the calibration data are a random sample from the population the bounds will be used for and were not used to
 #' fit the model. The guarantee is for a new subject drawn from that population, averaged over it: it is not a statement
-#' about every covariate value, and a subject unlike the calibration data has no guarantee. Use \code{\link{assess}} to see whether
+#' about every covariate value, and a subject unlike the calibration data has no guarantee. With coarse times (many equal values, such as whole years)
+#' the bounds are conservative, those of \code{"cor"} most: its coverage was 1.00 for 80\% bounds in a simulation with times rounded up to 1/4 of the horizon. Use \code{\link{assess}} to see whether
 #' the model itself is calibrated; a poor model still gives valid but uninformative (early) bounds.
 #' @section Interpreting the result:
 #' \code{predict(object, newdata)} gives, for each subject, a time \eqn{L}: the event of interest does not occur before
@@ -160,6 +166,7 @@ SurvXPredictiveBound <- S7::new_class("SurvXPredictiveBound", package = "SurvX",
 #'   \item{"give the horizon"}{the horizon is a choice of the question and has no default.}
 #'   \item{"... give the all-cause survival function as survival ="}{a model of one cause (\code{fg}) and data with other causes.}
 #'   \item{"... add up to more than 1"}{the model gives impossible incidences for some subjects; give \code{survival =}.}
+#'   \item{"data holds the subjects that the model was fitted to"}{a warning: the bounds have no guarantee; calibrate on other subjects.}
 #'   \item{"the model has delayed entry, case weights, ..."}{the theory is for independent subjects followed from time 0.}
 #'   \item{"the censoring survival function reaches 0 before the horizon"}{no subject is followed to the horizon; lower it.}
 #' }
@@ -224,12 +231,14 @@ predictive_bound <- function(fit, data, time = NULL, status = NULL, cause = NULL
   if (!missing(data)) data <- .sx_data(data)
   cl <- match.call()
   method <- match.arg(method)
+  if (!missing(model) && !inherits(fit, "formula")) stop("model = is used with a formula: a fitted model was given", call. = FALSE)
+  model <- match.arg(model)
   if (missing(horizon)) horizon <- NULL
   if (inherits(fit, "formula")) {
     if (is.null(split)) stop("a formula needs split = , the share of the data kept for the calibration (for example 0.5); or fit the model to the training data and give it", call. = FALSE)
     if (!is.null(survival)) stop("survival = is used with a fitted model; with a formula the all-cause model is fitted by the function", call. = FALSE)
     seed <- .sx_seed_used <- .resolve_seed(seed, match.arg(rng))
-    pr <- .pb_split(fit, data, split, match.arg(model), if (is.null(cause)) 1L else as.integer(cause), censoring, seed, match.arg(rng))
+    pr <- .pb_split(fit, data, split, model, if (is.null(cause)) 1L else as.integer(cause), censoring, seed, match.arg(rng))
     out <- .pb_run(pr$fit, pr$calib, time, status, cause, alpha, horizon, method, pr$survival, pr$censoring, beta, cl)
     out@split_n <- c(pr$n_train, pr$n_calib)
     return(out)
@@ -245,9 +254,10 @@ predictive_bound <- function(fit, data, time = NULL, status = NULL, cause = NULL
   lhs <- formula[[2L]]
   if (!is.call(lhs) || !identical(as.character(lhs[[1L]]), "Event") || length(lhs) != 3L)
     stop("the left-hand side of the formula must be Event(time, status)", call. = FALSE)
-  tn <- paste(deparse(lhs[[2L]]), collapse = ""); sn <- paste(deparse(lhs[[3L]]), collapse = "")
-  f <- .sx_frame(formula, data[stats::complete.cases(data[, intersect(all.vars(formula), names(data)), drop = FALSE]), , drop = FALSE])
-  d <- data[stats::complete.cases(data[, intersect(all.vars(formula), names(data)), drop = FALSE]), , drop = FALSE]
+  cd <- .sx_compare_data(formula, data)          # the dot written out: the models of any event and of the censoring must not see the outcome as a covariate
+  formula <- cd$formula; d <- cd$data
+  f <- .sx_frame(formula, d)
+  if (length(f$status) != nrow(d)) stop("a term of the formula has no value in ", nrow(d) - length(f$status), " row(s) where data has no missing value, for example the logarithm of a negative number: remove these rows or make the variable a column of data", call. = FALSE)
   # one fold of K when the share is 1/K (K a whole number); otherwise 20 folds, so that the share is met to the nearest 5%
   K <- as.integer(.sx_ew("round", .sx_ew("div", 1, split))); take <- 1L
   if (K < 2L || .sx_cmp("gt", .sx_ew("abs", .sx_ew("sub", .sx_ew("mul", K, split), 1)), 1e-8)) {
@@ -258,12 +268,15 @@ predictive_bound <- function(fit, data, time = NULL, status = NULL, cause = NULL
   fold <- .sx_folds(as.integer(f$status), K, seed)
   cal <- fold <= take
   tr <- d[!cal, , drop = FALSE]; ca <- d[cal, , drop = FALSE]
-  rhs <- formula[[3L]]
-  mk <- function(var, code) { tr[[var]] <<- as.integer(code(tr)); ca[[var]] <<- as.integer(code(ca)); stats::as.formula(call("~", call("Event", lhs[[2L]], as.name(var)), rhs), env = environment(formula)) }
+  rhs <- formula[[3L]]; st <- as.double(f$status)[!cal]
+  # a Cox model of the training data whose event is any event or the censoring; the column of the event is added to a copy of the data
+  other <- function(var, event) {
+    tr[[var]] <- as.integer(event)
+    cox(stats::as.formula(call("~", call("Event", lhs[[2L]], as.name(var)), rhs), env = environment(formula)), data = tr)
+  }
   fit <- if (model == "csc") csc(formula, data = tr) else fg(formula, data = tr, cause = cause)
-  # mk() adds its column to tr and ca: each formula is made before cox() reads the data
-  survival <- if (model == "fg") { f_any <- mk(".pb_any", function(x) .sx_cmp("gt", as.double(x[[sn]]), 0)); cox(f_any, data = tr) } else NULL
-  cens <- if (identical(censoring, "cox")) { f_cens <- mk(".pb_cens", function(x) .sx_cmp("eq", as.double(x[[sn]]), 0)); cox(f_cens, data = tr) } else censoring
+  survival <- if (model == "fg") other(".pb_any", .sx_cmp("gt", st, 0)) else NULL
+  cens <- if (identical(censoring, "cox")) other(".pb_cens", .sx_cmp("eq", st, 0)) else censoring
   list(fit = fit, calib = ca, survival = survival, censoring = cens, n_train = nrow(tr), n_calib = nrow(ca))
 }
 
@@ -278,14 +291,17 @@ predictive_bound <- function(fit, data, time = NULL, status = NULL, cause = NULL
          class(fit)[1L], "' is not one", call. = FALSE)
   .pb_refuse(fit)
   if (missing(data) || !is.data.frame(data)) stop("give the calibration data as a data frame (data = )", call. = FALSE)
+  st_fit <- if (S7::prop_exists(fit, "status")) fit@status else NULL
   if (is.null(cause)) cause <- if (S7::S7_inherits(fit, FineGrayFit) || S7::S7_inherits(fit, SurvXFGPath)) fit@cause else 1L
   cause <- as.integer(cause)
+  parts <- .pb_parts(fit)                        # before the outcome is read by the formula of the model
   o <- .assess_outcome(list(fit), time, status, data)
   d <- o$data; tm <- o$time; st <- o$status
+  if (length(st_fit) == length(tm) && identical(as.double(fit@time), as.double(tm)) && identical(as.integer(st_fit), as.integer(st)))
+    warning("data holds the subjects that the model was fitted to: the bounds are calibrated on the training data and their level is not guaranteed. Give data that were not used for the fit, or a formula with split = ", call. = FALSE)
   g_in <- .sx_cmp("lt", tm, horizon)
   grid <- sort(unique(c(0, tm[g_in], horizon)))
-  if (length(grid) < 2L) stop("no calibration time lies before the horizon", call. = FALSE)
-  cur <- .pb_curves(fit, cause, d, grid)
+  cur <- .pb_curves(parts, cause, d, grid)
   competing <- any(!st %in% c(0L, cause))
   sv <- .pb_survival(cur, survival, d, grid, competing)
   cs <- .pb_censoring(censoring, fit, d, grid)
@@ -324,7 +340,7 @@ S7::method(predict, SurvXPredictiveBound) <- function(object, newdata, level = N
 }
 
 S7::method(print, SurvXPredictiveBound) <- function(x, ...) {
-  cat("Lower predictive bound, level ", format(100 * (1 - x@alpha)), "% , cause ", x@cause, ", horizon ", format(x@horizon), "\n", sep = "")
+  cat("Lower predictive bound, level ", format(100 * (1 - x@alpha)), "%, cause ", x@cause, ", horizon ", format(x@horizon), "\n", sep = "")
   cat("Method: ", x@method, "; calibrated level beta = ", format(x@beta_hat), "\n", sep = "")
   cat("Calibration: ", x@n, " subjects, ", x@n_event, " events of the cause, ", x@n_censored, " censored\n", sep = "")
   cat("Model: ", x@part$label, "\nSurvival: ", x@survival_source, "\nCensoring: ", x@censoring_source, "\n", sep = "")
@@ -353,13 +369,13 @@ local({
   S7::method(g, SurvXPredictiveBound) <- .pb_no("model.matrix", "use model.matrix() of the model it is built on")
 })
 
-.pb_plot_data <- function(x, title, subtitle, xlab, ylab, caption) {
+.pb_plot_data <- function(x, title, subtitle, xlab, ylab, caption, chosen) {
   lb <- list(title = "Calibration of the lower predictive bound",
              sub = paste0(format(100 * (1 - x@alpha)), "% bound, cause ", x@cause, ", horizon ", format(x@horizon)),
              xlab = "Level beta of the nested bounds", ylab = "Mean estimating function (calibrated where it leaves 0)")
   lb <- .sx_override(lb, title, subtitle, xlab, ylab)
   cap <- if (inherits(caption, "sx_auto"))
-    paste0("Chosen method: ", x@method, " (beta = ", format(x@beta_hat), "); IPCW and AIPCW: mean of the estimating function; COR: mean coverage minus ",
+    paste0("Chosen method: ", x@method, " (beta = ", format(x@beta_hat), if (chosen) ", vertical line", "); IPCW and AIPCW: mean of the estimating function; COR: mean coverage minus ",
            format(1 - x@alpha), "; n = ", x@n) else caption
   list(lb = lb, caption = cap, cor = .sx_ew("sub", x@coverage_cor, 1 - x@alpha))
 }
@@ -368,7 +384,7 @@ S7::method(plot, SurvXPredictiveBound) <- function(x, reference = TRUE, chosen =
                                                    xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, col = NULL, lty = c(1, 2, 3), lwd = 2, ...) {
   .sx_check_args()
   .sx_method_cause(list(...), x, "plot()")
-  p <- .pb_plot_data(x, title, subtitle, xlab, ylab, caption)
+  p <- .pb_plot_data(x, title, subtitle, xlab, ylab, caption, chosen)
   col <- rep_len(col %||% .okabe_ito, 3L); lty <- rep_len(lty, 3L)
   yr <- range(c(0, x@mean_ipcw, x@mean_aipcw, p$cor))
   leg_plan <- if (legend) .sx_legend_plan(c("IPCW", "AIPCW", "COR"), 0.85) else list(lines = 0)   # the legend sits below the panel
@@ -389,8 +405,9 @@ S7::method(plot, SurvXPredictiveBound) <- function(x, reference = TRUE, chosen =
 S7::method(autoplot, SurvXPredictiveBound) <- function(object, reference = TRUE, chosen = TRUE, legend = TRUE, title = .sx_auto,
                                                        subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, col = NULL,
                                                        lty = c(1, 2, 3), lwd = 0.9, ...) {
+  .sx_check_args()
   if (!requireNamespace("ggplot2", quietly = TRUE)) stop("autoplot() needs the ggplot2 package", call. = FALSE)
-  p <- .pb_plot_data(object, title, subtitle, xlab, ylab, caption)
+  p <- .pb_plot_data(object, title, subtitle, xlab, ylab, caption, chosen)
   col <- rep_len(col %||% .okabe_ito, 3L); lty <- rep_len(lty, 3L)
   nm <- c("IPCW", "AIPCW", "COR"); nb <- length(object@beta)
   d <- data.frame(beta = rep(object@beta, 3L), value = c(object@mean_ipcw, object@mean_aipcw, p$cor),

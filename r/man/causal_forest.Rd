@@ -38,7 +38,8 @@ causal_forest(
 In the causal forest each daughter of a split keeps at least \code{nodesize} rows of each treatment group (Wager
 and Athey 2018); \code{honesty} refers to this forest, the preliminary regressions are always honest.}
 
-\item{propensity}{optional known probabilities of treatment (randomised trial).}
+\item{propensity}{optional known probabilities of treatment (randomised trial), above 0 and below 1: one number, or one
+for each row.}
 
 \item{cluster}{cluster of every row.}
 
@@ -102,6 +103,7 @@ are averages over similar subjects, their limits are wide, and a ranking of subj
     observed times.}
   \item{\dQuote{causal_forest() takes one event type; ...}}{for competing risks use
     \code{adjusted_risk(method = "aiptw")}.}
+  \item{\dQuote{propensity must be probabilities between 0 and 1: ...}}{give one number or one for each row.}
 }
 }
 

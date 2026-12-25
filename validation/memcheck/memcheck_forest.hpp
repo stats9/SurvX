@@ -144,6 +144,15 @@ inline void run(Tally& T) {
       T.ok(sc_rf_variance(ntree, n, n, first.data(), f.inbag.data(), method, 2, 1, 2, var.data()), "variance");
     T.ok(sc_rf_proximity(n, ntree, leaf.data(), f.inbag.data(), 1, 2, prox.data()), "proximity");
     T.ok(sc_rf_distance(RF_ARGS(f), n, leaf.data(), 2, prox.data()), "distance");
+    std::vector<int> order(n);
+    T.ok(sc_rf_linkage_order(n, prox.data(), order.data()), "linkage order");
+    T.ok(sc_rf_linkage_order(1, prox.data(), order.data()), "linkage order of one row");
+    T.bad(sc_rf_linkage_order(0, prox.data(), order.data()));
+    T.bad(sc_rf_linkage_order(n, nullptr, order.data()));
+    const double kept = prox[1];
+    prox[1] = std::nan("");
+    T.bad(sc_rf_linkage_order(n, prox.data(), order.data()));
+    prox[1] = kept;
     std::vector<int> missing(n * p);
     for (int k = 0; k < n * p; ++k) missing[k] = std::isnan(Xna[k]);
     std::vector<double> filled(n * p);
@@ -154,6 +163,9 @@ inline void run(Tally& T) {
     T.ok(sc_rf_weighted(2, RF_ARGS(f), n, 2, Y.data(), leaf.data(), f.inbag.data(), 0, n, leaf.data(), 1, 0, nullptr, 2, wq.data(), tr.data()), "effect");
     T.ok(sc_rf_weighted(4, RF_ARGS(f), n, 2, Y.data(), leaf.data(), f.inbag.data(), 0, n, leaf.data(), 0, 0, nullptr, 2, wq.data(), tr.data()), "score");
     T.ok(sc_rf_weighted(5, RF_ARGS(f), n, 2, Y.data(), leaf.data(), f.inbag.data(), 0, n, leaf.data(), 0, 5, grid.data(), 2, wq.data(), nullptr), "pooled");
+    std::vector<int> every(f.inbag.size(), 1);                     // no tree leaves a row out: the values of the trees are missing too
+    T.ok(sc_rf_weighted(2, RF_ARGS(f), n, 2, Y.data(), leaf.data(), every.data(), 0, n, leaf.data(), 1, 0, nullptr, 2, wq.data(), tr.data()), "effect without a tree");
+    for (double v : tr) if (!std::isnan(v)) { T.ok(-1, "missing values of the trees"); break; }
     // invalid
     std::vector<int> badleaf = leaf;
     badleaf[0] = 100000;

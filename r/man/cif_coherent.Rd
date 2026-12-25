@@ -46,7 +46,7 @@ from R's generator.}
 \item{rng}{\code{"R"} (default) draws with R's generator; \code{"core"} uses the generator of the core
 with the given seed and leaves R's generator untouched.}
 
-\item{threads}{number of threads of the computations of the intervals; the results do not depend on it.
+\item{threads}{number of threads (at most 1024) of the computations of the intervals; the results do not depend on it.
 With many subjects (thousands) several threads shorten the run.}
 }
 \value{

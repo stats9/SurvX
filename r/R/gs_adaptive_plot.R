@@ -44,7 +44,8 @@
   sp <- .aa_plot_spec(x)
   lb <- .sx_override(list(title = sp$title, sub = sp$sub, xlab = sp$xlab, ylab = sp$ylab), title, subtitle, xlab, ylab)
   n <- length(sp$labs); cols <- .aa_pal[(seq_len(n) - 1L) %% 4L + 1L]; lty <- 1L + (seq_len(n) - 1L) %% 4L; pch <- c(15L, 16L, 17L, 18L)[(seq_len(n) - 1L) %% 4L + 1L]
-  op <- graphics::par(mar = c(6.4, 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
+  leg <- c(sp$labs, if (!is.null(sp$pts)) "Planned second stage (filled)", if (!is.null(sp$re)) "Re-assessed size (open diamond)", if (!is.null(sp$cp)) "Target conditional power")
+  op <- graphics::par(mar = c(.sx_foot_lines(ceiling(length(leg) / 2), 0.75), 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
   .sx_canvas(list(...), sp$curves$x, sp$curves$y, type = "n", ylim = c(0, 1), xlab = "", ylab = if (is.null(lb$ylab)) "" else lb$ylab, las = 1)
   .sx_mtext(lb$xlab, side = 1, line = 2.6)
   .gs_top(lb)
@@ -55,7 +56,6 @@
     if (!is.null(sp$pts)) { pi <- sp$pts[as.integer(sp$pts$series) == i, ]; graphics::points(pi$x, pi$y, pch = pch[i], cex = 1.3, col = cols[i]) }
     if (!is.null(sp$re)) { ri <- sp$re[as.integer(sp$re$series) == i, ]; graphics::points(ri$x, ri$y, pch = 5, cex = 1.5, lwd = 2, col = cols[i]) }
   }
-  leg <- c(sp$labs, if (!is.null(sp$pts)) "Planned second stage (filled)", if (!is.null(sp$re)) "Re-assessed size (open diamond)", if (!is.null(sp$cp)) "Target conditional power")
   .sx_legend("bottom", inset = .gs_legend_inset(), xpd = NA, ncol = 2, bty = "n", cex = 0.75, legend = leg,
                    col = c(cols, if (!is.null(sp$pts)) "grey30", if (!is.null(sp$re)) "grey30", if (!is.null(sp$cp)) "grey40"),
                    lty = c(lty, if (!is.null(sp$pts)) NA, if (!is.null(sp$re)) NA, if (!is.null(sp$cp)) 3),
@@ -102,7 +102,10 @@ S7::method(autoplot, SurvXAdaptiveAnalysis) <- function(
     ylab = .sx_auto,
     caption = NULL,
     legend = TRUE, reference = TRUE, interval = TRUE, shade = TRUE,
-    ...) .sx_autoplot_caption(caption, layers = list(legend = legend, reference = reference, interval = interval, shade = shade), g = .aa_autoplot_impl(object, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, ...))
+    ...) {
+  .sx_check_args()
+  .sx_autoplot_caption(caption, layers = list(legend = legend, reference = reference, interval = interval, shade = shade), g = .aa_autoplot_impl(object, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, ...))
+}
 
 
 # ---- adaptive_plot(): results of adaptive_inference() and adaptive_logrank() --------------------------------------------------------
@@ -129,12 +132,12 @@ S7::method(autoplot, SurvXAdaptiveAnalysis) <- function(
   last <- if (is.na(e2)) c(e1, s1) else c(e2, s2)
   lo <- x$lower_bound[row]; med <- x$estimate_median_unbiased[row]
   anchor <- c(0, lo, med, last[1]); anchor <- anchor[is.finite(anchor)]
-  a <- min(anchor) - 1.5 * last[2]; b <- max(anchor) + 1.5 * last[2]
+  room <- .sx_ew("mul", last[2], 1.5); a <- .sx_ew("sub", min(anchor), room); b <- .sx_ew("add", max(anchor), room)
   ds <- inp$design@settings; dr <- inp$design@result
   a1 <- if (is.null(dr$alpha1)) 0 else dr$alpha1
   # The p-value function is the inverse of the exact lower bound: the bound at confidence 1 - gamma is the effect whose overall p-value is gamma
   # (W&B sec. 8.2.1, eq. (8.7)-(8.8)), so the curve is the set of points (bound(gamma), gamma); every number comes from the core routine of the bound.
-  gam <- sort(unique(c(exp(.sx_seq(log(1e-4), log(0.9999), 160L)), .sx_ew("complement", attr(x, "level")), 0.5)))
+  gam <- sort(unique(c(.sx_ew("exp", .sx_seq(.sx_ew("log", 1e-4), .sx_ew("log", 0.9999), 160L)), .sx_ew("complement", attr(x, "level")), 0.5)))
   L <- vapply(gam, function(g) .ad_bound(.ad_tests[[ds$test]], ds$alpha, a1, ds$futility, ds$weight, ds$grid, g, e1, s1, e2, s2)$exact, 0)
   ok <- is.finite(L) & L >= a & L <= b
   if (!any(ok)) stop("the p-value function cannot be drawn for this row: ", if (is.na(e2) && !is.finite(lo)) "the second stage is not yet analysed (give est2 and se2 to adaptive_inference(), or use a trial that stopped at the first stage)" else "the exact bound is not defined on the grid", call. = FALSE)
@@ -163,7 +166,7 @@ S7::method(autoplot, SurvXAdaptiveAnalysis) <- function(
 #'
 #' @param x the data frame returned by \code{adaptive_inference()} called with estimates and standard errors (\code{est1}, \code{se1}, ...), or by \code{adaptive_logrank()}.
 #' @param engine \code{"base"} (default) or \code{"ggplot2"}; the ggplot2 engine returns an ordinary \code{ggplot} object that can be changed with \code{+}.
-#' @param row for the p-value function: the row of \code{x} (one trial) to draw; default 1.
+#' @param row for the p-value function: the row of \code{x} (one trial) to draw; default 1. No effect for hazard ratios.
 #' @param title,subtitle,xlab,ylab texts of the figure: the default is the package text, a string replaces it, \code{NULL} removes it.
 #' @param caption a note under the figure (a string; \code{NULL}, the default, for none).
 #' @param legend,reference,interval,shade switch a layer of the figure off with \code{FALSE}: the legend, the reference lines, the error bars and the shaded ranges (a switch has no effect where the figure has no such layer).
@@ -210,8 +213,8 @@ adaptive_plot <- function(x, engine = c("base", "ggplot2"), row = 1L, title = .s
   eng <- match.arg(engine)
   r <- .sx_plot_caption(if (eng == "base") caption else NULL, layers = list(legend = legend, reference = reference, interval = interval, shade = shade),
                         function() .adaptive_plot_impl(x, engine = engine, row = row, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, ...))
-  if (eng == "ggplot2") r <- .sx_autoplot_caption(caption, r, layers = list(legend = legend, reference = reference, interval = interval, shade = shade))
-  r
+  if (eng == "ggplot2") return(.sx_autoplot_caption(caption, r, layers = list(legend = legend, reference = reference, interval = interval, shade = shade)))
+  invisible(r)
 }
 
 .adaptive_plot_impl <- function(x, engine = c("base", "ggplot2"), row = 1L, title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, ...) {
@@ -248,7 +251,7 @@ adaptive_plot <- function(x, engine = c("base", "ggplot2"), row = 1L, title = .s
              ggplot2::scale_linetype_manual(values = stats::setNames(lty, keys), limits = keys, name = NULL) +
              ggplot2::labs(x = lb$xlab, y = lb$ylab, title = lb$title, subtitle = subt) + ggplot2::theme_classic(base_size = 11) + ggplot2::theme(legend.position = "top"))
   }
-  op <- graphics::par(mar = c(6.4, 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
+  op <- graphics::par(mar = c(.sx_foot_lines(if (kind == "logrank") 1 else 2), 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
   if (kind == "logrank") {
     yl <- range(c(d$y, d$lo, d$hi, 1), na.rm = TRUE); xl <- range(d$x) + c(-1, 1) * 0.06 * max(diff(range(d$x)), 1)
     .sx_canvas(list(...), d$x, d$y, type = "n", log = "y", xlim = xl, ylim = yl, xlab = "", ylab = if (is.null(lb$ylab)) "" else lb$ylab, las = 1)

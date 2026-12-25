@@ -164,10 +164,12 @@ positive rates) or \code{"simultaneous"} (band of AUC\eqn{(t)} and of its paired
 generator of the C++ core, which needs a whole number as \code{seed}.}
 
 \item{landmark}{one time \eqn{s}: evaluate the subjects still at risk at \eqn{s}, with \code{times} counted from it,
-as in \code{\link{assess}} (\code{definition = "cumulative"} with \code{time} and \code{status}).}
+as in \code{\link{assess}} (\code{definition = "cumulative"}). \code{time} and \code{status} are needed for markers, predicted risks and
+landmark supermodels. A model fitted with delayed entry is evaluated in this way only.}
 
 \item{fit, validation, folds}{validation of the AUC by refitting, as in \code{\link{assess}}: \code{fit} is
-\code{function(data)} (or a named list of such functions) returning the fitted model, \code{validation} is
+\code{function(data)} (or a named list of such functions) returning the fitted model (default: a model of this package is
+refitted from its stored call), \code{validation} is
 \code{"cv"} (\code{folds}-fold cross-validation, default 10) or \code{"bootstrap"} (optimism correction).}
 
 \item{partial}{two numbers between 0 and 1, the range of the specificity (or of the sensitivity, see \code{focus})
@@ -302,7 +304,8 @@ who do not; AUC\eqn{(t)} over the event times and its weighted mean, a concordan
 \code{definition = "static"} the cases are those with the event at \eqn{t} and the controls, the same for every
 \eqn{t}, those event-free at a fixed time \code{tau} (Cai et al. 2003), so that changes of AUC\eqn{(t)} come from the
 cases only. With \code{outcome} the classical ROC
-curve of a binary outcome is computed (DeLong, DeLong and Clarke-Pearson 1988).
+curve of a binary outcome is computed (DeLong, DeLong and Clarke-Pearson 1988); \code{\link{assess}(p, outcome = )} adds the
+Brier score, calibration and the decision curve of predicted probabilities.
 }
 \details{
 \strong{Use it when} the question is how well a marker or a predicted risk separates subjects with and without the

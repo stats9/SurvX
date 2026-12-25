@@ -17,7 +17,7 @@ rforest(
   sample = c("subsample", "bootstrap", "none", "balanced"),
   class_rule = c("highest", "rfq", "vote"),
   ordinal_performance = c("proportional", "equal"),
-  sample_fraction = 0.632,
+  sample_fraction = NULL,
   honesty = FALSE,
   honesty_fraction = 0.5,
   bags = 1L,
@@ -87,7 +87,8 @@ prediction rule of Hornung (2020, sec. 2.2).}
 (Hornung 2020, eqs. 2-3): \code{"proportional"} (default) to the class shares, aiming at few misclassified rows, or
 \code{"equal"}, giving rare classes the same weight.}
 
-\item{sample_fraction}{share of the rows drawn for every tree.}
+\item{sample_fraction}{rows drawn for every tree, as a share of all rows; \code{NULL}: 0.632 without replacement
+and 1 with replacement, the bootstrap sample of Breiman (2001). Without effect for \code{"none"} and \code{"balanced"}.}
 
 \item{honesty}{\code{TRUE}: the rows of a tree are divided into a part that chooses the splits and a part that
 gives the estimates (Athey et al. 2019).}
@@ -129,7 +130,7 @@ column per horizon (an extension).}
 
 \item{pseudo_cause}{cause of the pseudo-values.}
 
-\item{threads}{number of threads; the results do not depend on it.}
+\item{threads}{number of threads, at most 1024; the results do not depend on it.}
 
 \item{seed, rng}{random numbers: \code{rng = "R"} uses R's generator (set by \code{seed} when given),
 \code{rng = "core"} the generator of the core and needs a \code{seed}.}
@@ -252,9 +253,25 @@ counting-process Cox model (20 of 20 data sets).
 
 \code{predict()} of a survival forest gives the survival probability; with \code{cause = 1} and no \code{type}, as for
 a competing-risks forest, the cumulative incidence (the risk). Without \code{newdata} the predictions are out of bag.
+\code{\link{cindex}(fit)} without \code{newdata} uses the out-of-bag risks too.
 \code{assess()} predicts the rows of \code{data} with all trees, so its values for a forest on its training data are
 apparent ones and much too good; give it out-of-bag risks, \code{risk_input(predict(fit, type = "risk", times = t),
 times = t)}, or new data.
+}
+
+\section{The figures}{
+
+\code{plot(fit, what = )} and \code{ggplot2::autoplot(fit, what = )} draw one of: \code{"error"} (default; the out-of-bag
+error against the number of trees), \code{"importance"}, \code{"depth"} (minimal depth), \code{"map"} (distances between
+the covariates in the trees), \code{"partial"} and \code{"surface"} (partial dependence on one and on two covariates),
+\code{"curves"} (predicted curves of the rows \code{rows} or of \code{newdata}), \code{"calibration"}, \code{"groups"}
+(observed curves in groups of the predicted risk), \code{"performance"} (Brier score over time), \code{"risk"} (predictions
+of all rows), \code{"observed"} (regression), \code{"confusion"} (classes) and \code{"proximity"} (the rows in the order of
+their out-of-bag predictions, of an unsupervised forest in the order of an average-linkage tree of the proximities). Arguments:
+\code{variable}, \code{times}, \code{cause}, \code{newdata}, \code{rows}, \code{groups}, \code{level}; \code{hide} (names of
+optional parts that are left out; a wrong name is answered by the list of the parts of the figure); \code{colors} (one
+colour for a figure of one series, one for each series, or two or more colours between which a heat map runs);
+\code{linetypes} and \code{linewidth}.
 }
 
 \section{Editing the figure and drawing it yourself}{

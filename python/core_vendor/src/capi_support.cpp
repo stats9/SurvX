@@ -1,6 +1,8 @@
 // survcore C API: numerical summaries shared by the front ends (survcore/summaries.hpp and the
 // modules of the later stages). Same conventions as capi.cpp: 0 on success, -1 bad pointer or
 // dimension, -2 non-finite or invalid input, -9 internal error; nothing is thrown across the API.
+#include "survcore/direct_centre.hpp"
+#include "survcore/sorting.hpp"
 #include "survcore/survcore.h"
 
 #include <algorithm>
@@ -8,6 +10,7 @@
 #include <vector>
 
 #include "survcore/adjust.hpp"
+#include "survcore/balancing.hpp"
 #include "survcore/expand.hpp"
 #include "survcore/fg_cens_cox.hpp"
 #include "survcore/fg_cov_entry.hpp"
@@ -53,7 +56,7 @@ int sc_quantile(int n, const double* x, int np, const double* p, int type, doubl
 
 int sc_cif_interval(int n, const double* F, const double* se, double zq, double* lower, double* upper) try {
   if (n < 0 || (n > 0 && (!F || !se || !lower || !upper))) return -1;
-  for (int i = 0; i < n; ++i) cif_interval(F[i], se[i], zq, lower[i], upper[i]);
+  cif_intervals(static_cast<std::size_t>(n), F, se, zq, lower, upper);
   return 0;
 } catch (...) { return -9; }
 
@@ -161,16 +164,18 @@ int sc_na_table(int m, const double* d, const double* Y, double zq, double* H, d
 // R/survfit_confint.R); Kalbfleisch & Prentice (2002), sec. 1.4.
 int sc_km_limits(int m, const double* S, const double* se, double zq, double* lower, double* upper) try {
   if (m < 0 || (m > 0 && (!S || !se || !lower || !upper))) return -1;
+  const double z = -std::fabs(zq);                                   // S exp(-+ z se / S), with the vectorised exponential of numbers <= 0
   for (int j = 0; j < m; ++j) {
-    if (!(S[j] > 0.0)) { lower[j] = upper[j] = kNaN; continue; }
-    const double w = std::exp(zq * se[j] / S[j]);
-    lower[j] = S[j] / w; upper[j] = std::fmin(1.0, S[j] * w);
+    const double s = S[j], w = exp_nonpos(z * se[j] / s), u = s / w;
+    const bool ok = s > 0.0;
+    lower[j] = ok ? s * w : kNaN;
+    upper[j] = ok ? (u > 1.0 ? 1.0 : u) : kNaN;
   }
   return 0;
 } catch (...) { return -9; }
 
 // first time at which v (on the times t) is at or below p: the median of a survival curve and of
-// its limits; NaN if never
+// its limits; NaN if never. At p up to the tolerance kEqualProb (interval_summary.hpp).
 // median and its limits read off the curve and its pointwise limits: Brookmeyer & Crowley (1982),
 // Biometrics 38:29-41, as survival's print.survfit.
 // (the times at which the pointwise interval contains p: Klein & Moeschberger 2003, sec. 4.5, eqs. (4.5.4)-(4.5.6),
@@ -178,7 +183,7 @@ int sc_km_limits(int m, const double* S, const double* se, double zq, double* lo
 int sc_first_below(int m, const double* t, const double* v, double p, double* out) try {
   if (m < 0 || !out || (m > 0 && (!t || !v))) return -1;
   *out = kNaN;
-  for (int j = 0; j < m; ++j) if (v[j] <= p) { *out = t[j]; break; }
+  for (int j = 0; j < m; ++j) if (v[j] <= p + kEqualProb) { *out = t[j]; break; }
   return 0;
 } catch (...) { return -9; }
 
@@ -190,9 +195,9 @@ int sc_event_counts(int n, const double* time, const int* status, int k, const d
   if (n < 0 || !m || (n > 0 && (!time || !status || !et || !d || !Y))) return -1;
   std::vector<double> ev, ts(time, time + n), es;
   for (int i = 0; i < n; ++i) if (status[i] == k) ev.push_back(time[i]);
-  std::sort(ev.begin(), ev.end());
-  std::sort(ts.begin(), ts.end());
-  if (entry) { es.assign(entry, entry + n); std::sort(es.begin(), es.end()); }
+  sort_values(ev);
+  sort_values(ts);
+  if (entry) { es.assign(entry, entry + n); sort_values(es); }
   // at risk at s: #{time >= s} - #{entry >= s} (entry < time, so entry >= s implies time >= s)
   auto count_ge = [](const std::vector<double>& v, double s) {
     return static_cast<double>(v.end() - std::lower_bound(v.begin(), v.end(), s));
@@ -243,6 +248,51 @@ int sc_ipw_weights(int n, int K, const double* P, const int* a, double trim, dou
   return 0;
 } catch (...) { return -9; }
 
+int sc_balancing_weights(int n, int K, const double* P, const int* a, int target, int focal, double trim, double* w, double* h, const double* cw) try {
+  if (n < 1 || K < 2 || !P || !a || !w || !h) return -1;
+  if (target < 0 || target > 3 || !(trim >= 0.0 && trim < 0.5) || (target > 1 && trim > 0.0)) return -2;
+  if (target == 1 && (focal < 0 || focal >= K)) return -2;
+  if (target == 0) { const int rc = sc_ipw_weights(n, K, P, a, trim, w, cw); std::fill(h, h + n, 1.0); return rc; }
+  for (int i = 0; i < n; ++i) if (a[i] < 0 || a[i] >= K) return -2;
+  if (cw) for (int i = 0; i < n; ++i) if (!(cw[i] >= 0.0) || !std::isfinite(cw[i])) return -2;
+  const std::size_t N = static_cast<std::size_t>(n), KK = static_cast<std::size_t>(K), f = static_cast<std::size_t>(target == 1 ? focal : 0);
+  std::vector<double> v;
+  balancing_weights(N, KK, P, a, static_cast<Target>(target), f, trim, v, cw);
+  std::copy(v.begin(), v.end(), w);
+  for (std::size_t i = 0; i < N; ++i)
+    h[i] = target == 1 ? (a[i] == focal ? 1.0 : 0.0) : tilting(KK, P + i * KK, static_cast<Target>(target), f);
+  return 0;
+} catch (...) { return -9; }
+
+int sc_balanced_cif(int n, int p, int K, const double* X, const double* P, const int* arm, const double* time, const int* status, const double* entry,
+                    int cause, int target, int focal, const double* w, const double* cw, const int* cluster, int nt, const double* tt, double* psi,
+                    double* se, double* diff_se, double* lratio_se) try {
+  if (n < 1 || K < 2 || nt < 1 || cause < 1 || !P || !arm || !time || !status || !w || !tt || !psi || !se || !diff_se || !lratio_se || (X && p < 1)) return -1;
+  if (target < 0 || target > 3 || (target == 1 && (focal < 0 || focal >= K))) return -2;
+  for (int i = 0; i < n; ++i) {
+    if (arm[i] < 0 || arm[i] >= K || status[i] < 0 || !std::isfinite(time[i]) || !(w[i] >= 0.0) || !std::isfinite(w[i])) return -2;
+    if (cw && (!(cw[i] >= 0.0) || !std::isfinite(cw[i]))) return -2;
+    if (cluster && cluster[i] < 0) return -2;
+    if (entry && std::isnan(entry[i])) return -2;
+  }
+  return balanced_cif(static_cast<std::size_t>(n), static_cast<std::size_t>(p), static_cast<std::size_t>(K), X, P, arm, time, status, entry, cause,
+                      static_cast<Target>(target), static_cast<std::size_t>(target == 1 ? focal : 0), w, cw, cluster, static_cast<std::size_t>(nt), tt, psi, se,
+                      diff_se, lratio_se);
+} catch (...) { return -9; }
+
+int sc_group_histogram(int n, const double* x, const int* group, int K, const double* w, double lo, double hi, int nb, double* count) try {
+  if (n < 0 || K < 1 || nb < 1 || (n > 0 && (!x || !group)) || !count) return -1;
+  if (!(hi > lo) || !std::isfinite(lo) || !std::isfinite(hi)) return -2;
+  std::fill(count, count + static_cast<std::size_t>(K) * nb, 0.0);
+  for (int i = 0; i < n; ++i) {
+    if (group[i] < 0 || group[i] >= K) return -2;
+    if (!(x[i] >= lo && x[i] <= hi)) continue;
+    const int b = std::min(nb - 1, static_cast<int>(nb * ((x[i] - lo) / (hi - lo))));
+    count[static_cast<std::size_t>(group[i]) * nb + b] += w ? w[i] : 1.0;
+  }
+  return 0;
+} catch (...) { return -9; }
+
 // standardised mean differences of the q columns of Xc between every level l = 1..K-1 and level 0,
 // before and after weighting ((K - 1) x q, row-major); NaN where the pooled standard deviation is
 // not finite or zero. Weight diagnostics per level: size, effective sample size sum(w)^2 / sum(w^2),
@@ -256,15 +306,18 @@ int sc_balance(int n, int q, const double* Xc, const int* a, int K, const double
   if (q > 0 && (!Xc || !before || !after)) return -1;
   for (int i = 0; i < n; ++i) if (a[i] < 0 || a[i] >= K) return -2;
   if (cw) for (int i = 0; i < n; ++i) if (!(cw[i] >= 0.0) || !std::isfinite(cw[i])) return -2;
-  // case weights cw (null: one): every sum is over the data in which subject i is repeated cw_i times (extension, project rule 10(c))
+  // case weights cw (null: one): every sum is over the data in which subject i is repeated cw_i times (extension, project rule 10(c)).
+  // Weights of a level whose sum m is below its number of rows r cannot be numbers of repetitions: the divisor of the variance is then that
+  // of the weights scaled to the sum r, m (r - 1) / r, so that the scale of small weights has no effect (continuous at m = r).
   auto cwi = [&](int i) { return cw ? cw[i] : 1.0; };
   auto stats = [&](int lev, int c, double& mean, double& var, double& wmean) {
-    double s = 0.0, sw = 0.0, swx = 0.0, m = 0.0;
-    for (int i = 0; i < n; ++i) if (a[i] == lev) { const double x = Xc[static_cast<std::size_t>(i) * q + c]; const double ci = cwi(i); s += ci * x; sw += ci * w[i]; swx += ci * x * w[i]; m += ci; }
+    double s = 0.0, sw = 0.0, swx = 0.0, m = 0.0, r = 0.0;
+    for (int i = 0; i < n; ++i) if (a[i] == lev) { const double x = Xc[static_cast<std::size_t>(i) * q + c]; const double ci = cwi(i); s += ci * x; sw += ci * w[i]; swx += ci * x * w[i]; m += ci; r += ci > 0.0; }
     mean = s / m; wmean = swx / sw;
     double ss = 0.0;
     for (int i = 0; i < n; ++i) if (a[i] == lev) { const double d = Xc[static_cast<std::size_t>(i) * q + c] - mean; ss += cwi(i) * d * d; }
-    var = m > 1.0 ? ss / (m - 1.0) : kNaN;
+    const double div = m < r ? m * (r - 1.0) / r : m - 1.0;
+    var = div > 0.0 ? ss / div : kNaN;
   };
   for (int l = 1; l < K; ++l)
     for (int c = 0; c < q; ++c) {
@@ -559,7 +612,7 @@ int sc_rank_one_se(int M, int folds, const double* loss, const double* fold_loss
 // 4 weighted Kaplan-Meier; term_of: term (0..nterm-1) of every column. Outputs: chi-square and p
 // per column (p) and per term (nterm, with df), global; for the nd events (*nd, by stratum and time):
 // row (0-based), time, transform g and scaled Schoenfeld residuals (nd x p). Row outputs need room
-// for n events. Returns -4 when the risk-set information is singular or there is no event.
+// for n events. Returns -3 when all events are at one time (one value of the transform), -4 when the risk-set information is singular or there is no event.
 int sc_ph_test(int n, int p, const double* time, const int* status, const double* X, const double* beta, const double* vcov,
                const double* w, const double* offset, const double* entry, const int* strata, int efron, int transform, const int* term_of, int nterm,
                double* chi_col, double* p_col, double* chi_term, double* df_term, double* p_term, double* chi_glob,
@@ -572,6 +625,7 @@ int sc_ph_test(int n, int p, const double* time, const int* status, const double
   const PhTest r = ph_test(static_cast<std::size_t>(n), static_cast<std::size_t>(p), time, status, X, beta, vcov, w, offset, entry, strata,
                            efron != 0, transform, term_of, static_cast<std::size_t>(nterm));
   if (!r.ok) return -4;
+  if (r.one_time) return -3;
   for (int a = 0; a < p; ++a) { chi_col[a] = r.chi_col[a]; p_col[a] = pchisq_upper(r.chi_col[a], 1.0); }
   for (int t = 0; t < nterm; ++t) { chi_term[t] = r.chi_term[t]; df_term[t] = r.df_term[t]; p_term[t] = pchisq_upper(r.chi_term[t], r.df_term[t]); }
   *chi_glob = r.chi_glob; *p_glob = pchisq_upper(r.chi_glob, static_cast<double>(p));
@@ -795,11 +849,11 @@ int sc_fg_expand_ext(int n, const double* time, const int* status, const double*
       for (int a = 0; a < p_trunc; ++a) if (!std::isfinite(Z_trunc[static_cast<std::size_t>(i) * p_trunc + a])) return -2;
     }
     const std::size_t N = static_cast<std::size_t>(n), PC = static_cast<std::size_t>(p_cens), PT = static_cast<std::size_t>(p_trunc);
-    const ColumnScale cz = scale_columns(N, PC, Z_cens);
+    const ColumnScale cz = centre_columns(N, PC, Z_cens);
     if (entry) {
       if (strata || cens_group) return -8;
       ColumnScale ct;
-      if (PT > 0) ct = scale_columns(N, PT, Z_trunc);
+      if (PT > 0) ct = centre_columns(N, PT, Z_trunc);
       FineGrayCovEntry mdl(N, 0, PC, PT, time, status, entry, nullptr, cz.data(Z_cens), PT > 0 ? ct.data(Z_trunc) : nullptr, cause,
                            weights, nullptr, max_iter, tol);
       if (mdl.error()) return mdl.error();
@@ -851,9 +905,9 @@ int sc_fg_tv_var(int n, int p0, const double* X, const double* time, const int* 
   }
   const std::size_t N = static_cast<std::size_t>(n), PC = static_cast<std::size_t>(p_cens), PT = static_cast<std::size_t>(p_trunc),
                     PP = static_cast<std::size_t>(P);
-  const ColumnScale cz = scale_columns(N, PC, Z_cens);
+  const ColumnScale cz = centre_columns(N, PC, Z_cens);
   ColumnScale ct;
-  if (PT > 0) ct = scale_columns(N, PT, Z_trunc);
+  if (PT > 0) ct = centre_columns(N, PT, Z_trunc);
   const std::vector<double> zero(N, 0.0);
   FineGrayCovEntry mdl(N, static_cast<std::size_t>(p0), PC, PT, time, status, entry ? entry : zero.data(), X, cz.data(Z_cens),
                        PT > 0 ? ct.data(Z_trunc) : nullptr, cause, weights, offset, max_iter, tol);
@@ -878,7 +932,7 @@ int sc_fg_tv_var(int n, int p0, const double* X, const double* time, const int* 
 } catch (...) { return -9; }
 
 // merge times closer than tol (in place); *changed = 1 when any were merged
-// The rule is that of survival::aeqSurv (see expand.hpp).
+// The rule is stated in expand.hpp.
 int sc_timefix(int n, double* v, double tol, int* changed) try {
   if (n < 0 || !changed || (n > 0 && !v) || !(tol >= 0)) return -1;
   *changed = time_fix(static_cast<std::size_t>(n), v, tol) ? 1 : 0;
@@ -919,8 +973,14 @@ int sc_pseudo_gee(int N, int p, const double* y, const double* X, int link, cons
   }
   for (std::size_t i = 0; i < n * P; ++i) if (!std::isfinite(X[i])) return -2;
   double g; int it, conv, fl;
-  const int rc = pseudo_gee(n, P, y, X, link, weights, offset, cluster, static_cast<std::size_t>(n_cluster), max_iter, tol, beta, var_robust,
+  const DesignScale ds = condition_design(n, P, X);
+  const int rc = pseudo_gee(n, P, y, ds.data(X), link, weights, offset, cluster, static_cast<std::size_t>(n_cluster), max_iter, tol, beta, var_robust,
                             var_model, &g, &it, &conv, &fl);
+  if (rc == 0) {
+    design_from_scaled(ds, beta);
+    design_var_from_scaled(ds, P, var_robust);
+    design_var_from_scaled(ds, P, var_model);
+  }
   if (info) {
     info->loglik_init = kNaN; info->loglik = kNaN; info->grad_maxabs = g;
     info->iterations = it; info->converged = conv; info->flags = fl; info->n_events = 0;
@@ -946,8 +1006,14 @@ int sc_pseudo_var_corrected(int n, const double* time, const int* status, int K,
     if (weights && !(std::isfinite(weights[i]) && weights[i] >= 0.0)) return -2;
     if (offset && !std::isfinite(offset[i])) return -2;
   }
-  return pseudo_var_corrected(static_cast<std::size_t>(n), time, status, cause, type, static_cast<std::size_t>(nt), times, static_cast<std::size_t>(p), X, beta,
-                              link, weights, offset, cluster, static_cast<std::size_t>(n_cluster), var);
+  const std::size_t P = static_cast<std::size_t>(p);
+  const DesignScale ds = condition_design(NN, P, X);
+  std::vector<double> b(beta, beta + P);
+  design_to_scaled(ds, b.data());
+  const int rc = pseudo_var_corrected(static_cast<std::size_t>(n), time, status, cause, type, static_cast<std::size_t>(nt), times, P, ds.data(X), b.data(),
+                                      link, weights, offset, cluster, static_cast<std::size_t>(n_cluster), var);
+  if (rc == 0) design_var_from_scaled(ds, P, var);
+  return rc;
 } catch (...) { return -9; }
 
 // ---- source of random indices ------------------------------------------------------------------
@@ -984,9 +1050,38 @@ int sc_subdist_cif(int nr, int p, const double* X, const double* offset, const d
   for (int i = 0; i < nr; ++i) {
     double lp = offset ? offset[i] : 0.0;
     for (int j = 0; j < p; ++j) lp += X[static_cast<std::size_t>(i) * p + j] * beta[j];
+    limit_predictors(1, &lp);
     const double r = std::exp(lp);
     for (int j = 0; j < nt; ++j) out[static_cast<std::size_t>(i) * nt + j] = -std::expm1(-r * H[j]);
   }
+  return 0;
+} catch (...) { return -9; }
+
+// Covariates measured from their column means for a prediction exp(x'b) H0: with a mean far from 0 (a calendar year, a date) the baseline at x = 0 underflows
+// and exp(x'b) overflows, although their product is an ordinary number. The rows X of the fit and the rows Xnew are shifted by the same means when |mean'b|
+// exceeds 100 for one of the nb coefficient vectors (nb x p); otherwise *shifted = 0 and the outputs are not written. The model does not change (x'b is
+// linear), only the point to which its baseline refers.
+int sc_center_covariates(int n, int p, const double* X, int nb, const double* betas, int m, const double* Xnew, double* out_X, double* out_new, int* shifted) try {
+  if (n < 1 || p < 0 || nb < 1 || m < 0 || !shifted || (p > 0 && (!X || !betas || !out_X || (m > 0 && (!Xnew || !out_new))))) return -1;
+  *shifted = 0;
+  const std::size_t P = static_cast<std::size_t>(p), N = static_cast<std::size_t>(n), M = static_cast<std::size_t>(m);
+  std::vector<double> c(P, 0.0);
+  for (std::size_t i = 0; i < N; ++i) for (std::size_t j = 0; j < P; ++j) c[j] += X[i * P + j] / n;
+  for (int b = 0; b < nb; ++b) {
+    double lp = 0.0;
+    for (std::size_t j = 0; j < P; ++j) lp += c[j] * betas[static_cast<std::size_t>(b) * P + j];
+    if (std::fabs(lp) > 100.0) *shifted = 1;
+  }
+  if (!*shifted) return 0;
+  for (std::size_t i = 0; i < N; ++i) for (std::size_t j = 0; j < P; ++j) out_X[i * P + j] = X[i * P + j] - c[j];
+  for (std::size_t i = 0; i < M; ++i) for (std::size_t j = 0; j < P; ++j) out_new[i * P + j] = Xnew[i * P + j] - c[j];
+  return 0;
+} catch (...) { return -9; }
+
+// the linear predictors of K causes (K x nr), limited for exp() by the same amount in every cause of a row (survcore/scaling.hpp)
+int sc_limit_predictors(int K, int nr, double* lp) try {
+  if (K < 1 || nr < 0 || (nr > 0 && !lp)) return -1;
+  for (int i = 0; i < nr; ++i) limit_predictors(static_cast<std::size_t>(K), lp + i, static_cast<std::size_t>(nr));
   return 0;
 } catch (...) { return -9; }
 
@@ -1167,6 +1262,7 @@ int sc_ph_predict(int mode, int nr, int p, const double* X, const double* offset
   for (int i = 0; i < nr; ++i) {
     double lp = offset ? offset[i] : 0.0;
     for (int j = 0; j < p; ++j) lp += X[static_cast<std::size_t>(i) * p + j] * beta[j];
+    limit_predictors(1, &lp);
     const double r = std::exp(lp);
     for (int j = 0; j < nt; ++j) {
       const double h = by_row ? H[static_cast<std::size_t>(i) * nt + j] : H[j];
@@ -1303,7 +1399,9 @@ int sc_hazard_increments(int nb, const double* btime, const double* bcum, const 
       for (int i = 0; i < nr; ++i) {
         if (rstr[i] != s) continue;
         const double lp = lp_by_time ? LP[static_cast<std::size_t>(i) * m + j] : LP[i];
-        out[static_cast<std::size_t>(i) * m + j] = inc * std::exp(lp);
+        double h = inc * std::exp(lp);
+        if (!std::isfinite(h) && !std::isnan(lp)) h = inc > 0.0 ? std::exp(std::fmin(std::log(inc) + lp, 600.0)) : 0.0;   // above exp(600) every increment is the whole probability
+        out[static_cast<std::size_t>(i) * m + j] = h;
       }
     }
   }
@@ -1314,9 +1412,24 @@ int sc_hazard_increments(int nb, const double* btime, const double* bcum, const 
 // covariates that are linear combinations of the others and of the constant (survcore/scaling.hpp):
 // out (room for p) receives their 0-based indices, *ndep their number
 int sc_collinear(int n, int p, const double* X, double tol, int* out, int* ndep) try {
+  return sc_collinear_strata(n, p, X, nullptr, 0, tol, out, ndep);
+} catch (...) { return -9; }
+
+// covariates far from zero: mean above 16 standard deviations (far_columns(), direct_centre.hpp); far[j] is 1 or 0
+int sc_far_columns(int n, int p, const double* X, int* is_far) try {
+  if (n < 1 || p < 0 || (p > 0 && (!X || !is_far))) return -1;
+  const std::vector<double> c = far_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X);
+  for (int j = 0; j < p; ++j) is_far[j] = c[static_cast<std::size_t>(j)] != 0.0;
+  return 0;
+} catch (...) { return -9; }
+
+// the same with a baseline of its own in every stratum (codes 0..S-1; S = 0: no strata)
+int sc_collinear_strata(int n, int p, const double* X, const int* strata, int S, double tol, int* out, int* ndep) try {
+  if (S < 0 || (S > 0 && n > 0 && !strata)) return -1;
+  if (S > 0) for (int i = 0; i < n; ++i) if (strata[i] < 0 || strata[i] >= S) return -1;
   if (n < 0 || p < 0 || !ndep || (n > 0 && p > 0 && (!X || !out)) || !(tol > 0)) return -1;
   for (std::size_t k = 0; k < static_cast<std::size_t>(n) * p; ++k) if (!std::isfinite(X[k])) return -2;
-  const std::vector<int> d = collinear_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X, tol);
+  const std::vector<int> d = collinear_columns(static_cast<std::size_t>(n), static_cast<std::size_t>(p), X, tol, S > 0 ? strata : nullptr, S);
   *ndep = static_cast<int>(d.size());
   for (std::size_t k = 0; k < d.size(); ++k) out[k] = d[k];
   return 0;

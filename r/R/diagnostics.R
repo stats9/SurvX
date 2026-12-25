@@ -133,7 +133,7 @@
 #'     \code{as.data.frame(fit, what = "frailty")}.}
 #'   \item{\code{residuals() is not defined for the result of km()} (and other estimators)}{residuals belong to
 #'     regression models.}
-#'   \item{\code{'arg' should be one of ...}}{the type is not available for this model (for example
+#'   \item{\code{type must be one of ...}}{the type is not available for this model (for example
 #'     Schoenfeld residuals of a parametric model).}
 #' }
 #' @section Works with:
@@ -191,23 +191,25 @@ S7::method(residuals, CoxFit) <- function(object, type = c("martingale", "devian
   .sx_method_cause(list(...), object, "residuals()")
   .no_tt(object, "residuals()")
   type <- match.arg(type)
-  .resid_cox_core(object@time, object@status, object@X, object@coefficients, object@vcov_model %||% object@vcov, object@ties, type,
-                  object@weights, if (type %in% c("martingale", "deviance", "coxsnell")) .cox_baseline(object) else NULL,
+  X <- .sx_centred(object@X, object@coefficients)$X
+  .resid_cox_core(object@time, object@status, X, object@coefficients, object@vcov_model %||% object@vcov, object@ties, type,
+                  object@weights, if (type %in% c("martingale", "deviance", "coxsnell")) .cox_baseline(object, X) else NULL,
                   object@entry, object@strata, object@offset)
 }
 
-.csc_baseline <- function(object, k) {
-  .cox_baseline_raw(object@models[[k]]$coefficients, object@time, as.integer(object@status == k), object@X, NULL,
+.csc_baseline <- function(object, k, X = object@X) {
+  .cox_baseline_raw(object@models[[k]]$coefficients, object@time, as.integer(object@status == k), X, NULL,
                     object@ties, object@entry, object@strata, .csc_offset(object, k))
 }
 
 S7::method(residuals, CSCFit) <- function(object, type = c("martingale", "deviance", "coxsnell", "schoenfeld", "scaledsch", "dfbeta", "dfbetas"), ...) {
   .sx_method_cause(list(...), object, "residuals()")
   type <- match.arg(type)
+  X <- .sx_centred(object@X, lapply(object@models, `[[`, "coefficients"))$X
   out <- lapply(seq_len(object@K), function(k) {
     m <- object@models[[k]]
-    .resid_cox_core(object@time, as.integer(object@status == k), object@X, m$coefficients, m$vcov_model %||% m$vcov,
-                    object@ties, type, NULL, if (type %in% c("martingale", "deviance", "coxsnell")) .csc_baseline(object, k) else NULL,
+    .resid_cox_core(object@time, as.integer(object@status == k), X, m$coefficients, m$vcov_model %||% m$vcov,
+                    object@ties, type, NULL, if (type %in% c("martingale", "deviance", "coxsnell")) .csc_baseline(object, k, X) else NULL,
                     object@entry, object@strata, .csc_offset(object, k))
   })
   names(out) <- paste0("cause", seq_len(object@K))
@@ -261,12 +263,18 @@ S7::method(residuals, ParCSCFit) <- function(object, type = c("martingale", "dev
           chi_col = double(p), p_col = double(p), chi_term = double(nterm), df_term = double(nterm), p_term = double(nterm),
           chi_glob = double(1), p_glob = double(1), nd = integer(1), rows = integer(n), ev_time = double(n), g = double(n),
           scaled = double(n * p), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
-  if (r$rc == -4L) stop("the test of proportional hazards cannot be computed (singular information or no events)", call. = FALSE)
+  if (r$rc == -3L) .ph_untestable("all events are at one time (or no event has another subject at risk), so a change over time cannot be seen")
+  if (r$rc == -4L) .ph_untestable("singular information or no events")
   .sx_rc(r$rc, "test of proportional hazards")
   k <- seq_len(r$nd)
   scaled <- .matrix_rm(r$scaled[seq_len(r$nd * p)], r$nd, p, list(NULL, colnames(X)))
   list(r = r, k = k, scaled = scaled, terms = levels(tf))
 }
+
+# condition of a cause whose test cannot be computed: ph_test() of a csc() fit goes on with the other causes
+.ph_untestable <- function(why)
+  stop(structure(class = c("sx_untestable", "error", "condition"),
+                 list(message = paste0("the test of proportional hazards cannot be computed (", why, ")"), call = NULL, why = why)))
 
 .zph_core <- function(time, status, X, beta, vcov, transform, w = NULL, entry = NULL, strata = NULL, offset = NULL, efron = FALSE) {
   z <- .ph_core(time, status, X, beta, vcov, transform, w, entry, strata, offset = offset, efron = efron)
@@ -396,6 +404,14 @@ S7::method(residuals, ParCSCFit) <- function(object, type = c("martingale", "dev
 #'   \item{\code{the test of proportional subdistribution hazards cannot be computed ...}}{the information
 #'     of the extended model is singular (for example a covariate constant among the events), there is no event
 #'     of the cause, or a censoring model of the fit did not converge when it was re-estimated.}
+#'   \item{\code{all events are at one time}}{a change over time cannot be seen; the test stops. In a \code{csc()} fit the cause is
+#'     left out with a warning (\code{NA} in the table, "Not tested" in the print) and the other causes are tested.}
+#'   \item{\code{the fit did not converge}}{the test is evaluated at the maximum of the likelihood; refit with a larger \code{max_iter}.}
+#'   \item{\code{a coefficient of the model is diverging}}{a warning: a covariate separates events from non-events, so its test
+#'     has no meaning; see the flags in the print of the fit.}
+#'   \item{\code{the Kaplan-Meier estimate falls to 0}}{a warning, with delayed entry: when the only subject at risk has the event the
+#'     estimate stays 0, all later event times have one value on the scale \code{"km"} and the test sees no change after that time
+#'     (\code{survival::cox.zph} gives the same without a message). Use \code{transform = "rank"}.}
 #'   \item{\code{ph_test() is not available for a landmark supermodel}}{test the \code{fg()} model of one
 #'     landmark window instead.}
 #'   \item{\code{transform = "log" needs positive event times}}{an event at time 0; use \code{"km"} or
@@ -422,7 +438,7 @@ S7::method(residuals, ParCSCFit) <- function(object, type = c("martingale", "dev
 #' In the validation suite of the package (\url{https://github.com/stats9/SurvX}, directory
 #' \code{validation}), the score statistics agree with \code{survival::cox.zph} for all four
 #' transforms, with and without strata, clusters and ties, to \eqn{10^{-8}} (Efron ties:
-#' \eqn{10^{-14}}). In a Monte Carlo study
+#' \eqn{10^{-14}}). The test does not depend on the origin or the unit of a covariate (means up to 1e8 standard deviations) or of time. In a Monte Carlo study
 #' (1000 replications, \eqn{n} = 200 to 1000) the size at the 5\% level was 4.5 to 5.9\% and identical to
 #' that of \code{cox.zph} on the same data; with crossing hazards the power was 100\%.
 #' For \code{fg} the 1-df statistics agree with \code{crrSC::psh.test} (computed at the same
@@ -512,33 +528,55 @@ ph_test <- function(fit, transform = c("km", "rank", "identity", "log")) {
          "given a frailty); check the model without frailty() instead", call. = FALSE)
   if (S7::S7_inherits(fit, CoxFit)) {
     .no_tt(fit, "ph_test()")
+    .ph_converged(fit@converged, fit@flags)
     r <- .zph_core(fit@time, fit@status, fit@X, fit@coefficients, fit@vcov_model %||% fit@vcov, transform, fit@weights,
                    fit@entry, fit@strata, fit@offset, efron = identical(fit@ties, "efron"))
     r$label <- "the event"
     return(.ph_object(list(r), transform))
   }
   if (S7::S7_inherits(fit, CSCFit)) {
-    out <- lapply(seq_len(fit@K), function(k) {
+    out <- lapply(seq_len(fit@K), function(k) tryCatch({
       m <- fit@models[[k]]
+      if (!isTRUE(m$converged)) .ph_untestable("the model of this cause did not converge")
+      .ph_diverging(m$flags, paste0(" of cause ", k))
       r <- .zph_core(fit@time, as.integer(fit@status == k), fit@X, m$coefficients, m$vcov_model %||% m$vcov, transform,
                      NULL, fit@entry, fit@strata, .csc_offset(fit, k), efron = identical(fit@ties, "efron"))
       r$label <- paste("cause", k); r
-    })
+    }, sx_untestable = function(e) {
+      p <- ncol(fit@X)
+      list(table = data.frame(chisq = rep(NA_real_, p + 1L), df = c(rep(1L, p), p), p = NA_real_, row.names = c(colnames(fit@X), "GLOBAL")),
+           x = numeric(0), y = matrix(numeric(0), 0L, p, dimnames = list(NULL, colnames(fit@X))), time = numeric(0), transform = transform,
+           beta = fit@models[[k]]$coefficients, vcov = NULL, label = paste("cause", k), why = e$why)
+    }))
+    no <- which(vapply(out, function(r) !is.null(r$why), NA))
+    if (length(no) == length(out)) stop("ph_test(): no cause can be tested (cause ", no[1L], ": ", out[[no[1L]]]$why, ")", call. = FALSE)
+    for (k in no) warning("ph_test(): cause ", k, " cannot be tested: ", out[[k]]$why, call. = FALSE)
     return(.ph_object(out, transform))
   }
   if (S7::S7_inherits(fit, FineGrayFit)) {
     .psh_check(fit)
+    .ph_converged(fit@converged, fit@flags)
     return(.ph_object(list(.psh_core(fit, transform)), transform))
   }
   stop("ph_test() takes a model fitted by cox(), csc() with a Cox baseline, or fg()", call. = FALSE)
 }
+
+.ph_converged <- function(ok, flags = 0L) {
+  if (!isTRUE(ok)) stop("ph_test(): the fit did not converge, so its residuals cannot be used; see the warnings of the fit", call. = FALSE)
+  .ph_diverging(flags)
+}
+# flag 8 of the core: a coefficient that may be diverging (separation)
+.ph_diverging <- function(flags, of = "")
+  if (length(flags) && !is.na(flags[1L]) && bitwAnd(as.integer(flags[1L]), 8L) > 0L)
+    warning("ph_test(): a coefficient of the model", of, " is diverging (a covariate separates events from non-events), so its test has no ",
+            "meaning; see the warnings of the fit", call. = FALSE)
 
 # Fine-Gray models covered by the test: every fg() fit except a landmark supermodel (frailty fits are refused by ph_test());
 # with delayed entry, case weights, strata, clusters, offset, censoring groups or censoring models the test is the extension of
 # ADR-025 of the test of Zhou, Fine & Laird (2013)
 .psh_check <- function(fit) {
   if (S7::S7_inherits(fit, LandmarkSuperFit))
-    stop("ph_test() is not available for a landmark supermodel (landmark_super()): its subdistribution hazards are defined ",
+    stop("ph_test() is not available for a landmark supermodel (landmark()): its subdistribution hazards are defined ",
          "per landmark window, not over the whole follow-up; test the model of one window with ph_test(fg(...)) on the data of that window",
          call. = FALSE)
   invisible(TRUE)
@@ -587,6 +625,8 @@ ph_test <- function(fit, transform = c("km", "rank", "identity", "log")) {
           resid = double(n * p), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   if (r$rc == -2L && transform == "log")
     stop("transform = \"log\" needs positive event times; use transform = \"km\" or \"rank\"", call. = FALSE)
+  if (r$rc == -3L) stop("the test of proportional subdistribution hazards cannot be computed: all events are at one time, so a change over ",
+                        "time cannot be seen", call. = FALSE)
   if (r$rc == -4L) stop("the test of proportional subdistribution hazards cannot be computed (singular information, no events, ",
                         "or a censoring model that did not converge)", call. = FALSE)
   if (r$rc == -8L) stop("the test of proportional subdistribution hazards is not available for a censoring model with delayed entry ",
@@ -602,7 +642,20 @@ ph_test <- function(fit, transform = c("km", "rank", "identity", "log")) {
                stringsAsFactors = FALSE)
   }))
   rownames(tab) <- NULL
+  if (transform == "km") for (r in tests) {
+    w <- .ph_km_zero(r$time, r$x)
+    if (!is.null(w)) warning("ph_test()", if (length(tests) > 1L) paste0(", ", r$label), ": ", w, call. = FALSE)
+  }
   PHTest(tests = tests, transform = transform, table = tab)
+}
+
+# with delayed entry the Kaplan-Meier estimate can be 0 long before the last event (the only subject at risk has the event): every
+# later event time then has the same value g = 1 on the scale "km"; the text of the warning, or NULL
+.ph_km_zero <- function(time, g) {
+  same <- g >= 1 - 1e-12
+  if (length(unique(time[same])) < 2L) return(NULL)
+  paste0("with delayed entry the Kaplan-Meier estimate falls to 0 at t = ", format(max(time[!same])), ", where the only subject at risk has the event. The ",
+         length(unique(time[same])), " later event times have one value on the time scale \"km\", so a change of an effect after that time is not seen; use transform = \"rank\"")
 }
 
 S7::method(print, PHTest) <- function(x, ...) {
@@ -619,7 +672,12 @@ S7::method(print, PHTest) <- function(x, ...) {
     names(df) <- c("", "chi-square", "df", "p")
     cat("\n", if (length(x@tests) > 1L) paste0("Cause ", sub("cause ", "", r$label), "\n") else "", sep = "")
     cat(.table_lines(df), sep = "\n")
-    bad <- rownames(tab)[-nrow(tab)][tab$p[-nrow(tab)] < 0.05]
+    if (!is.null(r$why)) { cat("Not tested: ", r$why, ".\n", sep = ""); next }
+    pv <- tab$p[-nrow(tab)]
+    bad <- rownames(tab)[-nrow(tab)][!is.na(pv) & pv < 0.05]
+    if (anyNA(pv)) cat("Not tested (no variation of the covariate among the subjects at risk at different event times): ",
+                       paste(rownames(tab)[-nrow(tab)][is.na(pv)], collapse = ", "), ".\n", sep = "")
+    if (all(is.na(pv))) next
     cat(if (length(bad)) paste0("Reading: the effect of ", paste(bad, collapse = ", "),
                                 " changes over time (p < 0.05); proportional ", if (fgk) "subdistribution " else "",
                                 "hazards are doubtful for ", if (length(bad) > 1L) "these covariates." else "this covariate.")
@@ -630,7 +688,7 @@ S7::method(print, PHTest) <- function(x, ...) {
       else "\nplot(x, var) shows the scaled Schoenfeld residuals: a flat trend supports proportional hazards.\n")
   if (any(x@table$p[x@table$term != "GLOBAL"] < 0.05, na.rm = TRUE))
     cat("time_effects(fit) compares forms of the change over time and refits the model with them.\n")
-  cat("\n", .method_lines(.method_keys(x)), sep = "\n")
+  cat("", .method_lines(.method_keys(x)), sep = "\n")
   invisible(x)
 }
 
@@ -645,15 +703,43 @@ S7::method(print, PHTest) <- function(x, ...) {
   list(x = grid, fit = r$fit, lower = r$lower, upper = r$upper)
 }
 
+# the test, the covariates and the degrees of freedom of a figure, checked
+.ph_pick <- function(x, cause, what) {
+  K <- length(x@tests)
+  own <- if (K > 1L) seq_len(K) else c(1L, suppressWarnings(as.integer(sub("^cause ([0-9]+).*$", "\\1", x@tests[[1L]]$label))))
+  own <- unique(own[!is.na(own)])
+  if (length(cause) != 1L || !cause %in% own)
+    stop(what, ": cause must be ", if (K > 1L) paste0("one of the tested causes (", paste(own, collapse = ", "), ")") else
+      paste0(max(own), " (the test has one model)"), call. = FALSE)
+  r <- x@tests[[if (K > 1L) as.integer(cause) else 1L]]
+  if (!is.null(r$why)) stop(what, ": cause ", cause, " was not tested (", r$why, ")", call. = FALSE)
+  r
+}
+.ph_vars <- function(r, var, what) {
+  all <- colnames(r$y)
+  if (is.null(var)) return(all)
+  if (!is.character(var) || !length(var) || anyNA(var) || !all(var %in% all))
+    stop(what, ": var must name covariates of the model: ", paste(all, collapse = ", "), call. = FALSE)
+  unique(var)
+}
+.ph_subtitle <- function(r, interval, level) {
+  fg <- identical(r$kind, "fg")
+  paste0(if (fg) "Schoenfeld-type residuals" else "Scaled Schoenfeld residuals", " against time with a spline smooth",
+         if (interval) paste0(" and ", format(100 * level), "% limits"), "; a horizontal smooth supports proportional ", if (fg) "subdistribution ", "hazards")
+}
+.ph_df <- function(df) {
+  if (!is.numeric(df) || length(df) != 1L || !is.finite(df) || df < 1 || df != trunc(df))
+    stop("df must be a whole number, 1 or larger (degrees of freedom of the smooth)", call. = FALSE)
+  as.integer(df)
+}
+
 S7::method(plot, PHTest) <- function(x, var = NULL, cause = 1L, df = 4L, level = 0.95, col = "#0072B2", lwd = 2, interval = TRUE, reference = TRUE,
                                      points = TRUE, title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto,
                                      main = NULL, cex = 0.85, ...) {
   .sx_check_args()
   if (is.null(title) || inherits(title, "sx_auto")) { if (!is.null(main)) title <- main }       # `main` is the earlier name of `title`
-  r <- x@tests[[min(cause, length(x@tests))]]
-  vars <- if (is.null(var)) colnames(r$y) else var
-  lb <- .sx_text_set(list(title = NULL, sub = paste0("Scaled residuals against time with a spline smooth", if (interval) paste0(" and ", format(100 * level), "% limits") else "",
-                                                      "; a horizontal smooth supports proportional hazards"),
+  r <- .ph_pick(x, cause, "plot()"); vars <- .ph_vars(r, var, "plot()"); df <- .ph_df(df)
+  lb <- .sx_text_set(list(title = NULL, sub = .ph_subtitle(r, interval, level),
                           xlab = paste0("Time (", r$transform, " scale)"), ylab = NULL), title, subtitle, xlab, ylab, caption)
   op <- graphics::par(mfrow = if (length(vars) <= 3L) c(1L, length(vars)) else grDevices::n2mfrow(length(vars)), cex = cex, mar = c(4.5, 4.5, 2.2, 1)); on.exit(graphics::par(op))
   .sx_outer_open(lb)
@@ -697,12 +783,13 @@ S7::method(plot, PHTest) <- function(x, var = NULL, cause = 1L, df = 4L, level =
 #' non-parametric hazards directly; \code{\link{ph_test}} checks proportional hazards.
 #' @param x a formula \code{Event(time, status) ~ 1} or \code{~ group}, or a model fitted by
 #'   \code{\link{parsurv}}, \code{\link{cox}} or \code{\link{csc}} (Cox or parametric baseline).
-#' @param data a data frame (with a formula).
-#' @param cause the cause for competing risks data (cause-specific hazard).
+#' @param data a data frame, with a formula only.
+#' @param cause the cause for competing risks data (cause-specific hazard) or for a model of \code{\link{csc}}.
 #' @param col colours of the groups.
+#' @param lty line types of the groups (recycled); when not given, every group has its own.
 #' @param lwd line width of the curves.
-#' @param legend show the legend of the groups (formula).
-#' @param reference draw the line of identity (fitted model).
+#' @param legend show the legend of the groups (formula; no effect with a fitted model).
+#' @param reference draw the line of identity (fitted model; no effect with a formula).
 #' @param title,subtitle,xlab,ylab,caption the texts of the figure: the package text when not given, a string to replace it,
 #'   \code{NULL} to remove it (\code{xlab} and \code{ylab} then apply to every panel). \code{caption} is a note under the figure.
 #' @param cex character expansion.
@@ -719,7 +806,12 @@ S7::method(plot, PHTest) <- function(x, var = NULL, cause = 1L, df = 4L, level =
 #' }
 #' For a fitted model, the Nelson-Aalen cumulative hazard of the Cox-Snell residuals (with the event
 #' indicators) is plotted against the residuals. If the model fits, the residuals behave like a
-#' censored sample from the unit exponential distribution and the curve follows the line of identity.
+#' censored sample from the unit exponential distribution and the curve follows the line of identity. With delayed entry the
+#' residual is the cumulative hazard from the entry to the end of follow-up. Case weights of the model enter the residuals through the
+#' fit; the Nelson-Aalen estimate itself counts every subject once. Residuals that differ by rounding error only are tied, by the rule
+#' for times (\code{timefix} of \code{\link{Event}}).
+#'
+#' A group with events at fewer than two different times has no curve and is left out with a warning.
 #' @section Interpreting the plot:
 #' With a formula: look for the panel in which the points lie closest to a straight line; that
 #' distribution is a good candidate for \code{\link{parsurv}}. Parallel lines across groups in the
@@ -755,32 +847,51 @@ S7::method(plot, PHTest) <- function(x, var = NULL, cause = 1L, df = 4L, level =
 #' dist_plot(Event(time, status) ~ arm, d)
 #' dist_plot(parsurv(Event(time, status) ~ arm, d))
 #' @export
-dist_plot <- function(x, data = NULL, cause = 1L, col = NULL, lwd = 1.5, legend = TRUE, reference = TRUE, title = .sx_auto, subtitle = .sx_auto,
+dist_plot <- function(x, data = NULL, cause = 1L, col = NULL, lty = NULL, lwd = 1.5, legend = TRUE, reference = TRUE, title = .sx_auto, subtitle = .sx_auto,
                       xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, cex = 0.85, engine = c("base", "ggplot2"), ...) {
   .sx_check_args()
   if (!missing(data)) data <- .sx_data(data)
   engine <- match.arg(engine)
   .sx_no_supermodel(x, "dist_plot()")
+  if (!inherits(x, "formula") && !is.null(data)) stop("dist_plot(): data is used with a formula only; a fitted model is checked on the data of its fit", call. = FALSE)
   tx <- list(title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, caption = caption)
   if (engine == "ggplot2") {
-    if (inherits(x, "formula")) return(.dist_gg_formula(x, data, cause, col, lwd, legend, tx))
-    return(.coxsnell_gg(x, cause, col, lwd, reference, tx))
+    if (inherits(x, "formula")) return(.dist_gg_formula(x, data, cause, col, lty, lwd, legend, tx))
+    return(.coxsnell_gg(x, cause, col, lty, lwd, reference, tx))
   }
-  if (inherits(x, "formula")) return(.dist_plot_formula(x, data, cause, col, cex, lwd, legend, tx, ...))
-  .coxsnell_plot(x, cause, col, cex, lwd, reference, tx, ...)
+  if (inherits(x, "formula")) return(.dist_plot_formula(x, data, cause, col, lty, cex, lwd, legend, tx, ...))
+  .coxsnell_plot(x, cause, col, lty, cex, lwd, reference, tx, ...)
 }
 
-.dist_plot_formula <- function(formula, data, cause, col, cex, lwd, legend, tx, ...) {
+# the Nelson-Aalen estimate H and S = exp(-H) of every group; a group with fewer than two event times has no curve
+.dist_curves <- function(formula, data, cause) {
+  if (is.null(data)) {
+    v <- all.vars(formula); lost <- v[!vapply(v, exists, NA, envir = environment(formula))]
+    if (length(lost)) stop("dist_plot(): data is not given and there is no variable '", lost[1L], "'", call. = FALSE)
+  }
   f <- .sx_groups(formula, data, what = "dist_plot()", entry_ok = TRUE)
+  K <- max(f$status, 0L)
+  if (K == 0L) stop("dist_plot(): there are no events in the data", call. = FALSE)
+  if (cause > K) stop("dist_plot(): the data have no event of cause ", cause, "; the largest cause is ", K, call. = FALSE)
   groups <- levels(f$group)
-  col <- if (is.null(col)) rep_len(.okabe_ito, length(groups)) else rep_len(col, length(groups))
-  cur <- lapply(groups, function(g) {
+  cur <- lapply(stats::setNames(nm = groups), function(g) {
     sel <- f$group == g
     inc <- .na_increments(f$time[sel], f$status[sel], cause, if (is.null(f$entry)) NULL else f$entry[sel])
-    if (is.null(inc)) return(NULL)
+    if (is.null(inc) || length(inc$time) < 2L) return(NULL)
     data.frame(group = g, time = inc$time, H = .sx_np_curve_inc(inc$d, inc$Y, "na"), S = .sx_np_curve_inc(inc$d, inc$Y, "na_surv"))
   })
-  names(cur) <- groups
+  none <- vapply(cur, is.null, NA)
+  if (all(none)) stop("dist_plot(): no group has events at two different times, so there is no curve", if (length(groups) > 10L)
+    paste0("; the right-hand side of the formula makes ", length(groups), " groups, is it a continuous variable?"), call. = FALSE)
+  if (any(none)) warning("dist_plot(): groups with events at fewer than two different times are left out: ", paste(utils::head(groups[none], 10L), collapse = ", "),
+                         if (sum(none) > 10L) paste(" and", sum(none) - 10L, "more"), call. = FALSE)
+  cur[!none]
+}
+
+.dist_plot_formula <- function(formula, data, cause, col, lty, cex, lwd, legend, tx, ...) {
+  cur <- .dist_curves(formula, data, cause); groups <- names(cur)
+  col <- if (is.null(col)) rep_len(.okabe_ito, length(groups)) else rep_len(col, length(groups))
+  lty <- .sx_lty(length(groups), lty)
   panels <- list(
     exponential = list(x = function(d) d$time, y = function(d) d$H, xl = "Time", yl = "Cumulative hazard H(t)"),
     Weibull = list(x = function(d) .sx_ew("log", d$time), y = function(d) .sx_ew("log", d$H), xl = "log time", yl = "log H(t)"),
@@ -795,33 +906,43 @@ dist_plot <- function(x, data = NULL, cause = 1L, col = NULL, lwd = 1.5, legend 
     pn <- panels[[nm]]
     xs <- unlist(lapply(cur, function(d) if (is.null(d)) NULL else pn$x(d))); ys <- unlist(lapply(cur, function(d) if (is.null(d)) NULL else pn$y(d)))
     ok <- is.finite(xs) & is.finite(ys)
-    .sx_canvas(list(...), range(xs[ok]), range(ys[ok]), type = "n", xlab = if (inherits(tx$xlab, "sx_auto")) pn$xl else lb$xlab %||% "",
+    at0 <- if (nm == "exponential") 0                          # the line of the exponential distribution goes through the origin
+    .sx_canvas(list(...), range(at0, xs[ok]), range(at0, ys[ok]), type = "n", xlab = if (inherits(tx$xlab, "sx_auto")) pn$xl else lb$xlab %||% "",
                    ylab = if (inherits(tx$ylab, "sx_auto")) pn$yl else lb$ylab %||% "", main = paste0(nm, ": straight line?"), font.main = 1)
     for (i in seq_along(cur)) if (!is.null(cur[[i]])) {
       xv <- pn$x(cur[[i]]); yv <- pn$y(cur[[i]]); k <- is.finite(xv) & is.finite(yv)
-      graphics::lines(xv[k], yv[k], type = "s", col = col[i], lwd = lwd)
+      graphics::lines(xv[k], yv[k], type = "s", col = col[i], lwd = lwd, lty = lty[i])
     }
   }
-  .sx_outer_close(lb, leg, 0.8, col = col, lwd = lwd)
+  .sx_outer_close(lb, leg, 0.8, col = col, lwd = lwd, lty = lty)
   invisible(do.call(rbind, cur))
 }
 
-.coxsnell_plot <- function(x, cause, col, cex, lwd, reference, tx, ...) {
-  if (S7::S7_inherits(x, ParCSCFit) || S7::S7_inherits(x, CSCFit)) {
-    r <- residuals(x, type = "coxsnell")[[cause]]; st <- as.integer(x@status == cause)
-    entry <- if (S7::S7_inherits(x, ParCSCFit)) x@entry else NULL
-  } else if (S7::S7_inherits(x, ParSurvFit) || S7::S7_inherits(x, CoxFit)) {
-    r <- residuals(x, type = "coxsnell"); st <- x@status
-  } else stop("dist_plot() takes a formula or a model fitted by parsurv(), cox() or csc()", call. = FALSE)
-  inc <- .na_increments(r, st, 1L)
-  H <- .sx_np_curve_inc(inc$d, inc$Y, "na")
+# the Nelson-Aalen estimate of the Cox-Snell residuals with the event indicators of the model; with delayed entry a residual is the
+# cumulative hazard from the entry to the end of follow-up, a censored unit exponential time as well
+.coxsnell_curve <- function(x, cause) {
+  if (!any(vapply(list(ParCSCFit, CSCFit, ParSurvFit, CoxFit), function(k) S7::S7_inherits(x, k), NA)))
+    stop("dist_plot() takes a formula or a model fitted by parsurv(), cox() or csc()", call. = FALSE)
+  by_cause <- S7::S7_inherits(x, ParCSCFit) || S7::S7_inherits(x, CSCFit)
+  if (!by_cause) .sx_method_cause(list(cause = cause), x, "dist_plot()")
+  r <- residuals(x, type = "coxsnell"); st <- x@status
+  if (by_cause) {
+    if (cause > length(r)) stop("dist_plot(): cause must be one of 1 to ", length(r), call. = FALSE)
+    r <- r[[cause]]; st <- as.integer(st == cause)
+  }
+  inc <- .na_increments(.timefix_vec(r), st, 1L)               # residuals that differ by rounding error are tied (ADR-039)
+  c(inc, list(H = .sx_np_curve_inc(inc$d, inc$Y, "na")))
+}
+
+.coxsnell_plot <- function(x, cause, col, lty, cex, lwd, reference, tx, ...) {
+  inc <- .coxsnell_curve(x, cause); H <- inc$H
   col <- if (is.null(col)) .okabe_ito[1L] else col[1L]
   lb <- .sx_text_set(list(title = NULL, sub = "Nelson-Aalen cumulative hazard of the Cox-Snell residuals; close to the line if the model fits",
                           xlab = "Cox-Snell residual", ylab = "Cumulative hazard of the residuals"), tx$title, tx$subtitle, tx$xlab, tx$ylab, tx$caption)
   op <- graphics::par(cex = cex); on.exit(graphics::par(op))
   .sx_base_margins(lb)
   lim <- c(0, max(c(inc$time, H)))
-  .sx_canvas(list(...), inc$time, H, type = "s", col = col, lwd = lwd, xlim = lim, ylim = lim,
+  .sx_canvas(list(...), inc$time, H, type = "s", col = col, lwd = lwd, lty = .sx_lty(1L, lty), xlim = lim, ylim = lim,
                  xlab = if (is.null(lb$xlab)) "" else lb$xlab, ylab = if (is.null(lb$ylab)) "" else lb$ylab)
   if (reference) graphics::abline(0, 1, lty = 2, col = "grey40")
   .sx_decorate(lb)

@@ -1,0 +1,140 @@
+---
+title: "16. Coming from lifelines, scikit-survival or R"
+order: 16
+---
+
+## The question
+
+An analysis already exists in another package. Which call of SurvX does the same, are the numbers the same, and where do they differ on purpose?
+
+```{python}
+import numpy as np
+import pandas as pd
+import survx
+
+pd.set_option("display.width", 110, "display.max_columns", None)
+```
+
+## The correspondence
+
+| Task | Python packages | SurvX |
+|---|---|---|
+| response | two columns; `Surv.from_arrays(event, time)` | `"Event(time, status) ~ ..."` |
+| delayed entry | `entry_col=` | `"Event(time, status, entry = entry) ~ ..."` |
+| interval-censored times | `fit_interval_censoring()` | `"Interval(left, right) ~ ..."` |
+| Kaplan-Meier, log-rank test | lifelines `KaplanMeierFitter`, `logrank_test`; scikit-survival `kaplan_meier_estimator` | `km()`, `logrank_test()` |
+| cumulative incidence, Gray's test | lifelines `AalenJohansenFitter`; pycmprsk | `aj()`, `gray_test()` |
+| Cox model | lifelines `CoxPHFitter`; scikit-survival `CoxPHSurvivalAnalysis`; statsmodels `PHReg` | `cox()` |
+| test of proportional hazards | lifelines `proportional_hazard_test` | `ph_test()`, `time_effects()` |
+| parametric model | lifelines `WeibullAFTFitter`, `LogNormalAFTFitter`, ... | `parsurv()` |
+| Fine-Gray model | pycmprsk, comprisk | `fg()` |
+| cause-specific Cox models | one `CoxPHFitter` per cause | `csc()` |
+| Brier score, AUC, C index | scikit-survival `brier_score`, `cumulative_dynamic_auc`, `concordance_index_ipcw` | `assess()`, `compare_models()`, `cindex()` |
+| random survival forest | scikit-survival `RandomSurvivalForest` | `rforest()` |
+| restricted mean | lifelines `restricted_mean_survival_time` | `rmst()`, `rmtl_test()` |
+| pipelines and grid search | the scikit-survival estimators | `survx.sklearn` (document 17) |
+
+## One event
+
+The next lines compare with **lifelines** and run where it is installed.
+
+```{python}
+from lifelines import CoxPHFitter, WeibullAFTFitter
+from lifelines.statistics import logrank_test
+
+d = pd.read_csv("../data/lung.csv")
+d["status"] = d["status"] - 1                       # 0 censored, 1 died
+d = d[["time", "status", "age", "sex"]]
+
+ours = survx.cox("Event(time, status) ~ age + sex", d)
+theirs = CoxPHFitter().fit(d, "time", "status")
+print(pd.DataFrame({"survx": np.asarray(ours.coef()), "lifelines": theirs.params_.to_numpy(),
+                    "survx se": np.sqrt(np.diag(np.asarray(ours.vcov()))), "lifelines se": theirs.standard_errors_.to_numpy()},
+                   index=["age", "sex"]))
+```
+
+```{python}
+men, women = d[d["sex"] == 1], d[d["sex"] == 2]
+print({"survx": survx.logrank_test(d["time"], d["status"], d["sex"]).statistic,
+       "lifelines": logrank_test(men["time"], women["time"], men["status"], women["status"]).test_statistic})
+```
+
+The Weibull model of lifelines is written as `lambda_`, the scale, and `rho_`, the shape, each on the log scale. `parsurv(scale="AFT")` has the same
+effects on the log time:
+
+```{python}
+aft = survx.parsurv("Event(time, status) ~ age + sex", d, baseline="weibull", scale="AFT")
+print(aft.to_frame()[["term", "estimate", "se"]])
+print(WeibullAFTFitter().fit(d, "time", "status").summary[["coef", "se(coef)"]])
+```
+
+## Models of other packages in SurvX
+
+A model of another package need not be fitted again to be judged. `assess()` knows the fitters of lifelines, scikit-survival and statsmodels; for any other
+model the argument `predict` takes a function `(object, newdata, times)`, and `risk_input()` takes a table of risks.
+
+```{python}
+cox_model = CoxPHFitter().fit(d, "time", "status")
+aft_model = WeibullAFTFitter().fit(d, "time", "status")
+a = survx.assess({"Cox": cox_model, "Weibull": aft_model}, data=d, time="time", status="status", times=[180, 365],
+                 measures=["brier", "auc"])
+print(a.to_frame()[["source", "time", "brier", "brier_se", "ipa", "auc", "auc_se"]].round(4))
+```
+
+## Coming from R
+
+The functions have the names, arguments, defaults and printed results of the R package SurvX; both call the same C++ library.
+
+| R | Python |
+|---|---|
+| `cox(Event(time, status) ~ x, d)` | `survx.cox("Event(time, status) ~ x", d)`: the formula is a string |
+| `TRUE`, `NULL`, `c(1, 5)`, `Inf` | `True`, `None`, `[1, 5]`, `np.inf` |
+| `summary(fit)`, `plot(fit)`, `predict(fit, new)` | `fit.summary()`, `fit.plot()`, `fit.predict(new)` |
+| `as.data.frame(x, what = "contrast")` | `x.to_frame("contrast")` |
+| `factor(g, levels = c("a", "b"))` | `pd.Categorical(g, ["a", "b"])`; the first level is the reference in both |
+| `seed = 1, rng = "core"` | `rng=1`: the same random numbers |
+| `list(a = f1, b = f2)` | `{"a": f1, "b": f2}` |
+
+Without `rng = "core"` R uses its own generator, and results that rest on random numbers (bootstrap, forests, cross-validation) agree only up to their
+Monte Carlo error.
+
+## Differences on purpose
+
+* **Collinear covariates are refused.** Other packages drop a column, return a missing coefficient or stop without convergence. SurvX names the columns and
+  leaves the decision to the analyst.
+
+```{python}
+try:
+    survx.cox("Event(time, status) ~ age + I(2 * age)", d)
+except survx.SurvXError as problem:
+    print(problem)
+```
+
+* **Tied times.** lifelines moves tied times by random amounts in its Aalen-Johansen estimate and warns about it; SurvX gives the estimate for the times as
+  they are.
+* **Weights for censoring.** scikit-survival takes the censoring distribution at the event time, SurvX just before it, as Gerds and Schumacher (2006) and
+  Blanche et al. (2013) define it. With ties the Brier score and the AUC differ by up to 0.003.
+* **Competing events are never treated as censored** unless a function asks for it: status 2 is another event, not 0.
+
+## When to stay with the other package
+
+* The model has no counterpart here: penalised Cox models and gradient boosting (scikit-survival), deep learning models, Bayesian models. Their predicted risks can
+  still be judged with `assess()`.
+* An analysis fixed in a protocol names the software.
+
+## References
+
+Blanche P, Dartigues JF, Jacqmin-Gadda H (2013). Estimating and comparing time-dependent areas under receiver operating characteristic curves for
+censored event times with competing risks. *Statistics in Medicine* 32:5381-5397.
+
+Davidson-Pilon C (2019). lifelines: survival analysis in Python. *Journal of Open Source Software* 4(40):1317.
+
+Gerds TA, Schumacher M (2006). Consistent estimation of the expected Brier score in general survival models with right-censored event times.
+*Biometrical Journal* 48:1029-1040.
+
+Pölsterl S (2020). scikit-survival: a library for time-to-event analysis built on top of scikit-learn. *Journal of Machine Learning Research*
+21(212):1-6.
+
+```{python}
+survx.show_versions();
+```

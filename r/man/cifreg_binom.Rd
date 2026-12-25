@@ -47,7 +47,7 @@ An S7 object of class \code{BinRegFit}: \code{coefficients}, \code{vcov} (as cho
   \code{vcov_robust}, \code{vcov_analytic}, \code{ipcw}, the censoring model (\code{cens_coefficients},
   \code{cens_vcov}) and the fit information. \code{predict()} gives the risk at \code{time} (or the linear predictor with
   \code{type = "lp"}); \code{estimates()} the table of effects; \code{plot()} draws the effects as a forest plot (odds
-  ratios for the logit link, on a logarithmic axis; \code{interval}, \code{reference}, \code{col}, \code{lwd} and the five texts \code{title},
+  ratios for the logit link, on a logarithmic axis; \code{interval}, \code{reference}, \code{col}, \code{lty}, \code{lwd} and the five texts \code{title},
   \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption} are arguments); \code{residuals()} gives the influence of each subject
   (\code{"dfbeta"}, \code{"dfbetas"}). \code{logLik()}, \code{AIC()} and \code{BIC()} stop with a message, because an
   estimating equation with estimated weights has no likelihood.
@@ -73,7 +73,7 @@ with \eqn{Y_i = 1(T_i \le t, \text{cause}_i = k)}{Y_i = 1(T_i <= t, cause_i = k)
 \eqn{w_i = K_i / \hat G_i(\min(T_i, t)-)}{w_i = K_i / G_i(min(T_i, t)-)}, where \eqn{K_i = 0} only for subjects censored
 before \code{time}, and \eqn{g = 1} for the logit link. The weights multiply the response only, so that every
 subject contributes to the equation; a competing event before \code{time} counts as \eqn{Y = 0}. The model contains an
-intercept. The weights are computed in the core and can be inspected in \code{fit@ipcw}. The equation is that of type I
+intercept, so that a covariate far from 0 (a calendar year, say) is centred during the fit without a change of the model. The weights are computed in the core and can be inspected in \code{fit@ipcw}. The equation is that of type I
 of \code{mets::binreg}; the augmented estimator (type II) is not offered.
 }
 \section{Interpreting the coefficients}{
@@ -113,6 +113,8 @@ the marker (95\% CI 1.30 to 2.10; direct binomial regression with inverse probab
 \describe{
   \item{\code{time must be a single positive number}}{give one time; for several times fit one model per time or use
     \code{\link{pseudo_glm}}.}
+  \item{\code{no event of cause 1 up to time ...}}{no event of this cause (with a positive weight) is observed by \code{time}: a later time or
+    another cause is needed.}
   \item{\code{strata() is not available in cifreg_binom()}}{use \code{censoring_strata = ~ g} for groups with their own
     censoring distribution, or a covariate for the outcome.}
   \item{\code{... it has no likelihood, so logLik(), AIC() and BIC() are not defined}}{the model solves an estimating

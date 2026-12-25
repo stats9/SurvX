@@ -113,7 +113,7 @@
   FrailtyFit(model_call = cl, settings = .sx_settings(), terms = f$terms, xlevels = f$xlevels, contrasts = f$contrasts,
              coefficients = beta, vcov = Vb, loglik = ll, n = n, nevent = as.integer(sum(ev)),
              iterations = as.integer(r$info_i[1L]), converged = as.logical(r$info_i[2L]) && (boundary || all(is.finite(diag(V)))),
-             flags = as.integer(r$info_i[3L]), time = f$time, status = ev, X = f$X,
+             flags = as.integer(r$info_i[3L]), time = f$time, status = f$status, X = f$X, weights = weights,
              kind = "cox", base = NULL, theta = theta, theta_se = tse, vcov_full = V, boundary = boundary,
              loglik0 = ll0, lrt = .frailty_lrt(ll, ll0, boundary), cluster = levels(g), cluster_index = as.integer(g),
              cluster_var = .frailty_var_name(f$frailty_var), shape = r$shape, rate = r$rate,

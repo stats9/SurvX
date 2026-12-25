@@ -83,7 +83,7 @@ bool class_codes(int measure, int n, int q, const double* y, int ycol, int nclas
 
 }  // namespace
 
-int sc_rf_grow(int family, int splitrule, int n, int p, int q, const double* X, const int* xtype, const double* Y, const int* ytype, const int* id, const int* cluster, const double* w, const double* cause_w, const int* ip, const double* dp, int b0, int nb, unsigned long long seed, int nthreads, int cap_node, int cap_coef, int cap_bits, int* tree_start, int* var, int* left, int* right, int* coef_start, int* coef_n, int* level_start, double* cut, double* miss, double* gain, int* coef_var, double* coef_val, int* level_bits, int* inbag, int* out_size) {
+int sc_rf_grow(int family, int splitrule, int n, int p, int q, const double* X, const int* xtype, const double* Y, const int* ytype, const int* id, const int* cluster, const double* w, const double* cause_w, const int* ip, const double* dp, int b0, int nb, unsigned long long seed, int nthreads, int cap_node, int cap_coef, int cap_bits, int* tree_start, int* var, int* left, int* right, int* coef_start, int* coef_n, int* level_start, double* cut, double* miss, double* gain, int* coef_var, double* coef_val, int* level_bits, int* inbag, int* out_size) try {
   if (n < 2 || p < 1 || q < 1 || nb < 1 || b0 < 0 || !X || !xtype || !Y || !ytype || !ip || !dp || !tree_start || !var || !left ||
       !right || !coef_start || !coef_n || !level_start || !cut || !miss || !gain || !inbag || !out_size)
     return -1;
@@ -129,9 +129,22 @@ int sc_rf_grow(int family, int splitrule, int n, int p, int q, const double* X, 
     if (w && !(w[i] >= 0 && std::isfinite(w[i]))) return -2;
     if ((cluster && (cluster[i] < 0 || cluster[i] >= n)) || (id && (id[i] < 0 || id[i] >= n))) return -2;
   }
+  std::vector<int> time_rank;
+  if (surv && q <= 2) {
+    std::vector<double> t(n);
+    for (int i = 0; i < n; ++i) t[i] = Y[static_cast<std::size_t>(i) * q];
+    std::vector<double> u = t;
+    std::sort(u.begin(), u.end());
+    u.erase(std::unique(u.begin(), u.end()), u.end());
+    time_rank.resize(n);
+    for (int i = 0; i < n; ++i) time_rank[i] = static_cast<int>(std::lower_bound(u.begin(), u.end(), t[i]) - u.begin());
+    d.time_rank = time_rank.data();
+    d.ntime = static_cast<int>(u.size());
+  }
   // order of every column, found once for all trees of the call
-  std::vector<int> rank(static_cast<std::size_t>(n) * p, 0);
-  {
+  const bool order = !(rf::cuts_without_order(o) && q == 1 && !surv && ytype[0] <= 2);
+  std::vector<int> rank(order ? static_cast<std::size_t>(n) * p : 0, 0);
+  if (order) {
     std::vector<std::pair<double, int>> col;
     for (int j = 0; j < p; ++j) {
       col.clear();
@@ -144,7 +157,7 @@ int sc_rf_grow(int family, int splitrule, int n, int p, int q, const double* X, 
       }
     }
   }
-  d.rank = rank.data();
+  d.rank = order ? rank.data() : nullptr;
   // one seed per tree and one per group of trees, from the index source (R's generator when installed)
   std::vector<std::uint64_t> seeds(nb), groups(nb);
   tree_seeds(seed, b0, nb, seeds.data());
@@ -179,9 +192,9 @@ int sc_rf_grow(int family, int splitrule, int n, int p, int q, const double* X, 
   }
   tree_start[nb] = an;
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_apply(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int p, const int* xtype, int m, const double* X, int nthreads, int* leaf) {
+int sc_rf_apply(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int p, const int* xtype, int m, const double* X, int nthreads, int* leaf) try {
   rf::Forest f;
   if (!make_forest(f, ntree, tree_start, var, left, right, coef_start, coef_n, level_start, coef_var, cut, miss, gain, coef_val, level_bits)) return -1;
   if (p < 1 || m < 1 || !xtype || !X || !leaf) return -1;
@@ -192,9 +205,9 @@ int sc_rf_apply(int ntree, const int* tree_start, const int* var, const int* lef
           rf::drop_row(f.tree(b), xtype, X + static_cast<std::size_t>(i) * p, static_cast<std::uint64_t>(i));
   });
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_leaf_values(int estimand, int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, int q, const double* Y, const int* ytype, const int* leaf, const int* inbag, int honest, int ngrid, const double* grid, const double* weight, double horizon, int ncause, int nthreads, double* value) {
+int sc_rf_leaf_values(int estimand, int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, int q, const double* Y, const int* ytype, const int* leaf, const int* inbag, int honest, int ngrid, const double* grid, const double* weight, double horizon, int ncause, int nthreads, double* value) try {
   rf::Forest f;
   if (!make_forest(f, ntree, tree_start, var, left, right, coef_start, coef_n, level_start, coef_var, cut, miss, gain, coef_val, level_bits)) return -1;
   if (n < 1 || q < 1 || !Y || !ytype || !leaf || !inbag || !value || ncause < 1 || estimand < 0 || estimand > 6) return -1;
@@ -207,18 +220,18 @@ int sc_rf_leaf_values(int estimand, int ntree, const int* tree_start, const int*
   d.n = n; d.q = q; d.Y = Y; d.ytype = ytype;
   rf::leaf_values(f, d, leaf, inbag, honest != 0, estimand, ngrid, grid, weight, horizon, ncause, nthreads, value);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_average(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int d, const double* value, int m, const int* new_leaf, const int* inbag, int oob, int nthreads, double* out, double* tree_out) {
+int sc_rf_average(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int d, const double* value, int m, const int* new_leaf, const int* inbag, int oob, int nthreads, double* out, double* tree_out) try {
   rf::Forest f;
   if (!make_forest(f, ntree, tree_start, var, left, right, coef_start, coef_n, level_start, coef_var, cut, miss, gain, coef_val, level_bits)) return -1;
   if (d < 1 || m < 1 || !value || !new_leaf || !out || (oob && !inbag)) return -1;
   if (!check_leaves(f, new_leaf, m)) return -2;
   rf::average_leaves(f, value, d, m, new_leaf, inbag, oob != 0, nthreads, out, tree_out);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_weighted(int type, int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, int q, const double* Y, const int* leaf, const int* inbag, int honest, int m, const int* new_leaf, int oob, int ngrid, const double* grid, int nthreads, double* out, double* tree_out) {
+int sc_rf_weighted(int type, int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, int q, const double* Y, const int* leaf, const int* inbag, int honest, int m, const int* new_leaf, int oob, int ngrid, const double* grid, int nthreads, double* out, double* tree_out) try {
   rf::Forest f;
   if (!make_forest(f, ntree, tree_start, var, left, right, coef_start, coef_n, level_start, coef_var, cut, miss, gain, coef_val, level_bits)) return -1;
   if (type < 0 || type > 5 || n < 1 || q < 1 || m < 1 || !Y || !leaf || !inbag || !new_leaf || !out) return -1;
@@ -231,30 +244,30 @@ int sc_rf_weighted(int type, int ntree, const int* tree_start, const int* var, c
   d.n = n; d.q = q; d.Y = Y;
   rf::weighted_predict(f, d, leaf, inbag, honest != 0, type, m, new_leaf, oob != 0, ngrid, grid, nthreads, out, tree_out);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_variance(int ntree, int m, int n, const double* tree, const int* inbag, int method, int group, int subsample, int nthreads, double* var) {
+int sc_rf_variance(int ntree, int m, int n, const double* tree, const int* inbag, int method, int group, int subsample, int nthreads, double* var) try {
   if (ntree < 2 || m < 1 || n < 2 || !tree || !inbag || !var || method < 0 || method > 2) return -1;
   if (method == rf::V_LITTLE_BAGS && group < 2) return -2;
   rf::forest_variance(ntree, m, n, tree, inbag, method, group, subsample != 0, nthreads, var);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_error(int n, int d, const double* pred, int q, const double* y, int measure, int col, int ycol, int nclass, int cause, double* out) {
+int sc_rf_error(int n, int d, const double* pred, int q, const double* y, int measure, int col, int ycol, int nclass, int cause, double* out) try {
   if (!error_args(n, d, q, measure, col, ycol, nclass) || !pred || !y || !out) return -1;
   if (!class_codes(measure, n, q, y, ycol, nclass)) return -2;
   *out = rf::error_value(measure, n, d, pred, y, q, col, ycol, nclass, cause);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_error_path(int ntree, int n, int d, const double* tree, const int* inbag, int measure, int q, const double* y, int col, int ycol, int nclass, int cause, int block, int nstep, double* out) {
+int sc_rf_error_path(int ntree, int n, int d, const double* tree, const int* inbag, int measure, int q, const double* y, int col, int ycol, int nclass, int cause, int block, int nstep, double* out) try {
   if (!error_args(n, d, q, measure, col, ycol, nclass) || ntree < 1 || block < 1 || nstep < 1 || !tree || !inbag || !y || !out) return -1;
   if (!class_codes(measure, n, q, y, ycol, nclass)) return -2;
   rf::error_path(ntree, n, d, tree, inbag, measure, y, q, col, ycol, nclass, cause, block, nstep, out);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_vimp(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, int p, const double* X, const int* xtype, int q, const double* Y, const int* inbag, int d, const double* value, int nspec, const int* spec, int type, int ngroup, const int* group, const int* cond, int ensemble, unsigned long long seed, int nthreads, double* out) {
+int sc_rf_vimp(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, int p, const double* X, const int* xtype, int q, const double* Y, const int* inbag, int d, const double* value, int nspec, const int* spec, int type, int ngroup, const int* group, const int* cond, int ensemble, unsigned long long seed, int nthreads, double* out) try {
   rf::Forest f;
   if (!make_forest(f, ntree, tree_start, var, left, right, coef_start, coef_n, level_start, coef_var, cut, miss, gain, coef_val, level_bits)) return -1;
   if (n < 2 || p < 1 || q < 1 || d < 1 || !X || !xtype || !Y || !inbag || !value || ngroup < 1 || !group || !out || type < 0 || type > 4) return -1;
@@ -277,24 +290,24 @@ int sc_rf_vimp(int ntree, const int* tree_start, const int* var, const int* left
   tree_seeds(seed, 0, f.ntree, seeds.data());
   rf::importance(f, dat, inbag, value, d, s, type, ngroup, group, cond, ensemble != 0, seeds.data(), nthreads, out);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_vimp_variance(int K, int p, const double* sub, const double* full, int n, int b, int jackknife, double* var) {
+int sc_rf_vimp_variance(int K, int p, const double* sub, const double* full, int n, int b, int jackknife, double* var) try {
   if (K < 2 || p < 1 || !sub || !var || (jackknife && !full) || b < 1 || (jackknife && b >= n) || n < 1) return -1;
   rf::importance_variance(K, p, sub, full, n, b, jackknife != 0, var);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_min_depth(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int p, double* depth, double* threshold) {
+int sc_rf_min_depth(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int p, double* depth, double* threshold) try {
   rf::Forest f;
   if (!make_forest(f, ntree, tree_start, var, left, right, coef_start, coef_n, level_start, coef_var, cut, miss, gain, coef_val, level_bits)) return -1;
   if (p < 1 || !depth || !threshold) return -1;
   if (!check_vars(f, p)) return -1;
   rf::minimal_depth(f, p, depth, threshold);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_partial(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, int p, const double* X, const int* xtype, int d, const double* value, int xvar, int ngrid, const double* xgrid, int nthreads, double* out, double* ice) {
+int sc_rf_partial(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, int p, const double* X, const int* xtype, int d, const double* value, int xvar, int ngrid, const double* xgrid, int nthreads, double* out, double* ice) try {
   rf::Forest f;
   if (!make_forest(f, ntree, tree_start, var, left, right, coef_start, coef_n, level_start, coef_var, cut, miss, gain, coef_val, level_bits)) return -1;
   if (n < 1 || p < 1 || !X || !xtype || d < 1 || !value || xvar < 0 || xvar >= p || ngrid < 1 || !xgrid || !out) return -1;
@@ -303,22 +316,30 @@ int sc_rf_partial(int ntree, const int* tree_start, const int* var, const int* l
   dat.n = n; dat.p = p; dat.X = X; dat.xtype = xtype;
   rf::partial_dependence(f, dat, value, d, xvar, ngrid, xgrid, nthreads, out, ice);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_proximity(int n, int ntree, const int* leaf, const int* inbag, int oob, int nthreads, double* prox) {
+int sc_rf_proximity(int n, int ntree, const int* leaf, const int* inbag, int oob, int nthreads, double* prox) try {
   if (n < 1 || ntree < 1 || !leaf || (oob && !inbag) || !prox) return -1;
   rf::proximity(leaf, n, ntree, inbag, oob != 0, nthreads, prox);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_distance(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, const int* leaf, int nthreads, double* out) {
+int sc_rf_linkage_order(int n, const double* D, int* out) try {
+  if (n < 1 || !D || !out) return -1;
+  std::vector<double> d(D, D + static_cast<std::size_t>(n) * n);
+  for (double v : d) if (!std::isfinite(v)) return -2;
+  rf::linkage_order(n, d.data(), out);
+  return 0;
+} catch (...) { return -9; }
+
+int sc_rf_distance(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, const int* leaf, int nthreads, double* out) try {
   rf::Forest f;
   if (!make_forest(f, ntree, tree_start, var, left, right, coef_start, coef_n, level_start, coef_var, cut, miss, gain, coef_val, level_bits)) return -1;
   if (n < 1 || !leaf || !out) return -1;
   if (!check_leaves(f, leaf, n)) return -2;
   rf::forest_distance(f, leaf, n, nthreads, out);
   return 0;
-}
+} catch (...) { return -9; }
 
 int sc_rf_tree_table(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int b, int n, const int* leaf, const double* w, const int* status, int cause, int* out_parent, int* out_depth, double* out_rows, double* out_ev_all, double* out_ev_cause) try {
   rf::Forest f;
@@ -351,7 +372,7 @@ int sc_rf_representative(int ntree, const double* dist, double* mean_out, int* b
   return *best < 0 ? -2 : 0;
 } catch (...) { return -9; }
 
-int sc_rf_impute(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, int p, const double* X, const int* xtype, const int* missing, const int* leaf, const int* inbag, int honest, int nthreads, double* out) {
+int sc_rf_impute(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, int p, const double* X, const int* xtype, const int* missing, const int* leaf, const int* inbag, int honest, int nthreads, double* out) try {
   rf::Forest f;
   if (!make_forest(f, ntree, tree_start, var, left, right, coef_start, coef_n, level_start, coef_var, cut, miss, gain, coef_val, level_bits)) return -1;
   if (n < 1 || p < 1 || !X || !xtype || !missing || !leaf || !inbag || !out) return -1;
@@ -360,9 +381,9 @@ int sc_rf_impute(int ntree, const int* tree_start, const int* var, const int* le
   dat.n = n; dat.p = p; dat.X = X; dat.xtype = xtype;
   rf::impute_step(dat, missing, leaf, inbag, f, honest != 0, nthreads, out);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_synthetic(int n, int p, const double* X, const int* xtype, int method, unsigned long long seed, double* out) {
+int sc_rf_synthetic(int n, int p, const double* X, const int* xtype, int method, unsigned long long seed, double* out) try {
   if (n < 1 || p < 1 || !X || !xtype || method < 0 || method > 1 || !out) return -1;
   rf::Data dat;
   dat.n = n; dat.p = p; dat.X = X; dat.xtype = xtype;
@@ -370,14 +391,14 @@ int sc_rf_synthetic(int n, int p, const double* X, const int* xtype, int method,
   tree_seeds(seed, 0, 1, &s);
   rf::synthetic(dat, method, s, out);
   return 0;
-}
+} catch (...) { return -9; }
 
 int sc_rf_sid_count(int p, const int* xtype) {
   if (p < 1 || !xtype) return -1;
   return rf::sid_main_count(p, xtype);
 }
 
-int sc_rf_sidify(int n, int p, const double* X, const int* xtype, double delta, double* main_out, double* inter, int* inter_type, int* dummy) {
+int sc_rf_sidify(int n, int p, const double* X, const int* xtype, double delta, double* main_out, double* inter, int* inter_type, int* dummy) try {
   if (n < 1 || p < 1 || !X || !xtype || !(delta > 0) || !main_out || !inter || !inter_type || !dummy) return -1;
   if (rf::sid_main_count(p, xtype) < 2) return -2;
   for (std::size_t k = 0; k < static_cast<std::size_t>(n) * p; ++k) if (!std::isfinite(X[k])) return -2;
@@ -385,62 +406,62 @@ int sc_rf_sidify(int n, int p, const double* X, const int* xtype, double delta, 
   dat.n = n; dat.p = p; dat.X = X; dat.xtype = xtype;
   rf::sidify(dat, delta, main_out, inter, inter_type, dummy);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_ordinal_sets(int J, int nset, int nperm, unsigned long long seed, double* border, double* score) {
+int sc_rf_ordinal_sets(int J, int nset, int nperm, unsigned long long seed, double* border, double* score) try {
   if (J < 2 || J > 10000 || nset < 1 || nperm < 1 || !border || !score) return -1;
   std::uint64_t s = 0;
   tree_seeds(seed, 0, 1, &s);
   rf::ordinal_sets(J, nset, nperm, s, border, score);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_ordinal_class(int n, int J, const double* z, const double* border, int* out) {
+int sc_rf_ordinal_class(int n, int J, const double* z, const double* border, int* out) try {
   if (n < 1 || J < 2 || !z || !border || !out) return -1;
   for (int i = 0; i < n; ++i) out[i] = std::isnan(z[i]) ? -1 : rf::ordinal_class(z[i], J, border);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_ordinal_vote(int ntree, int m, int J, const double* tree, const int* inbag, int oob, const double* border, int* out) {
+int sc_rf_ordinal_vote(int ntree, int m, int J, const double* tree, const int* inbag, int oob, const double* border, int* out) try {
   if (ntree < 1 || m < 1 || J < 2 || !tree || !border || !out || (oob && !inbag)) return -1;
   rf::ordinal_vote(ntree, m, J, tree, oob ? inbag : nullptr, border, out);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_ordinal_performance(int n, int J, const int* y, const int* yhat, const double* weight, double* out) {
+int sc_rf_ordinal_performance(int n, int J, const int* y, const int* yhat, const double* weight, double* out) try {
   if (n < 1 || J < 2 || !y || !yhat || !weight || !out) return -1;
   *out = rf::ordinal_performance(n, J, y, yhat, weight);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_survival_q(int n, int K, const double* grid, const double* S, double horizon, int target, double* Q) {
+int sc_rf_survival_q(int n, int K, const double* grid, const double* S, double horizon, int target, double* Q) try {
   if (n < 1 || K < 1 || !grid || !S || !Q || !(horizon > 0) || target < 0 || target > 1) return -1;
   rf::survival_q(n, K, grid, S, horizon, target, Q);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_causal_survival(int n, int K, const double* grid, const double* SC, const double* Q, const double* q0, const double* W, const double* e, const double* m, const double* time, const int* event, double horizon, int target, double* num, double* den) {
+int sc_rf_causal_survival(int n, int K, const double* grid, const double* SC, const double* Q, const double* q0, const double* W, const double* e, const double* m, const double* time, const int* event, double horizon, int target, double* num, double* den) try {
   if (n < 1 || K < 1 || !grid || !SC || !Q || !q0 || !W || !e || !m || !time || !event || !num || !den || !(horizon > 0) || target < 0 || target > 1) return -1;
   return rf::causal_survival_scores(n, K, grid, SC, Q, q0, W, e, m, time, event, horizon, target, num, den) ? 0 : -2;
-}
+} catch (...) { return -9; }
 
-int sc_rf_average_effect(int n, const double* tau, const double* num, const double* den, const double* e, const int* cluster, const int* keep, double* est, double* se, double* gamma) {
+int sc_rf_average_effect(int n, const double* tau, const double* num, const double* den, const double* e, const int* cluster, const int* keep, double* est, double* se, double* gamma) try {
   if (n < 2 || !tau || !num || !den || !e || !est || !se) return -1;
   for (int i = 0; i < n; ++i)
     if (!(e[i] > 0 && e[i] < 1) || (cluster && (cluster[i] < 0 || cluster[i] >= n))) return -2;
   rf::average_effect(n, tau, num, den, e, cluster, keep, est, se, gamma);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_brier_data(int n, const double* time, const int* status, int cause, int nt, const double* times, const double* W, int surv, double* out) {
+int sc_rf_brier_data(int n, const double* time, const int* status, int cause, int nt, const double* times, const double* W, int surv, double* out) try {
   if (n < 1 || nt < 1 || cause < 1 || !time || !status || !times || !W || !out) return -1;
   for (int k = 1; k < nt; ++k)
     if (!(times[k] > times[k - 1])) return -2;
   rf::brier_rows(n, time, status, cause, nt, times, W, surv != 0, out);
   return 0;
-}
+} catch (...) { return -9; }
 
-int sc_rf_classify(int n, int nclass, const double* prob, const double* prior, int* out) {
+int sc_rf_classify(int n, int nclass, const double* prob, const double* prior, int* out) try {
   if (n < 1 || nclass < 2 || !prob || !out) return -1;
   for (int c = 0; prior && c < nclass; ++c)
     if (!(prior[c] > 0)) return -2;
@@ -453,10 +474,10 @@ int sc_rf_classify(int n, int nclass, const double* prob, const double* prior, i
     out[i] = best;
   }
   return 0;
-}
+} catch (...) { return -9; }
 
 int sc_rf_holdout(int n, int d_without, const double* without, int d_with, const double* with_x, int q, const double* y, int measure,
-                  int col, int ycol, int nclass, int cause, double* out) {
+                  int col, int ycol, int nclass, int cause, double* out) try {
   if (!error_args(n, d_without, q, measure, col, ycol, nclass) || !error_args(n, d_with, q, measure, col, ycol, nclass) || !without ||
       !with_x || !y || !out)
     return -1;
@@ -464,4 +485,4 @@ int sc_rf_holdout(int n, int d_without, const double* without, int d_with, const
   *out = rf::error_value(measure, n, d_without, without, y, q, col, ycol, nclass, cause) -
          rf::error_value(measure, n, d_with, with_x, y, q, col, ycol, nclass, cause);
   return 0;
-}
+} catch (...) { return -9; }

@@ -1,0 +1,132 @@
+---
+title: "16. Coming from survival, cmprsk or riskRegression"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{16. Coming from survival, cmprsk or riskRegression}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+has_survival <- requireNamespace("survival", quietly = TRUE)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7, fig.height = 4.5, dpi = 96,
+                      eval = has_survival)
+old_options <- options(width = 100)
+```
+
+## The question
+
+An analysis exists that was written with other packages. What is the same call here, do the numbers agree, and what is
+different on purpose?
+
+## The correspondence
+
+| Task | Other packages | SurvX |
+|---|---|---|
+| response | `Surv(time, status)` | `Event(time, status)` |
+| delayed entry | `Surv(entry, time, status)` | `Event(time, status, entry = entry)` |
+| interval-censored times | `Surv(l, r, type = "interval2")` | `Interval(l, r)` |
+| Kaplan-Meier, log-rank test | `survfit()`, `survdiff()` | `km()`, `logrank_test()` |
+| cumulative incidence, Gray's test | `cmprsk::cuminc()` | `aj()`, `gray_test()` |
+| Cox model | `coxph()` | `cox()` |
+| test of proportional hazards | `cox.zph()` | `ph_test()`, `time_effects()` |
+| parametric model | `survreg()`, `flexsurv::flexsurvreg()` | `parsurv()` |
+| spline model | `flexsurv::flexsurvspline()` | `parsurv(baseline = "rp")` |
+| Fine-Gray model | `cmprsk::crr()`, `finegray()` | `fg()` |
+| cause-specific Cox models | `riskRegression::CSC()` | `csc()` |
+| Brier score, AUC, calibration | `riskRegression::Score()`, `pec::pec()` | `assess()`, `compare_models()` |
+| ROC curve | `timeROC::timeROC()`, `pROC::roc()` | `roc_curve()` |
+| adjusted risks | `riskRegression::ate()` | `adjusted_risk()` |
+| random survival forest | `randomForestSRC::rfsrc()` | `rforest()` |
+| frailty | `frailtyEM::emfrail()`, `parfm::parfm()` | `cox()`, `parsurv()` with `frailty(id)` |
+| cure model | `flexsurvcure::flexsurvcure()` | `cure()` |
+| group-sequential design | `gsDesign::gsDesign()`, `rpact` | `gs_design()` |
+
+`strata()`, `cluster()`, `offset()` and `tt()` are written in the formula as in survival.
+
+## One event
+
+```{r one-event}
+library(SurvX)
+library(survival)
+lung$dead <- lung$status - 1
+there <- coxph(Surv(time, dead) ~ age + sex + strata(ph.ecog > 1), lung)
+here <- cox(Event(time, dead) ~ age + sex + strata(ph.ecog > 1), lung)
+cbind(coxph = coef(there), cox = coef(here))
+c(variance = max(abs(vcov(there) - vcov(here))), "log-likelihood" = as.numeric(logLik(there)) - as.numeric(logLik(here)))
+```
+
+```{r one-event-tests}
+c(survdiff = survdiff(Surv(time, dead) ~ sex, lung)$chisq, logrank_test = logrank_test(lung$time, lung$dead, lung$sex)$statistic)
+w1 <- survreg(Surv(time, dead) ~ age + sex, lung)
+w2 <- parsurv(Event(time, dead) ~ age + sex, lung, baseline = "weibull", scale = "AFT")
+rbind(survreg = c(coef(w1), "log(scale)" = log(w1$scale)), parsurv = coef(w2))
+```
+
+## Competing events
+
+`status` is 0 for censoring and 1, 2, ... for the causes, as in cmprsk. A factor with the censoring as first level, which survival
+uses, is turned into this code by `as.integer(f) - 1`.
+
+```{r competing, eval = has_survival && requireNamespace("cmprsk", quietly = TRUE)}
+m <- mgus2
+m$t <- ifelse(m$pstat == 1, m$ptime, m$futime)
+m$s <- ifelse(m$pstat == 1, 1L, 2L * m$death)
+m <- m[m$t > 0, ]
+m$male <- as.numeric(m$sex == "M")
+there <- cmprsk::crr(m$t, m$s, m[, c("age", "male")])
+here <- fg(Event(t, s) ~ age + male, m, cause = 1)
+cbind(crr = there$coef, fg = coef(here), "SE crr" = sqrt(diag(there$var)), "SE fg" = sqrt(diag(vcov(here))))
+```
+
+## Models of other packages in this one
+
+A fitted model does not have to be refitted here to be judged. `assess()`, `compare_models()` and `decision_curve()` read the
+models of survival, riskRegression, flexsurv, randomForestSRC, ranger and others, any class with a method for
+`riskRegression::predictRisk()`, and any other model with a function `predict = function(object, newdata, times)`:
+
+```{r foreign}
+other <- coxph(Surv(time, dead) ~ age + sex, lung, x = TRUE)
+own <- parsurv(Event(time, dead) ~ age + sex, lung, baseline = "weibull")
+as.data.frame(assess(list(coxph = other, weibull = own), data = lung, times = c(180, 365), measures = c("brier", "auc")))
+```
+
+## Differences on purpose
+
+* **Collinear covariates stop the fit**, with the name of the column. `coxph()` returns `NA` for one of them, and which one depends
+  on the order of the formula.
+
+```{r collinear, error = TRUE}
+cox(Event(time, dead) ~ age + I(2 * age), lung)
+```
+
+* **Ties created by rounding** (`timefix`) are judged by the size of the two times themselves and not by the mean time, so that the result does
+  not depend on the unit of time. For ordinary data the results are those of `coxph()`.
+* **Row weights of zero** are the same as leaving the rows out.
+* **Fine-Gray with delayed entry** has a variance that includes the estimation of the weights; `variance = "robust"` treats them as known.
+* **Random numbers:** no hidden seed. `seed =` makes a bootstrap reproducible, and with `rng = "core"` the Python package gives
+  the same numbers.
+* **Printed effects are hazard ratios** (or odds ratios, time ratios), with the scale stated. `coef()` gives the coefficients.
+
+## When to stay with the other package
+
+* Multi-state models with more than one transition per subject: `mstate`, `survival::survfit()` with several states.
+* Joint models of longitudinal and survival data, Bayesian models, time-varying covariates in models other than `cox()`.
+* A published analysis plan that names a package: use the named one, and this one as a check.
+
+## References
+
+Fine JP, Gray RJ (1999). A proportional hazards model for the subdistribution of a competing risk. *Journal of the
+American Statistical Association* 94:496-509.
+
+Therneau TM, Grambsch PM (2000). *Modeling Survival Data: Extending the Cox Model*. Springer.
+
+How the agreement was checked over many data sets is described in document 17.
+
+```{r session, eval = TRUE}
+sessionInfo()
+```
+
+```{r reset-options, include = FALSE}
+options(old_options)
+```

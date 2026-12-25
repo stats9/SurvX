@@ -29,6 +29,7 @@ test_that("one event type: roles follow the goal", {
   expect_equal(r("effect", "cox"), "recommended")
   expect_equal(r("extrapolation", "parsurv"), "recommended")
   expect_equal(r("extrapolation", "km"), "not for this question")
+  expect_equal(r("extrapolation", "cox"), "not for this question"); expect_equal(r("effect", "cox", horizon = 100), "not for this question")   # as the route says
   expect_equal(r("description", "km"), "recommended")
   expect_equal(r("effect", "fg"), "not for this question")
   expect_equal(r("effect", "turnbull"), "not for this question")
@@ -113,7 +114,7 @@ test_that("the route follows the rules G1-G7 with the level alpha chosen by the 
   expect_equal(r$verdict[r$route == "non-parametric"], "not for this question")
   # G2 and G3: the same data, alpha moves the verdict on proportionality (the p-value is printed in both)
   g <- model_guide(Event(time, ev) ~ x, d, goal = "effect")
-  p <- as.data.frame(g, what = "checks")$p
+  p <- as.data.frame(g, what = "checks")$p_holm
   r1 <- as.data.frame(model_guide(Event(time, ev) ~ x, d, goal = "effect", alpha = p / 2), what = "route")
   r2 <- as.data.frame(model_guide(Event(time, ev) ~ x, d, goal = "effect", alpha = min(0.99, p * 2)), what = "route")
   expect_equal(r1$rule[r1$verdict == "recommended"][1L], "G2")
@@ -145,22 +146,25 @@ test_that("the table of what each function accepts is the behaviour of the funct
   set.seed(5); n <- 300
   d <- data.frame(x = rnorm(n), z = rnorm(n), g = sample(1:40, n, TRUE), s = factor(sample(letters[1:3], n, TRUE)))
   d$time <- round(rexp(n, 0.3 * exp(0.3 * d$x)) + 0.05, 2); d$e0 <- round(runif(n, 0, 0.04), 3)
-  d$st2 <- rbinom(n, 1, 0.7); d$st3 <- ifelse(runif(n) < 0.25, 0L, sample(1:2, n, TRUE)); d$L <- pmax(d$time - 0.1, 0.01); d$R <- d$time + 0.1
+  d$tr <- rbinom(n, 1, 0.5); d$st2 <- rbinom(n, 1, 0.7); d$st3 <- ifelse(runif(n) < 0.25, 0L, sample(1:2, n, TRUE)); d$L <- pmax(d$time - 0.1, 0.01); d$R <- d$time + 0.1
   rhs <- c(entry = "x", cluster = "x + cluster(g)", strata = "x + strata(s)", offset = "x + offset(z)", frailty = "x + frailty(g)", interval = "x")
   mk <- function(st, f) as.formula(paste(if (f == "interval") "Interval(L, R)" else if (f == "entry") paste0("Event(time, ", st, ", entry = e0)") else paste0("Event(time, ", st, ")"),
                                          "~", rhs[[f]]), env = globalenv())
   ok <- function(fun, st, f) !inherits(tryCatch(suppressWarnings(suppressMessages(fun(mk(st, f)))), error = function(e) e), "error")
   fits <- list(
     single = list(
-      km = function(f) km(update(f, . ~ s), d), hazard_np = function(f) hazard_np(f, d), cox = function(f) cox(f, d),
-      parsurv = function(f) parsurv(f, d), cure = function(f) cure(f, d), turnbull = function(f) turnbull(f, d, B = 0),
+      rmst = function(f) { y <- f[[2L]]; if (length(y) > 3L || y[[1L]] == quote(Interval)) stop("times and status only"); rmst(d$time, d$st2, tau = 2) },
+      landmark = function(f) landmark(update(f, . ~ s), d, landmarks = 0.3, horizon = 2, model = "aj"),
+      causal_forest = function(f) causal_forest(f, d, treatment = "tr", horizon = 2, ntree = 50, nuisance_trees = 50, seed = 1, rng = "core"),
+      km = function(f) km(update(f, . ~ s), d), hazard_np = function(f) hazard_np(update(f, . ~ s), d), cox = function(f) cox(f, d),
+      parsurv = function(f) parsurv(f, d), cure = function(f) cure(f, d), turnbull = function(f) turnbull(update(f, . ~ s), d, B = 0),
       rforest = function(f) rforest(f, d, ntree = 5, seed = 1, rng = "core"), pseudo_glm = function(f) pseudo_glm(f, d, times = 1, type = "survival")),
     competing = list(
       aj = function(f) aj(update(f, . ~ s), d), csc = function(f) csc(f, d), fg = function(f) fg(f, d, cause = 1), directcif = function(f) directcif(f, d, cause = 1),
       cifreg_binom = function(f) cifreg_binom(f, d, time = 1), pseudo_glm = function(f) pseudo_glm(f, d, times = 1, type = "cuminc"),
       rmtl = function(f) rmtl(update(f, . ~ s), d, tau = 2), landmark = function(f) landmark(f, d, landmarks = 0.3, horizon = 2, model = "fg"),
       fg_path = function(f) fg_path(f, d, nlambda = 5, select = "none", folds = 3, seed = 1, rng = "core"),
-      rforest = function(f) rforest(f, d, ntree = 5, seed = 1, rng = "core"), hazard_np = function(f) hazard_np(f, d)))
+      rforest = function(f) rforest(f, d, ntree = 5, seed = 1, rng = "core"), hazard_np = function(f) hazard_np(update(f, . ~ s), d)))
   for (kind in names(fits)) for (nm in names(fits[[kind]])) {
     cp <- SurvX:::.mg_caps[[kind]][[nm]]
     for (f in names(cp)) {
@@ -177,7 +181,7 @@ test_that("features of the formula move a model to 'not for this data' with the 
   g <- model_guide(Event(time, ev, entry = e0) ~ x, d, goal = "effect")
   m <- as.data.frame(g)
   expect_equal(m$role[m$model == "km"], "not for this data")
-  expect_match(m$why[m$model == "km"], "does not accept entry")
+  expect_match(m$why[m$model == "km"], "does not accept delayed entry")
   expect_equal(m$role[m$model == "cox"], "recommended")
   g2 <- model_guide(Event(time, ev) ~ x + cluster(as.integer(g)), d, goal = "prediction")
   m2 <- as.data.frame(g2)
@@ -195,11 +199,14 @@ test_that("features of the formula move a model to 'not for this data' with the 
   expect_true(all(m3$call[m3$role %in% c("not for this question", "not for this data")] == ""))
 })
 
-test_that("interval-censored data: the family step runs and turnbull() is recommended", {
+test_that("interval-censored data: the family step runs, parsurv() is the regression model and turnbull() the curve within the intervals", {
   d <- .mg_data(); d$L <- pmax(d$time - 0.2, 0.01); d$R <- ifelse(d$ev == 1L, d$time + 0.2, Inf)
   g <- model_guide(Interval(L, R) ~ x, d, goal = "extrapolation", horizon = 50)
   m <- as.data.frame(g)
-  expect_equal(m$role[m$model == "turnbull"], "recommended"); expect_equal(m$role[m$model == "cox"], "not for this data")
+  expect_equal(m$role[m$model == "parsurv"], "recommended"); expect_equal(m$role[m$model == "turnbull"], "not for this question"); expect_equal(m$role[m$model == "hazard_np"], "not for this data")
+  d$L[1:5] <- 0                                                      # left limits of 0: the default times come from the right limits
+  m3 <- as.data.frame(model_guide(Interval(L, R) ~ 1, d, goal = "description")); expect_equal(m3$role[m3$model %in% c("parsurv", "turnbull")], rep("recommended", 2L))
+  m2 <- as.data.frame(model_guide(Interval(L, R) ~ x, d, goal = "effect")); expect_equal(m2$role[m2$model %in% c("cox", "km", "rmst")], rep("not for this data", 3L))
   expect_false(is.null(g@families))
   expect_null(g@checks)
 })
@@ -274,6 +281,38 @@ test_that("the constrained directcif step also fits the Weibull for the other ca
   expect_false(g$converged[g$cond == "logistic"]); expect_true(g$converged[g$cond == "weibull"])
   expect_gt(g$loglik[g$cond == "weibull"], g$loglik[g$cond == "logistic"])
 })
+
+test_that("many covariates: the verdict on proportional hazards uses the p-values adjusted by the method of Holm", {
+  set.seed(8); n <- 300; d <- as.data.frame(matrix(rnorm(8 * n), n)); d$time <- rexp(n); d$status <- 1L
+  g <- model_guide(reformulate(paste0("V", 1:8), quote(Event(time, status))), d, goal = "effect"); k <- as.data.frame(g, what = "checks")
+  expect_equal(k$p_holm, stats::p.adjust(k$p, "holm"), tolerance = 1e-12)
+  a <- as.data.frame(model_guide(reformulate(paste0("V", 1:8), quote(Event(time, status))), d, goal = "effect", alpha = (min(k$p) + min(k$p_holm)) / 2), what = "route")
+  expect_equal(a$rule[1L], "G2")
+})
+
+test_that("a dot, a factor status, named arguments of Event(), a data expression, text and logical covariates, frailty()", {
+  d <- .mg_data(); d$txt <- rev(as.character(d$g)); d$lg <- d$x > 0; s <- d[c("time", "ev", "x", "g")]
+  a <- model_guide(Event(time, ev) ~ ., s, goal = "extrapolation", horizon = 20); b <- model_guide(Event(time, ev) ~ x + g, s, goal = "extrapolation", horizon = 20)
+  expect_equal(a@families, b@families); expect_equal(a@models$call, b@models$call); expect_setequal(names(a@call_data), names(s))
+  s$x[3] <- NA; expect_equal(model_guide(Event(time, ev) ~ ., s, goal = "description")@n, nrow(s) - 1L)
+  d$f <- factor(d$status, labels = c("censored", "relapse", "death")); want <- model_guide(Event(time, status) ~ x, d, goal = "description", estimand = "rate")@families
+  expect_equal(model_guide(Event(time, f) ~ x, d, goal = "description", estimand = "rate")@families, want); expect_false(anyNA(want$aic))
+  expect_equal(model_guide(Event(status = status, time = time) ~ x, d, goal = "description", estimand = "rate")@families, want)
+  expect_match(do.call(model_guide, list(Event(time, ev) ~ x, d, goal = "effect"))@models$call[1L], "data = data", fixed = TRUE)
+  # typical subject: the first level of text as in the model matrix, whatever the first row has
+  v <- model_guide(Event(time, ev) ~ txt + lg, d, goal = "extrapolation", horizon = 20, times = 1)
+  m <- parsurv(Event(time, ev) ~ txt + lg, d); expect_equal(v@families[["S(1)"]][2L], as.numeric(predict(m, data.frame(txt = "a", lg = FALSE), times = 1)), tolerance = 1e-10)
+  # the variance of the frailty is a parameter
+  d$id <- rep(1:60, 5); w <- model_guide(Event(time, ev) ~ x + frailty(id), d, goal = "description")@families
+  expect_equal(w$aic[2L], AIC(parsurv(Event(time, ev) ~ x + frailty(id), d)), tolerance = 1e-10)
+})
+
+test_that("the call of csc() for an extrapolation has a parametric baseline and runs", {
+  d <- .mg_data(); m <- as.data.frame(model_guide(Event(time, status) ~ x, d, goal = "extrapolation", estimand = "rate", horizon = 20))
+  k <- m$call[m$model == "csc"]; expect_match(k, "baseline = "); expect_true(S7::S7_inherits(eval(parse(text = k)[[1L]], list(d = d))))
+})
+
+test_that("folds = 1 is refused", expect_error(model_guide(Event(time, ev) ~ x, .mg_data(), goal = "effect", folds = 1), "0 (no cross-validation)", fixed = TRUE))
 
 # ---- figures (stage MG2; project rule 15) ----
 .mg_prep <- function(g, what, ...) SurvX:::.mgp_prepare(g, what, SurvX:::.sx_auto, SurvX:::.sx_auto, SurvX:::.sx_auto, SurvX:::.sx_auto, SurvX:::.sx_auto,
@@ -354,11 +393,29 @@ test_that("a figure that does not apply to the question stops with a message tha
   pdf(NULL); on.exit(dev.off(), add = TRUE)
   expect_error(plot(g, what = "incidence"), "figure of competing events.*loglog")
   expect_error(plot(gc, what = "survival"), "figure of one event type.*incidence")
-  expect_error(plot(g, what = "nothing"), "should be one of")
+  expect_error(plot(g, what = "nothing"), "must be one of")
   g0 <- model_guide(Event(time, ev) ~ 1, d, goal = "description")
   expect_error(plot(model_guide(Event(time, status) ~ 1, d, goal = "effect", estimand = "both"), what = "ratios"), "no covariates")
   d$e0 <- 0.001
   expect_error(plot(model_guide(Event(time, ev, entry = e0) ~ x, d, goal = "effect"), what = "loglog"), "delayed entry")
   d$L <- pmax(d$time - 0.2, 0.01); d$R <- ifelse(d$ev == 1L, d$time + 0.2, Inf)
   expect_error(plot(model_guide(Interval(L, R) ~ x, d, goal = "extrapolation", horizon = 50), what = "survival"), "interval-censored")
+})
+
+test_that("the calls take non-proportional covariates into account and run", {
+  set.seed(4); n <- 500; data <- data.frame(x = rnorm(n), z = rnorm(n), g = sample(c("a", "b"), n, TRUE))
+  data$time <- 2 * rexp(n)^(ifelse(data$g == "a", 1.4, 0.5) * exp(0.6 * data$x)); data$status <- rbinom(n, 1, 0.85)
+  g <- model_guide(Event(time, status) ~ x + z + g, data, goal = "effect"); m <- as.data.frame(g)
+  expect_match(m$call[m$model == "cox"], "tt(x)", fixed = TRUE); expect_match(m$call[m$model == "cox"], "strata(g)", fixed = TRUE)
+  expect_match(m$call[m$model == "parsurv"], "anc = list(shape = ~", fixed = TRUE)
+  for (k in m$call[m$model %in% c("cox", "parsurv")]) expect_no_error(suppressWarnings(eval(str2lang(k))))
+  out <- capture.output(print(g)); expect_true(any(grepl("^In short:", out))); expect_true(any(grepl("one hazard ratio does not describe", out)))
+  expect_true(all(nchar(out[!grepl("run: |^Tables", out)]) <= 200L))
+  p <- as.data.frame(model_guide(Event(time, status) ~ x + z + g, data, goal = "prediction"))
+  expect_false(grepl("tt(", p$call[p$model == "cox"], fixed = TRUE))              # predict() is not defined with tt()
+})
+
+test_that("without covariates no regression model is recommended", {
+  d <- .mg_data()
+  for (a in c("effect", "prediction")) { m <- as.data.frame(model_guide(Event(time, ev) ~ 1, d, goal = a)); expect_equal(m$role[m$model == "cox"], "not for this data"); expect_match(m$why[m$model == "cox"], "at least one covariate") }
 })

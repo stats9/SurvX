@@ -23,6 +23,8 @@
     if (!is.null(fit@tt)) stop(what, ": a cox() fit with time-varying coefficients (tt()) has no single baseline; give the effect through 'tt' of the cause and the baseline as a table", call. = FALSE)
     bh <- .cox_baseline(fit)
   }
+  if (nrow(bh) && !any(bh$cumhaz > 0))
+    stop(what, ": the baseline hazard of the fit at covariate values 0 is below the smallest number, because the covariates are far from 0; measure them from a central value (I(year - 2000), say) and fit again", call. = FALSE)
   s <- sp[["stratum"]]
   if (!is.null(fit@strata)) {
     lev <- fit@strata_levels

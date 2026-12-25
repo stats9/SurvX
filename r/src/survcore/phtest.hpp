@@ -6,8 +6,8 @@
 // covariance V(t) of the covariates with weights w_j exp(x_j' beta) over {same stratum, entry < t
 // <= time}; Schoenfeld residuals s = x - xbar(t); a transform g of the event times centred over the
 // events; U = sum s g, A = sum V g^2 - (sum V g)' (sum V)^-1 (sum V g); chi-square U_j^2 / A_jj per
-// column, U_J' A_JJ^-1 U_J per term J and U' A^-1 U globally. Without delayed entry and strata the
-// risk-set sums are reverse cumulative sums in time order; otherwise they are summed directly.
+// column, U_J' A_JJ^-1 U_J per term J and U' A^-1 U globally. The risk-set sums are running sums over decreasing time inside every
+// stratum: rows enter at their time and leave at their entry time; O(n log n + n p^2).
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "linalg.hpp"
+#include "scaling.hpp"
 #include "summaries.hpp"
 
 namespace survcore {
@@ -35,75 +36,64 @@ inline RiskSets cox_risksets(std::size_t n, std::size_t p, const double* time, c
   std::vector<double> lp(n, 0.0);   // x beta + offset (ADR-011); offset may be null
   if (offset) for (std::size_t i = 0; i < n; ++i) lp[i] = offset[i];
   for (std::size_t i = 0; i < n; ++i) for (std::size_t r = 0; r < p; ++r) lp[i] += X[i * p + r] * beta[r];
-  std::vector<std::size_t> ev;
-  for (std::size_t i = 0; i < n; ++i) if (status[i] == 1) ev.push_back(i);
-  if (!entry && !strata) {
-    std::vector<double> rr(n);
-    for (std::size_t i = 0; i < n; ++i) rr[i] = (w ? w[i] : 1.0) * std::exp(lp[i]);
-    std::vector<std::size_t> o(n);
-    std::iota(o.begin(), o.end(), 0);
-    std::stable_sort(o.begin(), o.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
-    std::stable_sort(ev.begin(), ev.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
-    // reverse cumulative sums in time order: S0, S1 (p), S2 (p x p, lower triangle)
-    std::vector<double> S0(n), S1(n * p), S2(n * p * p);
-    double s0 = 0.0;
-    std::vector<double> s1(p, 0.0), s2(p * p, 0.0);
-    for (std::size_t q = n; q-- > 0;) {
-      const std::size_t i = o[q];
-      s0 += rr[i];
-      for (std::size_t a = 0; a < p; ++a) {
-        s1[a] += X[i * p + a] * rr[i];
-        for (std::size_t b = 0; b <= a; ++b) s2[a * p + b] += X[i * p + a] * X[i * p + b] * rr[i];
+  auto str = [&](std::size_t i) { return strata ? strata[i] : 0; };
+  std::vector<std::size_t> o(n), en;
+  std::iota(o.begin(), o.end(), 0);
+  if (entry) en = o;
+  std::stable_sort(o.begin(), o.end(), [&](std::size_t a, std::size_t b) { return str(a) < str(b) || (str(a) == str(b) && time[a] < time[b]); });
+  if (entry) std::stable_sort(en.begin(), en.end(), [&](std::size_t a, std::size_t b) { return str(a) < str(b) || (str(a) == str(b) && entry[a] < entry[b]); });
+  for (std::size_t i : o) if (status[i] == 1) rs.rows.push_back(i);
+  const std::size_t nd = rs.rows.size();
+  rs.time.resize(nd); rs.S0.resize(nd); rs.rr.resize(nd); rs.xbar.resize(nd * p); rs.V.resize(nd * p * p);
+  std::vector<double> rr(n), s1(p), s2(p * p);
+  double s0 = 0.0, peak = 0.0;
+  std::size_t m = 0;                                                      // rows at risk with a positive weight
+  auto add = [&](std::size_t i, double sign) {
+    const double r = sign * rr[i];
+    const double* x = X + i * p;
+    s0 += r;
+    if (r > 0.0) ++m; else if (r < 0.0) --m;
+    for (std::size_t a = 0; a < p; ++a) {
+      const double v = r * x[a];
+      s1[a] += v;
+      for (std::size_t b = 0; b <= a; ++b) s2[a * p + b] += v * x[b];
+    }
+  };
+  auto clear = [&]() { s0 = peak = 0.0; m = 0; std::fill(s1.begin(), s1.end(), 0.0); std::fill(s2.begin(), s2.end(), 0.0); };
+  std::size_t qe = nd;                                                    // events not yet done, from the end
+  for (std::size_t hi = n; hi > 0;) {
+    const int sk = str(o[hi - 1]);
+    std::size_t lo = hi;
+    double mx = -INFINITY;
+    while (lo > 0 && str(o[lo - 1]) == sk) { --lo; mx = std::fmax(mx, lp[o[lo]]); }
+    for (std::size_t q = lo; q < hi; ++q) rr[o[q]] = (w ? w[o[q]] : 1.0) * std::exp(lp[o[q]] - mx);
+    clear();
+    std::size_t in = hi, out = hi;                                        // o[in..hi) entered, en[out..hi) left
+    while (qe > 0 && str(rs.rows[qe - 1]) == sk) {
+      const double t = time[rs.rows[qe - 1]];
+      while (in > lo && time[o[in - 1]] >= t) add(o[--in], 1.0);
+      peak = std::fmax(peak, s0);
+      if (entry) while (out > lo && entry[en[out - 1]] >= t) add(en[--out], -1.0);
+      if (s0 < 1e-3 * peak) {                                             // much of the sum has left: summed anew, without the rounding of what left
+        clear();
+        for (std::size_t q = in; q < hi; ++q) if (entry[o[q]] < t) add(o[q], 1.0);
+        peak = s0;
       }
-      S0[q] = s0;
-      for (std::size_t a = 0; a < p; ++a) { S1[q * p + a] = s1[a]; for (std::size_t b = 0; b <= a; ++b) S2[(q * p + a) * p + b] = s2[a * p + b]; }
-    }
-    std::vector<double> ts(n);
-    for (std::size_t q = 0; q < n; ++q) ts[q] = time[o[q]];
-    for (std::size_t i : ev) {
-      const std::size_t f = static_cast<std::size_t>(std::lower_bound(ts.begin(), ts.end(), time[i]) - ts.begin());
-      rs.rows.push_back(i); rs.time.push_back(time[i]);
-      const double d0 = S0[f];
-      rs.S0.push_back(d0); rs.rr.push_back(rr[i]);
-      std::vector<double> xb(p);
-      for (std::size_t a = 0; a < p; ++a) { xb[a] = S1[f * p + a] / d0; rs.xbar.push_back(xb[a]); }
-      for (std::size_t a = 0; a < p; ++a)
-        for (std::size_t b = 0; b < p; ++b) {
-          const std::size_t hi = std::max(a, b), lo = std::min(a, b);
-          rs.V.push_back(S2[(f * p + hi) * p + lo] / d0 - xb[a] * xb[b]);
+      for (; qe > 0 && str(rs.rows[qe - 1]) == sk && time[rs.rows[qe - 1]] == t; --qe) {
+        const std::size_t q = qe - 1;
+        double* xb = &rs.xbar[q * p];
+        double* V = &rs.V[q * p * p];
+        rs.time[q] = t; rs.S0[q] = s0; rs.rr[q] = rr[rs.rows[q]];
+        if (m == 1) {                                                     // the event row alone: its own values and no variance, without the rounding of the running sums
+          for (std::size_t a = 0; a < p; ++a) xb[a] = X[rs.rows[q] * p + a];
+          std::fill(V, V + p * p, 0.0);
+          continue;
         }
+        for (std::size_t a = 0; a < p; ++a) xb[a] = s1[a] / s0;
+        for (std::size_t a = 0; a < p; ++a) for (std::size_t b = 0; b <= a; ++b) V[a * p + b] = V[b * p + a] = s2[a * p + b] / s0 - xb[a] * xb[b];
+      }
     }
-    return rs;
-  }
-  double mx = -INFINITY;
-  for (double v : lp) mx = std::fmax(mx, v);
-  std::vector<double> rr(n);
-  for (std::size_t i = 0; i < n; ++i) rr[i] = (w ? w[i] : 1.0) * std::exp(lp[i] - mx);
-  std::stable_sort(ev.begin(), ev.end(), [&](std::size_t a, std::size_t b) {
-    const int sa = strata ? strata[a] : 0, sb = strata ? strata[b] : 0;
-    return sa < sb || (sa == sb && time[a] < time[b]);
-  });
-  for (std::size_t k : ev) {
-    const double t = time[k];
-    const int sk = strata ? strata[k] : 0;
-    double s0 = 0.0;
-    std::vector<double> m(p, 0.0), c(p * p, 0.0);
-    for (std::size_t j = 0; j < n; ++j) {
-      if ((strata ? strata[j] : 0) != sk || !((entry ? entry[j] : -INFINITY) < t) || !(time[j] >= t)) continue;
-      s0 += rr[j];
-      for (std::size_t a = 0; a < p; ++a) m[a] += X[j * p + a] * rr[j];
-    }
-    for (std::size_t a = 0; a < p; ++a) m[a] /= s0;
-    for (std::size_t j = 0; j < n; ++j) {
-      if ((strata ? strata[j] : 0) != sk || !((entry ? entry[j] : -INFINITY) < t) || !(time[j] >= t)) continue;
-      const double sr = std::sqrt(rr[j]);
-      for (std::size_t a = 0; a < p; ++a)
-        for (std::size_t b = 0; b < p; ++b) c[a * p + b] += (X[j * p + a] * sr) * (X[j * p + b] * sr);
-    }
-    rs.rows.push_back(k); rs.time.push_back(t);
-    rs.S0.push_back(s0); rs.rr.push_back(rr[k]);
-    for (std::size_t a = 0; a < p; ++a) rs.xbar.push_back(m[a]);
-    for (std::size_t a = 0; a < p; ++a) for (std::size_t b = 0; b < p; ++b) rs.V.push_back(c[a * p + b] / s0 - m[a] * m[b]);
+    hi = lo;
   }
   return rs;
 }
@@ -181,16 +171,24 @@ inline std::vector<double> ph_transform(int transform, std::size_t n, const doub
   std::sort(et.begin(), et.end());
   et.erase(std::unique(et.begin(), et.end()), et.end());
   const bool wt = transform == PHT_KM_WEIGHTED && w;
-  std::vector<double> S(et.size());
+  // numbers (or weights) at risk by counting: rows with time >= t less rows with entry >= t
+  auto from = [&](const double* v) {
+    std::vector<std::size_t> o(n);
+    std::iota(o.begin(), o.end(), 0);
+    std::sort(o.begin(), o.end(), [&](std::size_t a, std::size_t b) { return v[a] > v[b]; });
+    std::vector<double> Y(et.size());
+    double y = 0.0;
+    std::size_t k = 0;
+    for (std::size_t j = et.size(); j-- > 0;) { while (k < n && v[o[k]] >= et[j]) y += wt ? w[o[k++]] : (++k, 1.0); Y[j] = y; }
+    return Y;
+  };
+  std::vector<double> S(et.size()), D(et.size(), 0.0), Y = from(time), left;
+  if (entry) left = from(entry);
+  for (std::size_t i = 0; i < n; ++i)
+    if (status[i] == 1) D[static_cast<std::size_t>(std::lower_bound(et.begin(), et.end(), time[i]) - et.begin())] += wt ? w[i] : 1.0;
   double s = 1.0;
   for (std::size_t j = 0; j < et.size(); ++j) {
-    double d = 0.0, Y = 0.0;
-    for (std::size_t i = 0; i < n; ++i) {
-      const double wi = wt ? w[i] : 1.0;
-      if (status[i] == 1 && time[i] == et[j]) d += wi;
-      if (time[i] >= et[j] && (!entry || entry[i] < et[j])) Y += wi;
-    }
-    s *= 1.0 - d / Y;
+    s *= 1.0 - D[j] / (entry ? Y[j] - left[j] : Y[j]);
     S[j] = s;
   }
   for (std::size_t q = 0; q < tev.size(); ++q) {
@@ -205,6 +203,7 @@ struct PhTest {
   std::vector<std::size_t> rows;
   double chi_glob = kNaN;
   bool ok = true;
+  bool one_time = false;                  // all events at one value of g(t): nothing to test
 };
 
 // term_of: term index (0..nterm-1) of every column
@@ -214,12 +213,46 @@ inline PhTest ph_test(std::size_t n, std::size_t p, const double* time, const in
                       const double* vcov, const double* w, const double* offset, const double* entry, const int* strata, bool efron, int transform,
                       const int* term_of, std::size_t nterm) {
   PhTest out;
-  RiskSets rs = cox_risksets(n, p, time, status, X, beta, w, offset, entry, strata);
+  if (w && std::any_of(w, w + n, [](double v) { return !(v > 0.0); })) {        // a row of weight 0 is a removed row (it would count as a tied event and in the mean of g)
+    std::vector<std::size_t> keep;
+    for (std::size_t i = 0; i < n; ++i) if (w[i] > 0.0) keep.push_back(i);
+    const std::size_t m = keep.size();
+    if (m == 0) { out.ok = false; return out; }
+    std::vector<double> t2(m), X2(m * p), w2(m), o2(offset ? m : 0), e2(entry ? m : 0);
+    std::vector<int> d2(m), s2(strata ? m : 0);
+    for (std::size_t q = 0; q < m; ++q) {
+      const std::size_t i = keep[q];
+      t2[q] = time[i]; d2[q] = status[i]; w2[q] = w[i];
+      std::copy(X + i * p, X + (i + 1) * p, X2.begin() + static_cast<std::ptrdiff_t>(q * p));
+      if (offset) o2[q] = offset[i];
+      if (entry) e2[q] = entry[i];
+      if (strata) s2[q] = strata[i];
+    }
+    out = ph_test(m, p, t2.data(), d2.data(), X2.data(), beta, vcov, w2.data(), offset ? o2.data() : nullptr, entry ? e2.data() : nullptr,
+                  strata ? s2.data() : nullptr, efron, transform, term_of, nterm);
+    for (std::size_t& r : out.rows) r = keep[r];
+    return out;
+  }
+  // residuals and covariances do not depend on the origin of the covariates: computed with centred columns
+  std::vector<double> Xc(X, X + n * p);
+  for (std::size_t a = 0; a < p; ++a) {
+    long double m = 0.0L;
+    for (std::size_t i = 0; i < n; ++i) m += X[i * p + a];
+    const double c = static_cast<double>(m / static_cast<long double>(n));
+    for (std::size_t i = 0; i < n; ++i) Xc[i * p + a] -= c;
+  }
+  X = Xc.data();
+  // nearly collinear columns are replaced by orthogonal ones (scaling.hpp): the tests of the columns, terms and of all do not change, their rounding error does
+  const ColumnScale cs = orthogonal_columns(n, p, X);
+  std::vector<double> bq(beta, beta + p);
+  if (cs.any) { X = cs.X.data(); coef_to_scaled(cs, 0, bq.data()); }
+  RiskSets rs = cox_risksets(n, p, time, status, X, bq.data(), w, offset, entry, strata);
   if (efron) efron_adjust(rs, p, X, strata);
   const std::size_t nd = rs.rows.size();
   if (nd == 0) { out.ok = false; return out; }
   out.rows = rs.rows; out.time = rs.time;
   out.g0 = ph_transform(transform, n, time, status, entry, w, rs.rows, rs.time);
+  if (*std::max_element(out.g0.begin(), out.g0.end()) == *std::min_element(out.g0.begin(), out.g0.end())) { out.one_time = true; return out; }
   double gm = 0.0;
   for (double v : out.g0) gm += v;
   gm /= static_cast<double>(nd);
@@ -247,12 +280,28 @@ inline PhTest ph_test(std::size_t n, std::size_t p, const double* time, const in
       A[a * p + b] = Igg[a * p + b] - v;
     }
   out.chi_col.resize(p);
-  for (std::size_t a = 0; a < p; ++a) out.chi_col[a] = U[a] * U[a] / A[a * p + a];
+  // the test of the columns J in the span of the orthogonal columns
+  auto quad_span = [&](const std::vector<std::size_t>& J) {
+    const std::size_t m = J.size();
+    const std::vector<double> T = span_basis(cs, J), AJ = span_form(p, m, T, A), GJ = span_form(p, m, T, Igg);
+    std::vector<double> u(m, 0.0);
+    for (std::size_t c = 0; c < m; ++c) { if (!(AJ[c * m + c] > 1e-12 * GJ[c * m + c])) return kNaN; for (std::size_t a = 0; a < p; ++a) u[c] += T[a * m + c] * U[a]; }
+    std::vector<double> x = u;
+    if (!lu_solve(m, AJ, x, 1)) return kNaN;
+    double s = 0.0;
+    for (std::size_t c = 0; c < m; ++c) s += u[c] * x[c];
+    return s;
+  };
+  // a variance that is only rounding is none (one event with another covariate value at risk)
+  if (cs.any) for (std::size_t a = 0; a < p; ++a) out.chi_col[a] = quad_span({a});
+  else for (std::size_t a = 0; a < p; ++a) out.chi_col[a] = A[a * p + a] > 1e-12 * Igg[a * p + a] ? U[a] * U[a] / A[a * p + a] : kNaN;
   auto quad = [&](const std::vector<std::size_t>& J) {
+    if (cs.any) return quad_span(J);
     const std::size_t m = J.size();
     std::vector<double> AJ(m * m), u(m);
     for (std::size_t a = 0; a < m; ++a) { u[a] = U[J[a]]; for (std::size_t b = 0; b < m; ++b) AJ[a * m + b] = A[J[a] * p + J[b]]; }
     std::vector<double> x = u;
+    for (std::size_t a : J) if (std::isnan(out.chi_col[a])) return kNaN;
     if (!lu_solve(m, AJ, x, 1)) return kNaN;
     double s = 0.0;
     for (std::size_t a = 0; a < m; ++a) s += u[a] * x[a];
@@ -269,6 +318,7 @@ inline PhTest ph_test(std::size_t n, std::size_t p, const double* time, const in
   std::iota(all.begin(), all.end(), 0);
   out.chi_glob = quad(all);
   out.scaled.assign(nd * p, 0.0);
+  for (std::size_t q = 0; q < nd; ++q) residuals_from_scaled(cs, &sch[q * p]);
   for (std::size_t q = 0; q < nd; ++q)
     for (std::size_t a = 0; a < p; ++a) {
       double v = 0.0;

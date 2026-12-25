@@ -68,7 +68,7 @@ test_that("a model is never scored for another cause, another time or as a diffe
   expect_warning(cm <- one(bin, times = 2), "at time 1 only")
   expect_true(is.na(cm@table$brier[cm@table$model == "other"]))
   expect_warning(one(bin, times = c(1, 2)), "at time 1 only")
-  expect_warning(one(function(f, dd) pseudo_glm(f, dd, times = 1, type = "survival")), "does not model the risk")
+  expect_warning(one(function(f, dd) pseudo_glm(f, dd, times = 1, type = "survival")), "does not give the risk of one cause")
   expect_warning(one(function(f, dd) landmark(f, dd, landmarks = c(.5, 1), horizon = 2, model = "fg")), "assess")
   expect_warning(one(function(f, dd) aj(f, dd)), "curves of groups|no predicted risk")
   b <- bin(fm, d)

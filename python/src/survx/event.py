@@ -10,7 +10,7 @@ _TOL = float(np.sqrt(np.finfo(float).eps))      # sqrt(.Machine$double.eps)
 
 
 def timefix_values(v, tol=_TOL):
-    """Times that differ only by rounding error are made equal (survival::aeqSurv rule); returns (values, changed)."""
+    """Times that differ only by rounding error are made equal (relative to the two times themselves; time_fix() of the core); returns (values, changed)."""
     v = np.ascontiguousarray(v, dtype=np.float64).copy()
     changed = np.zeros(1, dtype=np.int32)
     check(lib.sc_timefix(len(v), v, float(tol), changed), "time values")
@@ -89,6 +89,11 @@ class _Matrix:
     def __str__(self):
         return repr(self)
 
+    def print(self):
+        """Prints the object and returns it."""
+        print(self)
+        return self
+
 
 class Event(_Matrix):
     """The outcome of a model formula: observed time, status (0 censored, 1, 2, ... event types) and optional
@@ -97,6 +102,7 @@ class Event(_Matrix):
 
     Rows are selected with ev[i] (Python indices); ev[i, j] gives those columns as a matrix.
     """
+    _r_class, __survx_r_name__, __survx_choices__ = "SurvXEvent", "Event", {}
 
     def __init__(self, time, status=None, entry=None, timefix=True):
         t = numeric_vector(time, "time")
@@ -105,10 +111,13 @@ class Event(_Matrix):
         if len(t) != len(s):
             raise InvalidInputError("time and status differ in length")
         ok = ~np.isnan(t) & ~np.isnan(s)
-        if np.any(t[ok] < 0):
+        complete = bool(ok.all())
+        t_ok, s_ok = (t, s) if complete else (t[ok], s[ok])
+        if (t_ok < 0).any():
             raise InvalidInputError("negative times")
-        if np.any((s[ok] < 0) | (s[ok] != np.round(s[ok]))):
-            raise InvalidInputError("status must be 0, 1, 2, ...")
+        if (s_ok < 0).any() or (s_ok != np.round(s_ok)).any():
+            raise InvalidInputError("status must be 0, 1, 2, ..."
+                                    + ("; delayed entry is written Event(time, status, entry = entry), with the entry time last" if entry is not None else ""))
         cols = [t, s]
         self._has_entry = entry is not None
         if entry is not None:
@@ -125,6 +134,8 @@ class Event(_Matrix):
                 raise InvalidInputError("entry must be smaller than time for every subject")
             cols.append(e)
         y = np.column_stack(cols)
+        if not isinstance(timefix, (bool, np.bool_)):
+            raise InvalidTypeError("timefix must be True or False")
         if timefix:
             y = self._timefix(y)
         super().__init__(y)
@@ -194,6 +205,7 @@ class Interval(_Matrix):
     (None/NaN/inf: right-censored; left 0 or NaN: left-censored; right == left: exact). `cause` (1, 2, ...) is the
     event type of the subjects with an event. Columns: left, right, status."""
     _cols = ("left", "right", "status")
+    _r_class, __survx_r_name__, __survx_choices__ = "SurvXInterval", "Interval", {}
 
     def __init__(self, left, right, cause=None):
         L = numeric_vector(left, "left")

@@ -1,4 +1,4 @@
-// Stored trees of a forest as tables, and distances between trees for the choice of a representative tree (R9, step S5).
+// Stored trees of a forest as tables, and distances between trees for the choice of a representative tree.
 // Sources: Banerjee, Ding & Noone (2012), Statistics in Medicine 31:1601-1616, sec. 3, eq. (3.1)-(3.4) (distances d0, d1, d2 and the
 // weighted d1; the representative tree is the tree with the smallest average distance to all other trees);
 // Laabs, Westenberger & Koenig (2024), Advances in Data Analysis and Classification 18:363-380, sec. 3 (distance of the weighted

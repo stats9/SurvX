@@ -114,7 +114,8 @@
 #'
 #' @param a,b results of \code{\link{roc_curve}} with one predictor each.
 #' @param paired \code{TRUE} when the two analyses are of the same subjects in the same order, \code{FALSE} when the
-#'   samples are independent; the default (\code{NULL}) is \code{TRUE} when both binary outcomes are identical.
+#'   samples are independent; the default (\code{NULL}) is \code{TRUE} when both binary outcomes are identical. Two
+#'   time-dependent analyses are taken as independent, with a warning when their numbers of subjects and events agree.
 #' @param level confidence level.
 #' @param B number of permutations of the Venkatraman test (at least 100); 0 leaves the test out.
 #' @param seed,rng as in \code{\link{roc_curve}}.
@@ -151,7 +152,12 @@ roc_compare <- function(a, b, paired = NULL, level = 0.95, B = 2000L, seed = NUL
   if (a@kind != b@kind) stop("the two analyses are of different kinds (", a@kind, " and ", b@kind, ")", call. = FALSE)
   if (binary && (!is.null(a@smooth) || !is.null(b@smooth))) stop("smoothed curves are not compared; use smooth = \"none\"", call. = FALSE)
   same <- binary && identical(a@data$y, b@data$y)
-  if (is.null(paired)) paired <- same
+  if (is.null(paired)) {
+    paired <- same
+    if (!binary && a@n == b@n && identical(a@times, b@times) && identical(a@events, b@events))
+      warning("roc_compare(): both analyses have the same number of subjects and of events at every time. If they are of the same subjects, give both predictors to one call of roc_curve(), ",
+              "which uses their correlation; here the samples are taken as independent (paired = FALSE states this and gives no warning)", call. = FALSE)
+  }
   if (!isTRUE(paired) && !isFALSE(paired)) stop("paired must be TRUE, FALSE or NULL", call. = FALSE)
   z <- .sx_qnorm(.sx_upper_prob(level))
   if (paired) {
@@ -253,14 +259,13 @@ roc_multiclass <- function(x, outcome, data = NULL, weights = NULL, level = 0.95
   .sx_check_args()
   if (!missing(data)) data <- .sx_data(data)
   cl <- match.call(); rng <- match.arg(rng)
-  if (is.character(outcome) && length(outcome) == 1L && !is.null(data)) {
-    if (!outcome %in% names(data)) stop("'", outcome, "' is not a column of data", call. = FALSE)
-    outcome <- data[[outcome]]
-  }
+  if (!is.null(data)) outcome <- .sx_column(outcome, data, "outcome")
   if (is.character(x) && !is.null(data)) {
     if (!all(x %in% names(data))) stop("x names columns that are not in data", call. = FALSE)
     x <- if (length(x) == 1L) data[[x]] else data[x]
   }
+  if (!is.atomic(outcome) || is.matrix(outcome)) stop("outcome must be a vector with the class of every subject", call. = FALSE)
+  if (!(is.numeric(x) || is.data.frame(x))) stop("x must be numeric: a matrix of class probabilities or one marker", call. = FALSE)
   if (anyNA(outcome)) stop("outcome has missing values", call. = FALSE)
   f <- droplevels(as.factor(outcome))
   classes <- levels(f); nclass <- length(classes); n <- length(f)
@@ -289,15 +294,12 @@ roc_multiclass <- function(x, outcome, data = NULL, weights = NULL, level = 0.95
   pairs <- .df(list(class1 = classes[ij[1L, ]], class2 = classes[ij[2L, ]], a12 = a12, a21 = a21, auc = .sx_ew("mul", .sx_ew("add", a12, a21), 0.5)))
   # the curves of the ordered pairs: cases class i, controls class j, by the probability of class i (the marker: the later class)
   directed <- if (type == "marker") rbind(ij[2L, ], ij[1L, ]) else cbind(ij, ij[2:1, , drop = FALSE])
-  curves <- do.call(rbind, lapply(seq_len(ncol(directed)), function(k) {
-    i <- directed[1L, k]; j <- directed[2L, k]
-    s <- which((y == i - 1L | y == j - 1L) & (if (is.null(des$w)) TRUE else des$w > 0))
-    q <- .roc_binary_core(as.integer(y[s] == i - 1L), P[s, if (type == "marker") 1L else i], 1L, des$w[s], NULL)
-    .sx_rc(q$rc, "ROC curve")
-    m <- seq_len(q$m)
-    .df(list(pair = rep(paste0(classes[i], " vs ", classes[j]), q$m), cases = rep(classes[i], q$m), controls = rep(classes[j], q$m),
-             sensitivity = q$sens[m], specificity = q$spec[m]))
-  }))
+  room <- ncol(directed) / nclass * 2 * n + ncol(directed)              # (c - 1) n for every set of c (c - 1) / 2 pairs, and one point more for every pair
+  q <- .C("SX_roc_pairs", as.integer(n), nclass, y, ncol(P), .rm(P), as.integer(!is.null(des$w)), if (is.null(des$w)) double(1) else as.double(des$w),
+          m = integer(ncol(directed)), sens = double(room), spec = double(room), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  .sx_rc(q$rc, "ROC curve")
+  cases <- classes[directed[1L, ]]; controls <- classes[directed[2L, ]]; k <- seq_len(sum(q$m))
+  curves <- .df(list(pair = rep(paste0(cases, " vs ", controls), q$m), cases = rep(cases, q$m), controls = rep(controls, q$m), sensitivity = q$sens[k], specificity = q$spec[k]))
   se <- lower <- upper <- NA_real_; notes <- character(0)
   if (B > 0) {
     seed <- .resolve_seed(seed, rng, need = TRUE)
@@ -406,8 +408,8 @@ S7::method(.autoplot_generic, SurvXMultiROC) <- function(object, title = .sx_aut
 #' @param design \code{"one"} curve, two \code{"independent"} samples or two \code{"paired"} tests of the same subjects.
 #' @param method \code{"obuchowski"} (binormal; default) or \code{"hanley"} (exponential; area only, not paired).
 #' @param index \code{"auc"}, \code{"pauc"} (partial area between the false positive rates \code{fpr}) or
-#'   \code{"sensitivity"} (at the false positive rate \code{fpr}; \code{auc} and \code{null} are then the binormal
-#'   sensitivities on the normal quantile scale).
+#'   \code{"sensitivity"} (at the false positive rate \code{fpr}; \code{auc} and \code{null} are then sensitivities
+#'   between 0 and 1, and the test compares their normal quantiles).
 #' @param ratio controls per case.
 #' @param alpha significance level.
 #' @param sides 1 or 2.
@@ -418,8 +420,13 @@ S7::method(.autoplot_generic, SurvXMultiROC) <- function(object, title = .sx_aut
 #' @details With the method of Obuchowski and McClish the number of cases is
 #'   \eqn{[z_\alpha \sqrt{V_0} + z_\beta \sqrt{V_1}]^2 / \delta^2}{(z_a sqrt(V0) + z_b sqrt(V1))^2 / delta^2}
 #'   (their equation 2) with the variances of their equations 4 and 5 and Table I. \code{pROC::power.roc.test} uses rounded
-#'   constants of the same formula, so the numbers differ slightly. With the method of Hanley and McNeil the variance is that
-#'   of the exponential model and the smallest number of cases that reaches the power is returned.
+#'   constants of the same formula, so the numbers differ slightly. The variance leaves
+#'   out the covariance of the two estimated parameters of the curve, as the authors propose (their sections 3.1 and 4). For areas
+#'   and for sensitivities at a false positive rate below 0.5 the numbers are therefore cautious: with 200 cases and 200 controls
+#'   the sensitivities 0.6 and 0.75 at the rate 0.1 have the power 0.76 by the formula and 0.93 in 200000 simulated trials (normal
+#'   values, curve from means and standard deviations, test of exact size), the areas 0.7 and 0.8 have 0.97 and 0.99. Above 0.5 the
+#'   formula is slightly optimistic (sensitivities 0.8 and 0.9 at the rate 0.7: 0.98 and 0.97). With the method of Hanley and
+#'   McNeil the variance is that of the exponential model and the smallest number of cases that reaches the power is returned.
 #'
 #' \strong{Interpreting the result:} the numbers hold for the assumed accuracy, ratio of standard deviations and, for
 #' paired tests, correlations; examine their effect with several values.
@@ -484,7 +491,7 @@ roc_power <- function(auc = NULL, null = 0.5, cases = NULL, power = NULL, design
 }
 
 .roc_power_index <- function(s) switch(s$index, auc = "area under the curve", pauc = paste0("partial area (false positive rates ", format(s$fpr[1L]), " to ", format(s$fpr[2L]), ")"),
-                                       sensitivity = paste0("sensitivity at false positive rate ", format(s$fpr), " (normal quantile scale)"))
+                                       sensitivity = paste0("sensitivity at false positive rate ", format(s$fpr), ", tested on the normal quantile scale"))
 .roc_power_how <- function(s) if (s$method == "hanley") "Hanley & McNeil 1982" else "Obuchowski & McClish 1997"
 .roc_power_design <- function(s) switch(s$design, one = "one ROC curve against a fixed value", independent = "two ROC curves, independent samples", paired = "two ROC curves, paired tests")
 
@@ -503,7 +510,7 @@ roc_power <- function(auc = NULL, null = 0.5, cases = NULL, power = NULL, design
 .roc_power_spec <- function(x, what) {
   s <- x@settings; r <- x@result
   sub <- paste0(.roc_power_design(s), "; ", .roc_power_index(s), "; ", .roc_power_how(s), "; ", if (s$sides == 2L) "two" else "one", "-sided alpha = ", format(s$alpha))
-  name <- switch(s$index, auc = "AUC", pauc = "Partial area", sensitivity = "Sensitivity (quantile scale)")
+  name <- switch(s$index, auc = "AUC", pauc = "Partial area", sensitivity = "Sensitivity")
   if (what %in% c("size_hr", "hr") && s$index == "auc") grid <- .sx_seq(.sx_ew("add", s$null, .sx_ew("mul", .sx_ew("sub", r$auc, s$null), 0.5)),
                                                      .sx_reduce("min", c(0.99, .sx_ew("add", s$null, .sx_ew("mul", .sx_ew("sub", r$auc, s$null), 1.5)))), 30L)
   else if (what %in% c("size_hr", "hr")) grid <- .sx_seq(.sx_ew("add", s$null, .sx_ew("mul", .sx_ew("sub", r$auc, s$null), 0.5)), r$auc, 30L)

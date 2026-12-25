@@ -14,7 +14,8 @@
 #' \code{definition = "static"} the cases are those with the event at \eqn{t} and the controls, the same for every
 #' \eqn{t}, those event-free at a fixed time \code{tau} (Cai et al. 2003), so that changes of AUC\eqn{(t)} come from the
 #' cases only. With \code{outcome} the classical ROC
-#' curve of a binary outcome is computed (DeLong, DeLong and Clarke-Pearson 1988).
+#' curve of a binary outcome is computed (DeLong, DeLong and Clarke-Pearson 1988); \code{\link{assess}(p, outcome = )} adds the
+#' Brier score, calibration and the decision curve of predicted probabilities.
 #'
 #' \strong{Use it when} the question is how well a marker or a predicted risk separates subjects with and without the
 #' event by a time (or a binary outcome), at which threshold, and whether one predictor separates better than another;
@@ -124,9 +125,11 @@
 #' @param seed,rng seed and generator of the resampling: \code{rng = "R"} (default) uses R's generator, \code{"core"} the
 #'   generator of the C++ core, which needs a whole number as \code{seed}.
 #' @param landmark one time \eqn{s}: evaluate the subjects still at risk at \eqn{s}, with \code{times} counted from it,
-#'   as in \code{\link{assess}} (\code{definition = "cumulative"} with \code{time} and \code{status}).
+#'   as in \code{\link{assess}} (\code{definition = "cumulative"}). \code{time} and \code{status} are needed for markers, predicted risks and
+#'   landmark supermodels. A model fitted with delayed entry is evaluated in this way only.
 #' @param fit,validation,folds validation of the AUC by refitting, as in \code{\link{assess}}: \code{fit} is
-#'   \code{function(data)} (or a named list of such functions) returning the fitted model, \code{validation} is
+#'   \code{function(data)} (or a named list of such functions) returning the fitted model (default: a model of this package is
+#'   refitted from its stored call), \code{validation} is
 #'   \code{"cv"} (\code{folds}-fold cross-validation, default 10) or \code{"bootstrap"} (optimism correction).
 #' @param partial two numbers between 0 and 1, the range of the specificity (or of the sensitivity, see \code{focus})
 #'   over which the partial area under each curve is computed, for example \code{c(0.9, 1)} (McClish 1989; for
@@ -367,8 +370,9 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
                       partial = NULL, focus = c("specificity", "sensitivity"), smooth = c("none", "binormal", "kernel"), adjust = 1, thresholds = NULL,
                       test = c("none", "venkatraman"), eps = 0.05) {
   .sx_check_args()
-  if (!missing(data)) data <- .sx_data(data)
+  if (!missing(data)) data <- .sx_data_frame(data)
   cl <- match.call()
+  env <- parent.frame()
   given <- c(estimator = !missing(estimator), controls = !missing(controls), se = !missing(se))
   definition <- match.arg(definition)
   incident <- definition == "incident"; static <- definition == "static"
@@ -414,11 +418,9 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
     if (!is.numeric(landmark) || length(landmark) != 1L || !is.finite(landmark) || landmark < 0) stop("landmark must be one finite, non-negative time", call. = FALSE)
     if (definition != "cumulative" || !is.null(outcome))
       stop("landmark = is the evaluation of the subjects still at risk at that time: it is used with definition = \"cumulative\" and time and status", call. = FALSE)
-    if (is.null(time) || is.null(status)) stop("with landmark = give time and status (the outcome of the whole follow-up, counted from the origin of the data)", call. = FALSE)
   }
   if (validation == "none" && (!is.null(fit) || !missing(folds))) stop("fit = and folds are used only with validation = \"cv\" or \"bootstrap\"", call. = FALSE)
   if (validation != "none") {
-    if (is.null(fit)) stop("validation = \"", validation, "\" needs fit = function(data), which fits the model to a training set and returns a model (or a list of such functions named like the sources)", call. = FALSE)
     if (definition != "cumulative" || !is.null(outcome) || !is.null(landmark) || (!is.null(estimator) && estimator != "ipcw") ||
         given[["controls"]] || !is.null(censoring))
       stop("validation by refitting is that of assess(): definition = \"cumulative\" with time and status and the default estimator, controls and censoring, without landmark =", call. = FALSE)
@@ -520,13 +522,30 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
   if (!is.numeric(cause) || length(cause) != 1L || !is.finite(cause) || cause < 1 || cause != round(cause)) stop("cause must be one of the causes 1, 2, ...", call. = FALSE)
   cause <- as.integer(cause)
   if (length(rcause) && !identical(rcause, cause)) stop("cause = ", cause, " but the risk_input objects are for cause ", rcause, call. = FALSE)
+  if (!is.null(landmark) && (is.null(time) != is.null(status) ||
+      (is.null(time) && any(vapply(models, function(i) .assess_is_landmark_model(i) || S7::S7_inherits(i, SurvXRisk), logical(1))))))
+    stop("with landmark = give time and status (the outcome of the whole follow-up, counted from the origin of the data)", call. = FALSE)
   oc <- .assess_outcome(models, time, status, data)
+  entry <- .assess_entry(models, oc$data, length(oc$time))
+  if (is.null(landmark)) .sx_refuse_entry("roc_curve", entry)
+  K_all <- max(oc$status)
+  labs <- names(sources)
+  pf <- .assess_named(predict, labs, "predict", is.function)
+  fg_others <- character(0)
+  if (!is.null(landmark) && K_all > 1L) for (i in seq_along(models)) {   # as assess(): an fg() model is of one cause
+    m <- models[[i]]
+    if (!S7::S7_inherits(m, FineGrayFit) || S7::S7_inherits(m, LandmarkSuperFit) || !is.null(pf[[labs[!marker][i]]])) next
+    attr(models[[i]], "sx_causes") <- .sx_fg_all_causes(m, K_all, list(function() eval(m@model_call$data, env), function() data), env, labs[!marker][i])
+    fg_others <- c(fg_others, labs[!marker][i])
+  }
   time <- oc$time; status <- oc$status; d <- oc$data; n <- length(time)
   des <- .assess_design(weights, cluster, d, n, "roc_curve")
   keep <- NULL; n_all <- n
   if (!is.null(landmark)) {
     # subjects event-free and under observation at the landmark; time counted from it (van Houwelingen 2007, sec. 2)
-    keep <- which(.sx_cmp("gt", time, landmark))
+    at_risk <- .sx_cmp("gt", time, landmark)
+    if (length(entry)) at_risk <- at_risk & .sx_cmp("le", entry, landmark)
+    keep <- which(at_risk)
     if (length(keep) < 20L) stop("landmark = ", format(landmark), ": only ", length(keep), " of ", n, " subjects are still at risk at that time (at least 20 are needed)", call. = FALSE)
     time <- .sx_ew("sub", time[keep], landmark); status <- status[keep]
     if (!is.null(d)) d <- d[keep, , drop = FALSE]
@@ -548,18 +567,18 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
   }
   if (!is.numeric(times) || any(!is.finite(times)) || any(times <= 0)) stop("times must be positive numbers", call. = FALSE)
   times <- sort(unique(as.double(times))); nt <- length(times)
-  notes <- if (is.null(landmark)) character(0) else paste0("landmark ", format(landmark), ": ", n, " of ", n_all, " subjects are event-free and under observation at that time; ",
-                                                          "times are counted from the landmark and the predictors are those of the window after it")
+  notes <- c(.roc_left_note(oc), if (!is.null(landmark)) paste0("landmark ", format(landmark), ": ", n, " of ", n_all, " subjects are event-free and under observation at that time; ",
+                                                          "times are counted from the landmark and the predictors are those of the window after it"),
+             if (length(fg_others)) paste0(paste(fg_others, collapse = ", "), ": the risk after the landmark needs every cause; the other causes were fitted by fg() ",
+                                           "with the same formula on the data of the model and the incidences made coherent (cif_coherent(); an extension)"))
   tmax <- .sx_reduce("max", time)
   beyond <- .sx_cmp("gt", times, tmax)
   if (any(beyond)) {
     msg <- paste0("UNRELIABLE VALUES at time ", paste(format(times[beyond]), collapse = ", "), ": it is beyond the last observed time (", format(tmax),
                   "), where no subject is under observation")
-    notes <- msg
+    notes <- c(notes, msg)
     warning("roc_curve(): ", msg, call. = FALSE)
   }
-  labs <- names(sources)
-  pf <- .assess_named(predict, labs, "predict", is.function)
   values <- lapply(seq_along(sources), function(k) {
     if (marker[k]) {
       v <- sources[[k]]
@@ -568,7 +587,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
       if (any(!is.finite(v))) stop(labs[k], ": the marker has missing or infinite values; remove those subjects from the data", call. = FALSE)
       return(matrix(as.double(v), n, nt))
     }
-    r <- .assess_risk(models[[match(labs[k], labs[!marker])]], d, times, cause, n, labs[k], pf[[labs[k]]], landmark, keep, n_all)
+    r <- .assess_risk(models[[match(labs[k], labs[!marker])]], d, times, cause, n, labs[k], pf[[labs[k]]], landmark, keep, n_all, K_all)
     if (!is.null(attr(r, "note"))) notes <<- c(notes, attr(r, "note"))
     attr(r, "note") <- NULL
     r
@@ -594,20 +613,21 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
   auc <- .roc_auc_table(res$auc, res$cov, labs, times, level)
   if (anyNA(auc$table$auc)) notes <- c(notes, paste0("no curve where there is no case or no control at a time: ",
                                                      paste(unique(paste0(auc$table$source, " at ", format(auc$table$time))[is.na(auc$table$auc)]), collapse = ", ")))
-  events <- vapply(times, function(t) .sx_reduce("sum", .sx_ew("and", .sx_ew("eq", status, cause), .sx_ew("le", time, t))), numeric(1))
+  events <- .assess_events(time, status, cause, times, des$w)
   if (any(events < 5)) notes <- c(notes, paste0("fewer than 5 subjects have the cause by time ", paste(format(times[events < 5]), collapse = ", "), ": the estimates at those times are unstable"))
   if (competing) notes <- c(notes, paste0("competing events present: controls are ", if (controls == "all") "all subjects who are not cases (competing events included)" else "the subjects without any event by the time", " (Blanche et al. 2013)"))
   cuts <- .roc_cutoffs(curves, cutoff, target, NULL, cost)
   out <- SurvXROC(model_call = cl, settings = .sx_settings(), kind = "survival", auct = NULL, concordance = NULL, curves = curves, auc = auc$table, compare = auc$compare, cutoffs = cuts, labels = labs,
                   times = times, cause = cause, n = as.integer(n), events = events, estimator = estimator, controls = controls,
-                  span = span, level = level, censoring = info, notes = unique(notes), interval = opt$interval, B = 0L, band = NULL, validation = NULL, partial = NULL)
+                  span = span, level = level, censoring = info, notes = as.character(unique(notes)), interval = opt$interval, B = 0L, band = NULL, validation = NULL, partial = NULL)
   if (!is.null(opt$partial)) out <- .roc_partial_add(out, opt)
   if (!is.null(opt$val)) {
     # the AUC of assess(validation = ): refitting by the function(data) of fit =
     if (is.null(d)) stop("validation by refitting needs data (data = ): the training sets are rows of it", call. = FALSE)
-    v <- .assess_validate(.assess_fit_list(opt$val$fit, labs), labs, values, d, time, status, times, cause, pf, opt$val$method, opt$val$folds, opt$val$B,
+    fits <- if (is.null(opt$val$fit)) .assess_refit_list(sources, labs, values, d, times, cause, pf, env) else .assess_fit_list(opt$val$fit, labs)
+    if (all(vapply(fits, is.null, logical(1)))) stop("validation = \"", opt$val$method, "\" needs fit = function(data), which fits the model to a training set and returns a model (or a list of such functions named like the sources)", call. = FALSE)
+    v <- .assess_validate(fits, labs, values, d, time, status, times, cause, pf, opt$val$method, opt$val$folds, opt$val$B,
                           opt$val$seed, 10L, level, cluster, des$w, des$cl)
-    if (is.null(v$table)) stop("fit = gives no function for any source of x: nothing is validated", call. = FALSE)
     tab <- v$table
     if (!is.null(opt$partial)) out@notes <- c(out@notes, "validation refers to the AUC only, not to the partial area")
     out@validation <- .df(c(list(source = tab$source, time = tab$time, auc = tab$auc, auc_validated = tab$auc_validated),
@@ -647,10 +667,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
   if (!any(status == cause)) stop("no subject has the cause ", cause, " in the data", call. = FALSE)
   competing <- any(status > 0L & status != cause)
   des <- .assess_design(weights, NULL, d, n, "roc_curve")
-  if (is.character(entry) && length(entry) == 1L) {
-    if (is.null(d) || !entry %in% names(d)) stop("'", entry, "' is not a column of data", call. = FALSE)
-    entry <- d[[entry]]
-  }
+  entry <- .sx_column(entry, d, "entry")
   if (is.null(entry) && length(models)) entry <- .roc_model_entry(models[[1L]], d)
   if (!is.null(entry)) {
     if (!is.numeric(entry) || length(entry) != n || any(!is.finite(entry)) || any(entry < 0) || any(entry >= time))
@@ -671,6 +688,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
     notes <- c(notes, msg)
     warning("roc_curve(): ", msg, call. = FALSE)
   }
+  notes <- c(.roc_left_note(oc), notes)
   labs <- names(sources)
   values <- .roc_values(sources, models, d, cause, n, "incident")
   if (!all(marker)) notes <- c(notes, "the marker of a model is its linear predictor")
@@ -684,22 +702,26 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
   auc <- .roc_auc_table(res$auc, rep(NaN, M * M * nt), labs, times, level)
   if (anyNA(auc$table$auc)) notes <- c(notes, paste0("no curve where the risk set has no case or no control set, or the coefficient cannot be estimated: ",
                                                      paste(unique(paste0(auc$table$source, " at ", format(auc$table$time))[is.na(auc$table$auc)]), collapse = ", ")))
+  if (!competing && anyNA(res$conc)) notes <- c(notes, paste0("no concordance index: no event time up to tau = ", format(tau), " has a weight"))
   if (anyNA(res$eauc)) notes <- c(notes, "AUC(t) is missing at some event times; the concordance index uses the other times")
   ne <- length(res$etime)
   auct <- .df(list(source = rep(labs, each = ne), time = rep(res$etime, M), auc = res$eauc, coef = res$egamma))
   conc <- if (!competing) .df(list(source = labs, tau = rep(tau, M), concordance = res$conc))
-  events <- vapply(times, function(t) .sx_reduce("sum", .sx_ew("and", .sx_ew("eq", status, cause), .sx_ew("le", time, t))), numeric(1))
+  events <- .assess_events(time, status, cause, times, des$w)
   out <- SurvXROC(model_call = cl, settings = .sx_settings(), kind = "incident", auct = auct, concordance = conc, coefficients = NULL, baseline = NULL, curves = curves, auc = auc$table, compare = auc$compare,
                   cutoffs = .roc_cutoffs(curves, opt$cutoff, opt$target, NA_real_, opt$cost), labels = labs, times = times, cause = cause, n = as.integer(n),
                   events = events, estimator = estimator, controls = "all", span = span, level = level, censoring = NULL, notes = unique(notes),
                   interval = opt$interval, B = 0L, band = NULL, validation = NULL, partial = NULL)
   if (!is.null(opt$partial)) out <- .roc_partial_add(out, opt)
   refit <- function(rr) .roc_id(entry[rr], time[rr], status[rr], cause, unlist(lapply(values, `[`, rr), use.names = FALSE), M, des$w[rr],
-                                match(estimator, c("cox", "schoenfeld", "local")) - 1L, if (is.null(span)) 0 else span, tau, times)
+                                match(estimator, c("cox", "schoenfeld", "local")) - 1L, if (is.null(span)) 0 else span, tau, times, all_times = FALSE)
   .roc_bootstrap(out, refit, n, NULL, opt, NA_real_)
 }
 
 # the fitted models among the sources, for a definition that needs one value of the marker per subject
+.roc_left_note <- function(oc) if (length(oc$left_out) && oc$left_out > 0L)
+  paste0(oc$left_out, " subject", if (oc$left_out > 1L) "s", " with a missing value in a variable of the models left out")
+
 .roc_marker_models <- function(sources, definition) {
   models <- sources[!vapply(sources, is.numeric, logical(1))]
   if (any(vapply(models, function(i) S7::S7_inherits(i, SurvXRisk), logical(1))))
@@ -765,9 +787,10 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
     .df(list(source = rep(labs[s], length(thr)), threshold = thr, h = r$base[(s - 1L) * n + seq_along(thr)]))
   }))
   notes <- if (opt$interval != "bootstrap") "no standard error or confidence interval is computed for definition = \"static\"; interval = \"bootstrap\" gives them" else character(0)
+  notes <- c(.roc_left_note(oc), notes)
   if (!all(vapply(sources, is.numeric, logical(1)))) notes <- c(notes, "the marker of a model is its linear predictor")
   if (!is.null(w)) notes <- c(notes, "case weights: every count is a sum of weights (an extension of the cited estimator)")
-  events <- vapply(times, function(t) .sx_reduce("sum", .sx_ew("and", .sx_ew("eq", status, 1L), .sx_ew("le", time, t))), numeric(1))
+  events <- .assess_events(time, status, 1L, times, des$w)
   out <- SurvXROC(model_call = cl, settings = .sx_settings(), kind = "static", auct = auct, concordance = NULL, coefficients = coefficients, baseline = baseline, curves = curves,
                   auc = auc$table, compare = auc$compare, cutoffs = .roc_cutoffs(curves, opt$cutoff, opt$target, NA_real_, opt$cost), labels = labs, times = times,
                   cause = 1L, n = as.integer(n), events = events, estimator = "regression", controls = "static", span = NULL, level = level,
@@ -775,7 +798,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
                   interval = opt$interval, B = 0L, band = NULL, validation = NULL, partial = NULL)
   if (!is.null(opt$partial)) out <- .roc_partial_add(out, opt)
   refit <- function(rr) {
-    b <- .roc_static_core(time[rr], status[rr], unlist(lapply(values, `[`, rr), use.names = FALSE), M, w[rr], link, basis, degree, rho, trim, tau, times)
+    b <- .roc_static_core(time[rr], status[rr], unlist(lapply(values, `[`, rr), use.names = FALSE), M, w[rr], link, basis, degree, rho, trim, tau, times, all_times = FALSE)
     .sx_rc(b$rc, "incident/static ROC curve")
     b$sens[is.nan(b$sens)] <- NA_real_; b$spec[is.nan(b$spec)] <- NA_real_; b$auc[is.nan(b$auc)] <- NA_real_
     b$ppv <- b$npv <- rep(NA_real_, length(b$sens)); b$n <- length(rr)
@@ -784,22 +807,19 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
   .roc_bootstrap(out, refit, n, NULL, opt, NA_real_)
 }
 
-.roc_static_core <- function(time, status, values, M, w, link, basis, degree, rho, trim, tau, times) {
+.roc_static_core <- function(time, status, values, M, w, link, basis, degree, rho, trim, tau, times, all_times = TRUE) {
   n <- length(time); nt <- length(times); len <- M * nt * (n + 1L)
   .C("SX_roc_static", as.integer(n), as.double(time), as.integer(status), as.integer(M), as.double(values),
      as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w), match(link, c("probit", "logit")) - 1L,
      match(basis, c("log", "linear")) - 1L, degree, as.double(rho), as.double(trim), as.double(tau), as.integer(nt), as.double(times),
-     m = integer(M * nt), thr = double(len), sens = double(len), spec = double(len), auc = double(M * nt), ne = integer(1), etime = double(n),
+     m = integer(M * nt), thr = double(len), sens = double(len), spec = double(len), auc = double(M * nt), ne = if (all_times) 0L else -1L, etime = double(n),
      eauc = double(M * n), coef = double(M * degree), base = double(M * n), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
 }
 
 # the linear predictor of a model (NULL: it has none that is usable as a marker); cause-specific Cox models of csc() keep one
 # coefficient vector per cause
 .roc_score <- function(inp, d, cause, n) {
-  if (!S7::S7_inherits(inp, CSCFit) || is.null(d) || cause > inp@K) return(.assess_score(inp, NULL, d, cause, n)$score)
-  lp <- .sx_linpred(.sx_newX(inp, d), inp@models[[cause]]$coefficients, .sx_newoffset(inp, d))
-  if (.csc_has_offset(inp)) { o <- .csc_offset(inp, cause, d); if (!is.null(o)) lp <- .sx_ew("add", lp, o) }
-  as.double(lp)
+  .assess_score(inp, NULL, d, cause, n)$score
 }
 
 # entry times of a model fitted with delayed entry (NULL: none)
@@ -809,13 +829,13 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
            error = function(e) NULL)
 }
 
-.roc_id <- function(entry, time, status, cause, values, M, cw, method, span, tau, times) {
+.roc_id <- function(entry, time, status, cause, values, M, cw, method, span, tau, times, all_times = TRUE) {
   n <- length(time); nt <- length(times); len <- M * nt * (n + 1L)
   r <- .C("SX_roc_id", as.integer(n), as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry), as.double(time),
           as.integer(status), as.integer(cause), as.integer(M), as.double(values), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw),
           as.integer(method), as.double(span), as.double(tau), as.integer(nt), as.double(times),
           m = integer(M * nt), thr = double(len), sens = double(len), spec = double(len), auc = double(M * nt), gamma = double(M * nt),
-          ne = integer(1), etime = double(n), eauc = double(M * n), egamma = double(M * n), conc = double(M), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+          ne = if (all_times) 0L else -1L, etime = double(n), eauc = double(M * n), egamma = double(M * n), conc = double(M), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   if (r$rc == -4L) stop("the Cox model of the marker cannot be fitted (no variation of the marker at the event times, or no convergence)", call. = FALSE)
   if (r$rc == -2L && method > 0L) stop("span is too small for the number of event times of the cause", call. = FALSE)
   .sx_rc(r$rc, "incident/dynamic ROC curve")
@@ -835,7 +855,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
 .roc_cutoff_args <- function(cutoff, target, cost, cost_given) {
   if (is.null(cutoff)) cutoff <- character(0)
   known <- c(names(.roc_criteria), .roc_model_criteria)
-  if (length(cutoff) && (!is.character(cutoff) || !all(cutoff %in% known)))
+  if (!is.character(cutoff) || !all(cutoff %in% known))
     stop("cutoff must be NULL or any of ", paste0("\"", known, "\"", collapse = ", "), call. = FALSE)
   need <- any(cutoff %in% c("sens", "spec", "ppv", "npv"))
   if (need && (!is.numeric(target) || length(target) != 1L || !is.finite(target) || target < 0 || target > 1))
@@ -855,7 +875,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
 # x as a named list of sources: numeric markers, or objects for .assess_inputs()
 .roc_sources <- function(x, data) {
   column <- function(v) {
-    if (is.null(data) || !all(v %in% names(data))) stop("'", paste(v[!v %in% names(data)], collapse = "', '"), "' is not a column of data", call. = FALSE)
+    if (is.null(data) || !all(v %in% names(data))) stop("x = '", paste(v[!v %in% names(data)], collapse = "', '"), "' is not a column of data", if (is.null(data)) " (no data was given)" else "", call. = FALSE)
     v
   }
   if (is.character(x)) { x <- stats::setNames(lapply(column(x), function(v) data[[v]]), x) }
@@ -1182,14 +1202,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
 }
 
 .roc_binary <- function(cl, sources, outcome, data, weights, cluster, level, opt) {
-  if (is.character(outcome) && length(outcome) == 1L) {
-    if (is.null(data) || !outcome %in% names(data)) stop("'", outcome, "' is not a column of data", call. = FALSE)
-    outcome <- data[[outcome]]
-  }
-  if (anyNA(outcome)) stop("outcome has missing values", call. = FALSE)
-  if (is.factor(outcome) && nlevels(outcome) == 2L) y <- as.integer(outcome) - 1L
-  else if ((is.logical(outcome) || is.numeric(outcome)) && all(outcome %in% c(0, 1))) y <- as.integer(outcome)
-  else stop("outcome must be binary: 0/1, logical or a factor with two levels (the second level is the case)", call. = FALSE)
+  y <- .sx_binary_outcome(outcome, data)$y
   n <- length(y); labs <- names(sources); M <- length(sources)
   for (k in seq_len(M)) {
     if (length(sources[[k]]) != n) stop(labs[k], ": the marker has ", length(sources[[k]]), " values but the outcome has ", n, call. = FALSE)
@@ -1459,7 +1472,7 @@ SurvXROC <- S7::new_class("SurvXROC", package = "SurvX",
   if (!is.null(x@validation)) {
     v <- x@validation
     d <- data.frame(source = v$source, time = format(v$time), apparent = .num(v$auc, 3L), validated = .num(v$auc_validated, 3L), stringsAsFactors = FALSE)
-    out <- c(out, "Validated AUC (the model refitted by fit =)", .table_lines(d), "")
+    out <- c(out, "Validated AUC (the model refitted)", .table_lines(d), "")
   }
   if (!is.null(x@concordance)) {
     k <- x@concordance
@@ -1487,7 +1500,7 @@ SurvXROC <- S7::new_class("SurvXROC", package = "SurvX",
     if (!is.null(k$sensitivity_lower)) {
       g <- function(v) ifelse(is.na(v), "-", formatC(v, format = "g", digits = 4L))
       d <- d[, intersect(c("source", "time", "criterion"), names(d)), drop = FALSE]
-      if (scaled && !is.null(k$threshold_lower)) d$threshold <- ifelse(is.na(k$threshold_lower), format(signif(k$threshold, 4L), trim = TRUE), paste0("(", g(k$threshold_lower), ", ", g(k$threshold_upper), ")"))
+      if (scaled && !is.null(k$threshold_lower)) d$threshold <- ifelse(is.na(k$threshold_lower), format(signif(k$threshold, 4L), trim = TRUE), paste0("(", trimws(g(k$threshold_lower)), ", ", trimws(g(k$threshold_upper)), ")"))
       else if (scaled) d$threshold <- g(k$threshold)
       d$sens <- .ci_text(k$sensitivity_lower, k$sensitivity_upper, 3L); d$spec <- .ci_text(k$specificity_lower, k$specificity_upper, 3L)
       how <- if (is.null(k$threshold_lower)) " confidence rectangles at the thresholds (Zou et al. 1997)"
@@ -1520,8 +1533,7 @@ S7::method(as.data.frame, SurvXROC) <- function(x, row.names = NULL, optional = 
   a <- object@auc
   m <- cbind(a$lower, a$upper)
   dimnames(m) <- list(if (object@kind == "binary") a$source else paste0(a$source, " (time ", format(a$time, trim = TRUE), ")"), c("lower", "upper"))
-  if (!missing(parm)) m <- m[parm, , drop = FALSE]
-  m
+  if (missing(parm)) m else .sx_parm_rows(m, parm, "row")
 }
 
 .roc_col <- c("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9")

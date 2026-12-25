@@ -1,23 +1,29 @@
 # Coherent cumulative incidences (ADR-036): layout and calls of the core (sc_fg_baseline_influence, sc_cif_grid,
 # sc_cif_project, sc_cif_coherent); no numerical computation in R.
 
-# the influence of the case weights of an fg() fit on its baseline and coefficients, from the settings stored in the fit
-.fg_influence <- function(fit, threads = 1L) {
+# the data arguments of the core for an fg() fit, from the settings stored in the fit
+.fg_core_args <- function(fit) {
   n <- length(fit@time); p <- ncol(fit@X)
   cl <- if (is.null(fit@cluster)) NULL else match(fit@cluster, unique(fit@cluster)) - 1L
   nc <- if (is.null(cl)) n else length(unique(cl))
   ew <- fit@entry_weights %||% "zhang"
   opt <- function(x, mode) if (is.null(x)) vector(mode, 1L) else { storage.mode(x) <- mode; x }
   pc <- if (is.null(fit@cens_z)) 0L else ncol(fit@cens_z); pt <- if (is.null(fit@trunc_z)) 0L else ncol(fit@trunc_z)
-  call <- function(query, m) .C("SX_fg_baseline_influence", as.integer(n), as.integer(p), as.integer(!is.null(fit@entry)),
+  list(n_cl = nc, args = list(as.integer(n), as.integer(p), as.integer(!is.null(fit@entry)),
     opt(fit@entry, "double"), as.double(fit@time), as.integer(fit@status), as.integer(fit@cause), .rm(fit@X),
     as.integer(!is.null(fit@weights)), opt(fit@weights, "double"), as.integer(!is.null(fit@offset)), opt(fit@offset, "double"),
     as.integer(!is.null(fit@strata)), opt(fit@strata, "integer"), as.integer(!is.null(fit@cens_group)), opt(fit@cens_group, "integer"),
     as.integer(pc > 0L), as.integer(pc), if (pc) .rm(fit@cens_z) else double(1), as.integer(pt), if (pt) .rm(fit@trunc_z) else double(1),
     as.integer(ew == "geskus"), as.integer(!is.null(cl)), opt(cl, "integer"), as.integer(if (is.null(cl)) 0L else nc),
-    100L, 1e-10, as.integer(query), m = as.integer(m), beta = double(p), zref = double(p), time = double(max(m, 1L)),
+    100L, 1e-10))
+}
+
+# the influence of the case weights of an fg() fit on its baseline and coefficients
+.fg_influence <- function(fit, threads = 1L) {
+  a <- .fg_core_args(fit); nc <- a$n_cl; p <- ncol(fit@X)
+  call <- function(query, m) do.call(.C, c(list("SX_fg_baseline_influence"), a$args, list(as.integer(query), m = as.integer(m), beta = double(p), zref = double(p), time = double(max(m, 1L)),
     stratum = integer(max(m, 1L)), cumhaz = double(max(m, 1L)), infl_beta = double(if (query) 1L else nc * p),
-    infl_cumhaz = double(if (query) 1L else nc * m), rc = integer(1), threads = as.integer(threads), NAOK = TRUE, PACKAGE = "SurvX")
+    infl_cumhaz = double(if (query) 1L else nc * m), rc = integer(1), threads = as.integer(threads), NAOK = TRUE, PACKAGE = "SurvX")))
   r <- call(1L, 0L); .sx_rc(r$rc, "influence of the Fine-Gray baseline")
   r <- call(0L, r$m); .sx_rc(r$rc, "influence of the Fine-Gray baseline")
   list(n_cl = nc, m = r$m, p = p, time = r$time, stratum = r$stratum, cumhaz = r$cumhaz, infl_cumhaz = r$infl_cumhaz,
@@ -63,8 +69,13 @@
   .check_threads(threads)
   if (!is.numeric(level) || length(level) != 1L || !isTRUE(level > 0 && level < 1)) stop("level must be a number between 0 and 1", call. = FALSE)
   nd <- if (is.null(newdata)) stop("se = TRUE needs newdata", call. = FALSE) else newdata
-  r <- .coherent_fg_call(list(object), nd, times, max(c(times, 1)), 0L, 0L, -1, level, threads)
-  nr <- nrow(cif); nt <- ncol(cif)
+  X <- .sx_newX(object, nd); nr <- nrow(cif); nt <- ncol(cif)
+  if (anyNA(X)) stop("newdata has missing values in the covariates of a model", call. = FALSE)
+  off <- .sx_newoffset(object, nd); s <- .sx_newstrata(object, nd)
+  r <- do.call(.C, c(list("SX_fg_cif_se"), .fg_core_args(object)$args, list(as.integer(nr), .rm(X), as.integer(!is.null(off)),
+    as.double(off %||% 0), as.integer(!is.null(s)), as.integer(s %||% 0L), as.integer(nt), as.double(times), F = double(nr * nt),
+    se = double(nr * nt), rc = integer(1), threads = as.integer(threads), NAOK = TRUE, PACKAGE = "SurvX")))
+  .sx_rc(r$rc, "standard errors of the incidences")
   se <- .matrix_rm(r$se, nr, nt, dimnames(cif))
   lim <- .cif_limits(cif, se, level)
   list(cif = cif, se = se, lower = matrix(lim$lower, nr, nt, dimnames = dimnames(cif)),
@@ -101,6 +112,7 @@ SurvXCoherentCIF <- S7::new_class("SurvXCoherentCIF", package = "SurvX",
 
 # the causes one argument of cif_coherent() provides: list(fit, cause, label)
 .coherent_parts <- function(fit, name) {
+  .sx_no_supermodel(fit, "cif_coherent()")
   num <- if (nzchar(name)) suppressWarnings(as.integer(name)) else NA_integer_
   if (nzchar(name) && !is.na(num) && as.character(num) != name) num <- NA_integer_
   one <- function(k, label) list(fit = fit, cause = as.integer(k), label = label)
@@ -173,7 +185,7 @@ SurvXCoherentCIF <- S7::new_class("SurvXCoherentCIF", package = "SurvX",
 #'   from R's generator.
 #' @param rng \code{"R"} (default) draws with R's generator; \code{"core"} uses the generator of the core
 #'   with the given seed and leaves R's generator untouched.
-#' @param threads number of threads of the computations of the intervals; the results do not depend on it.
+#' @param threads number of threads (at most 1024) of the computations of the intervals; the results do not depend on it.
 #'   With many subjects (thousands) several threads shorten the run.
 #' @details
 #' For every subject the coherent curves are \eqn{G_k(t) = \min\{F_k(t), c_k\}}{G_k(t) = min(F_k(t), c_k)}
@@ -436,7 +448,7 @@ S7::method(plot, SurvXCoherentCIF) <- function(x, subject = 1L, conf.int = TRUE,
   .sx_canvas(list(...), range(c(0, tt)), c(0, ymax), type = "n", xlab = "", ylab = "", las = 1)
   .sx_mtext(p$lb$xlab, side = 1, line = 2.3); .sx_mtext(p$lb$ylab, side = 2, line = 3.2)
   .sx_title(p$lb$title, line = 1.9); .sx_mtext(p$lb$sub, side = 3, line = 0.5, cex = 0.85)
-  .sx_mtext(p$caption, side = 1, line = 4.6, cex = 0.72)
+  .sx_mtext(p$caption, side = 1, line = 3.8, adj = 0, cex = 0.72, col = "grey25")      # the legend is anchored at the foot of the figure, the caption stands above it
   if (reference) graphics::abline(h = 1, col = "grey60", lty = 3)
   for (k in seq_len(K)) {
     d <- p$d[p$d$cause == x@causes[k], ]
@@ -463,6 +475,7 @@ S7::method(autoplot, SurvXCoherentCIF) <- function(object, subject = 1L, conf.in
                                                    reference = TRUE, legend = TRUE, title = .sx_auto, subtitle = .sx_auto,
                                                    xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, col = NULL,
                                                    lty = c(1, 2, 3), lwd = 0.9, ...) {
+  .sx_check_args()
   if (!requireNamespace("ggplot2", quietly = TRUE)) stop("autoplot() needs the ggplot2 package", call. = FALSE)
   p <- .coherent_plot_data(object, subject, title, subtitle, xlab, ylab, caption)
   x <- object; K <- length(x@causes); tt <- x@times; nt <- length(tt)

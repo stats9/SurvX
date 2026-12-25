@@ -1,0 +1,86 @@
+---
+title: "18. How was the package validated?"
+order: 18
+---
+
+## The question
+
+Can the numbers be trusted? A statistical package earns trust by agreeing with independent implementations, by being right where the truth is known, and by
+explaining every difference.
+
+```{python}
+import numpy as np
+import pandas as pd
+import survx
+
+pd.set_option("display.width", 110, "display.max_columns", None, "display.max_rows", 200, "display.max_colwidth", 60)
+```
+
+## Three independent checks
+
+1. **Against other Python packages** (below): lifelines, scikit-survival, statsmodels, scikit-learn, comprisk, pycmprsk and others.
+2. **Against the R package SurvX**, which uses the same C++ library and was itself compared with survival, cmprsk, riskRegression, flexsurv, timeROC and other
+   packages. The stored results of R are part of the test suite of the Python package.
+3. **Against a known truth:** simulation studies with 1000 data sets or more (bias, coverage of the intervals, error rate of the tests).
+
+## Agreement with other Python packages
+
+`difference` is the largest absolute difference over all sizes and quantities (estimates, standard errors, statistics). The times are for the largest data set, the
+smallest of repeated runs on one desktop computer.
+
+```{python}
+#| echo: false
+p = pd.read_csv("../precomputed/python_packages.csv")
+same = p[p["same_method"]].drop(columns=["same_method", "reason"])
+same["difference"] = same["difference"].map("{:.0e}".format)
+print(same.to_string(index=False))
+```
+
+## Where the results differ, and why
+
+A difference is not accepted without a reason that was shown by a calculation of its own.
+
+```{python}
+#| echo: false
+from IPython.display import Markdown
+other = p[~p["same_method"]]
+Markdown("| task | package | difference | reason |\n|---|---|---|---|\n" +
+         "\n".join(f"| {a} | {b} | {c:.0e} | {r} |" for a, b, c, r in other[["task", "package", "difference", "reason"]].itertuples(index=False)))
+```
+
+## A check you can run
+
+```{python}
+from lifelines import CoxPHFitter
+d = pd.read_csv("../data/lung.csv")[["time", "status", "age", "sex"]]
+d["status"] -= 1
+ours = np.asarray(survx.cox("Event(time, status) ~ age + sex", d).coef())
+print(np.abs(ours - CoxPHFitter().fit(d, "time", "status").params_.to_numpy()).max())
+```
+
+An estimate can also be judged without another package, against the truth of simulated data (document 11):
+
+```{python}
+law = {"baseline": "weibull", "rate": 0.1, "shape": 1.3, "formula": "~ x", "coef": 0.5}
+big = survx.sim_surv(n=100_000, covariates={"x": survx.sim_normal()}, causes=law, censoring=survx.cens_uniform(1, 10), rng=1, truth=False)
+fit = survx.cox("Event(time, status) ~ x", big.to_frame())
+print(fit.to_frame()[["term", "estimate", "se"]], "\ntruth: 0.5")
+```
+
+## What is not validated by another package
+
+The direct parametric models of the cumulative incidence (`directcif()`) and the coherent incidences (`cif_coherent()`) have no counterpart in Python. Their
+likelihoods, derivatives and variances were compared with independent code and numerical differentiation, and their intervals by simulation.
+
+## References
+
+Davidson-Pilon C (2019). lifelines: survival analysis in Python. *Journal of Open Source Software* 4(40):1317.
+
+Morris TP, White IR, Crowther MJ (2019). Using simulation studies to evaluate statistical methods. *Statistics in Medicine* 38:2074-2102.
+
+Pölsterl S (2020). scikit-survival: a library for time-to-event analysis built on top of scikit-learn. *Journal of Machine Learning Research*
+21(212):1-6.
+
+```{python}
+survx.show_versions();
+```

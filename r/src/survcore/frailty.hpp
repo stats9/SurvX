@@ -33,11 +33,16 @@ struct FrailtyG {
   double G = 0, GL = 0, GLL = 0, Gp = 0, Gpp = 0, GLp = 0;
 };
 
-// g(x) = log(1 + x)/x^2 - 1/(x (1 + x)) and its derivative, by series near 0
+// g(x) = log(1 + x)/x^2 - 1/(x (1 + x)) and its derivative; below 0.05, where the closed forms lose digits by cancellation,
+// by the series sum_k (-x)^k (k + 1)/(k + 2) (the difference of the series of log(1 + x) and of 1/(1 + x))
 inline void frailty_gfun(double x, double& g, double& dg) {
-  if (x < 1e-3) {
-    g = 0.5 - 2.0 * x / 3.0 + 0.75 * x * x - 0.8 * x * x * x;
-    dg = -2.0 / 3.0 + 1.5 * x - 2.4 * x * x;
+  if (x < 0.05) {
+    g = 0.0; dg = 0.0;
+    for (int k = 15; k >= 0; --k) {
+      const double c = (k % 2 ? -1.0 : 1.0) * (k + 1.0) / (k + 2.0);
+      g = g * x + c;
+      if (k > 0) dg = dg * x + k * c;
+    }
   } else {
     const double l = std::log1p(x);
     g = l / (x * x) - 1.0 / (x * (1.0 + x));
@@ -45,33 +50,39 @@ inline void frailty_gfun(double x, double& g, double& dg) {
   }
 }
 
-// digamma and trigamma (recurrence to x >= 10, then the asymptotic series; Abramowitz & Stegun 6.3.18 and 6.4.12;
-// NIST DLMF, eqs. 5.11.2 and 5.15.8)
-inline double sx_digamma(double x) {
-  double r = 0.0;
-  while (x < 10.0) { r -= 1.0 / x; x += 1.0; }
-  const double f = 1.0 / (x * x);
-  return r + std::log(x) - 0.5 / x - f * (1.0 / 12.0 - f * (1.0 / 120.0 - f * (1.0 / 252.0 - f * (1.0 / 240.0 - f * (1.0 / 132.0)))));
-}
-inline double sx_trigamma(double x) {
-  double r = 0.0;
-  while (x < 10.0) { r += 1.0 / (x * x); x += 1.0; }
-  const double f = 1.0 / (x * x);
-  return r + 1.0 / x + 0.5 * f + (1.0 / x) * f * (1.0 / 6.0 - f * (1.0 / 30.0 - f * (1.0 / 42.0 - f * (1.0 / 30.0 - f * (5.0 / 66.0)))));
-}
-
 // D is the (weighted) number of events of the cluster. For a whole number the products are summed; for another value (a case weight that is
 // not a whole number: extension, project rule 10(c)) the same expressions are written with the gamma function,
 // prod_{m<D} (1 + m theta) = theta^D Gamma(1/theta + D) / Gamma(1/theta), and its derivatives with digamma and trigamma.
+// Near theta = 0 these are small differences of large numbers. There, with k = floor(D) and f = D - k, the product is
+// prod_{m<k} {1 + (f + m) theta} times theta^f Gamma(1/theta + f) / Gamma(1/theta), and the logarithm of the last factor is
+// sum_n (-1)^(n+1) {B_{n+1}(f) - B_{n+1}} theta^n / {n (n + 1)}, B the Bernoulli polynomials and numbers (NIST DLMF, eqs. 5.11.8, 24.2.5).
+inline void frailty_gamma_ratio(double f, double theta, double& s0, double& s1, double& s2) {   // adds log, d/dtheta and -d2/dtheta2
+  static const double B[15] = {1.0, -0.5, 1.0 / 6.0, 0.0, -1.0 / 30.0, 0.0, 1.0 / 42.0, 0.0, -1.0 / 30.0, 0.0, 5.0 / 66.0, 0.0, -691.0 / 2730.0, 0.0, 7.0 / 6.0};
+  double pw = 1.0;                                          // theta^(n - 1)
+  for (int n = 1; n <= 13; ++n) {
+    double diff = 0.0, binom = 1.0;                         // sum_{j <= n} C(n + 1, j) B_j f^(n + 1 - j), by Horner's rule
+    for (int j = 0; j <= n; ++j) { diff = (diff + binom * B[j]) * f; binom *= (n + 1.0 - j) / (j + 1.0); }
+    const double c = (n % 2 ? 1.0 : -1.0) * diff / (n * (n + 1.0));
+    s0 += c * pw * theta;
+    s1 += c * n * pw;
+    if (n > 1) s2 -= c * n * (n - 1.0) * pw / theta;
+    pw *= theta;
+  }
+}
+
 inline FrailtyG frailty_G(double Lambda, double D, double theta) {
   FrailtyG r;
   const double x = theta * Lambda, opx = 1.0 + x;
   double s1 = 0, s2 = 0, s0 = 0;
   if (D == std::floor(D) && D < 1e6) {
-    for (int m = 1; m < static_cast<int>(D); ++m) { const double a = 1.0 + m * theta; s0 += std::log(a); s1 += m / a; s2 += m * m / (a * a); }
+    for (int m = 1; m < static_cast<int>(D); ++m) { const double a = 1.0 + m * theta; s0 += std::log(a); s1 += m / a; s2 += static_cast<double>(m) * m / (a * a); }
+  } else if (theta < 0.05 && D < 1e6) {
+    const double k = std::floor(D), f = D - k;
+    for (int j = 0; j < static_cast<int>(k); ++j) { const double m = f + j, a = 1.0 + m * theta; s0 += std::log1p(m * theta); s1 += m / a; s2 += m * m / (a * a); }
+    frailty_gamma_ratio(f, theta, s0, s1, s2);
   } else {
     const double a = 1.0 / theta + D, b = 1.0 / theta, dpsi = sx_digamma(a) - sx_digamma(b), dtri = sx_trigamma(a) - sx_trigamma(b);
-    s0 = D * std::log(theta) + std::lgamma(a) - std::lgamma(b);
+    s0 = D * std::log(theta) + lgamma_mt(a) - lgamma_mt(b);
     s1 = D / theta - dpsi / (theta * theta);
     s2 = D / (theta * theta) - 2.0 * dpsi / (theta * theta * theta) - dtri / (theta * theta * theta * theta);
   }
@@ -337,6 +348,29 @@ inline CoxFrailtyData cox_frailty_data(int n, int p, const double* time, const i
   return d;
 }
 
+// The factor rho by which the baseline hazard is multiplied to maximise the likelihood along (rho h), the other quantities fixed: the root of
+// sum_c D_c - sum_c rho Lambda_c (1 + theta D_c) / (1 + theta rho Lambda_c) = 0, the derivative in log(rho) of sum_k d_k log(rho h_k) + sum_c G(rho Lambda_c).
+// The EM moves very slowly in this direction (the common scale of the baseline and of the frailties) when the clusters have many events: its number of
+// iterations grew with the events per cluster. At the fixed point of the EM rho = 1, so that the estimates are the same. A device of the search, not of the
+// estimator (extension, project rule 10(c)); the function is monotone, and the root exists because sum_c (1/theta + D_c) > sum_c D_c.
+inline double cox_frailty_scale(const std::vector<double>& D, const std::vector<double>& Lam, double theta) {
+  double u = 0.0;
+  for (int it = 0; it < 60; ++it) {
+    const double rho = std::exp(u);
+    double f = 0.0, df = 0.0;
+    for (std::size_t c = 0; c < D.size(); ++c) {
+      const double m = rho * Lam[c], q = 1.0 + theta * m, v = m * (1.0 + theta * D[c]) / q;
+      f += D[c] - v; df += v / q;
+    }
+    double step = f / df;
+    if (!std::isfinite(step)) return 1.0;
+    step = std::fmax(-2.0, std::fmin(2.0, step));
+    u += step;
+    if (std::fabs(step) < 1e-15 + 1e-9 * std::fabs(u)) return std::exp(u);
+  }
+  return 1.0;
+}
+
 struct CoxFrailtyState {
   std::vector<double> h;        // baseline hazard jumps
   std::vector<double> Lam, a;   // per cluster: Lambda_c and E[z_c]
@@ -383,6 +417,11 @@ inline bool cox_frailty_profile(const CoxFrailtyData& d, const double* beta, dou
       set_pcum(s.h);
       std::fill(s.Lam.begin(), s.Lam.end(), 0.0);
       for (int r = 0; r < n; ++r) { s.H[r] = rowH(cum, r); s.Lam[d.cluster[r]] += s.e[r] * s.H[r]; }
+      if (theta > 0.0) {                               // the scale of the baseline, maximised directly (cox_frailty_scale)
+        const double rho = cox_frailty_scale(d.D, s.Lam, theta);
+        for (double& v : s.Lam) v *= rho;
+        for (double& v : cum) v *= rho;
+      }
       for (int c = 0; c < C; ++c) s.a[c] = theta > 0 ? (1.0 + theta * d.D[c]) / (1.0 + theta * s.Lam[c]) : 1.0;
     }
     // reverse cumulative risk sums: rows with time >= t_k minus rows with start >= t_k (those have not entered)
@@ -397,6 +436,11 @@ inline bool cox_frailty_profile(const CoxFrailtyData& d, const double* beta, dou
       while (r >= d.first[k]) { run += (wtd ? d.wt[r] : 1.0) * s.a[d.cluster[r]] * s.e[r]; --r; }
       if (ent) while (q >= d.firsts[k]) { const int rr = d.ord_s[q]; runs += (wtd ? d.wt[rr] : 1.0) * s.a[d.cluster[rr]] * s.e[rr]; --q; }
       S[k] = run - runs;
+      if (ent && S[k] < 1e-3 * run) {                  // much of the sum has not entered yet: formed anew, without its rounding error (as phtest.hpp)
+        run = runs = 0.0;
+        for (int rr = r + 1; rr < n; ++rr) if (d.start[rr] < d.tk[k]) run += (wtd ? d.wt[rr] : 1.0) * s.a[d.cluster[rr]] * s.e[rr];
+        S[k] = run;
+      }
       if (fgx) S[k] += d.gk[k] * psx[d.first[k]];      // competing-event subjects with T_i < t_k, weight G(t_k-) / G(T_i-)
     }
     // Stopping rule: relative change of the cumulative baseline hazard at every jump (the quantity that enters the likelihood, Lambda and the

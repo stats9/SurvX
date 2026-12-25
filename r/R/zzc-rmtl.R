@@ -67,7 +67,7 @@
 #' }
 #' @section Works with:
 #' \describe{
-#'   \item{Generics}{\code{print}, \code{summary}, \code{as.data.frame}, \code{plot} (\code{interval}, \code{legend}, \code{col}, \code{lwd}; the five texts \code{title}, \code{subtitle},
+#'   \item{Generics}{\code{print}, \code{summary}, \code{as.data.frame}, \code{plot} (\code{interval}, \code{legend}, \code{col}, \code{lty}, \code{lwd}; the five texts \code{title}, \code{subtitle},
 #'     \code{xlab}, \code{ylab}, \code{caption} are the package text, a string or \code{NULL}), \code{vcov} (block-diagonal covariance of
 #'     the estimates), \code{\link{sx_references}(fit)}.}
 #'   \item{Tests}{\code{\link{rmtl_test}} (two groups, one or several horizons).}
@@ -248,12 +248,13 @@ S7::method(summary, RMTLFit) <- function(object, ...) {
 
 S7::method(as.data.frame, RMTLFit) <- function(x, ...) x@estimates
 
-S7::method(plot, RMTLFit) <- function(x, col = NULL, lwd = 1.5, interval = TRUE, legend = TRUE,
+S7::method(plot, RMTLFit) <- function(x, col = NULL, lty = NULL, lwd = 1.5, interval = TRUE, legend = TRUE,
                                       title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, ...) {
   .sx_check_args()
   e <- x@estimates; g <- unique(e$group); tt <- x@tau
   cols <- if (is.null(col)) .okabe_ito[(seq_along(g) - 1L) %% length(.okabe_ito) + 1L] else rep_len(col, length(g))
-  lb <- .sx_text_set(list(title = NULL, sub = paste0("Restricted mean time lost to cause ", x@cause, " by horizon", if (interval) ", with pointwise intervals" else ""),
+  lty <- .sx_lty(length(g), lty); pch <- rep_len(c(19, 17, 15, 18, 1, 2, 0, 5), length(g))
+  lb <- .sx_text_set(list(title = NULL, sub = paste0("Restricted mean time lost to cause ", x@cause, " by horizon", if (interval) paste0(", with ", x@band, " intervals") else ""),
                           xlab = "tau", ylab = paste0("Restricted mean time lost to cause ", x@cause)), title, subtitle, xlab, ylab, caption)
   leg <- if (length(g) > 1L && isTRUE(legend)) as.character(g) else NULL
   op <- .sx_base_margins(lb, leg); on.exit(graphics::par(op))
@@ -263,13 +264,13 @@ S7::method(plot, RMTLFit) <- function(x, col = NULL, lwd = 1.5, interval = TRUE,
     r <- e[e$group == g[j], ]
     if (length(tt) <= 12L) {
       if (interval) graphics::segments(r$tau, r$lower, r$tau, r$upper, col = cols[j], lwd = lwd)
-      graphics::points(r$tau, r$rmtl, col = cols[j], pch = 19, type = "b")
+      graphics::points(r$tau, r$rmtl, col = cols[j], pch = pch[j], type = "b", lty = lty[j], lwd = lwd)
     } else {                                      # a fine grid of horizons: the curve and its band
-      graphics::lines(r$tau, r$rmtl, col = cols[j], lwd = lwd)
-      if (interval) { graphics::lines(r$tau, r$lower, col = cols[j], lty = 2); graphics::lines(r$tau, r$upper, col = cols[j], lty = 2) }
+      if (interval) .band(r$tau, r$lower, r$upper, cols[j])
+      graphics::lines(r$tau, r$rmtl, col = cols[j], lwd = lwd, lty = lty[j])
     }
   }
-  if (!is.null(leg)) .sx_legend_below(leg, col = cols, pch = 19)
+  if (!is.null(leg)) .sx_legend_below(leg, col = cols, lty = lty, lwd = lwd, pch = if (length(tt) <= 12L) pch else NA)
   .sx_decorate(lb, leg)
   invisible(x)
 }
@@ -353,6 +354,7 @@ rmtl_test <- function(formula, data, tau, cause = 1L, level = 0.95, variance = c
   .sx_check_args()
   given <- !is.null(seed)
   if (!missing(data)) data <- .sx_data(data)
+  if (length(tau) > 1L && B < 100) stop("B must be a whole number >= 100: with several values of tau the p-value of the largest difference is simulated", call. = FALSE)
   fit <- rmtl(formula, data, tau = tau, cause = cause, level = level, variance = variance)
   k <- fit@contrasts
   if (is.null(k) || nlevels(factor(k$group)) != 1L) stop("rmtl_test() needs exactly two groups", call. = FALSE)

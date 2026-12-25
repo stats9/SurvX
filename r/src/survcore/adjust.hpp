@@ -6,10 +6,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
 #include <vector>
 
 #include "compare.hpp"
+#include "exp_nonpos.hpp"
 #include "linalg.hpp"
+#include "scaling.hpp"
+#include "sorting.hpp"
 #include "summaries.hpp"
 
 namespace survcore {
@@ -26,7 +30,18 @@ namespace survcore {
 // fitted by Newton-Raphson on the log-likelihood (ibid., sec. 4.6.1); step halving as in the R code it replaces.
 inline void mlogit_probs(std::size_t n, std::size_t p, std::size_t K, const double* X, const std::vector<double>& b,
                          std::vector<double>& P) {
-  P.assign(n * K, 0.0);
+  P.resize(n * K);
+  if (K == 2) {                                      // one exponential for each subject, never of a positive number
+    for (std::size_t i = 0; i < n; ++i) {
+      const double* x = X + i * p;
+      double v = 0.0;
+      for (std::size_t r = 0; r < p; ++r) v += x[r] * b[r];
+      const double u = exp_nonpos(-std::fabs(v)), big = 1.0 / (1.0 + u), small = u / (1.0 + u);
+      P[2 * i] = v > 0.0 ? small : big;
+      P[2 * i + 1] = v > 0.0 ? big : small;
+    }
+    return;
+  }
   std::vector<double> e(K);
   for (std::size_t i = 0; i < n; ++i) {
     const double* x = X + i * p;
@@ -47,55 +62,113 @@ inline void mlogit_probs(std::size_t n, std::size_t p, std::size_t K, const doub
 // subject i is repeated cw_i times (extension of the unweighted model of the source above, project rule 10(c)).
 inline double mlogit_ll(std::size_t n, std::size_t K, const int* a, const std::vector<double>& P, const double* cw = nullptr) {
   double ll = 0.0;
-  for (std::size_t i = 0; i < n; ++i) ll += (cw ? cw[i] : 1.0) * std::log(std::fmax(P[i * K + static_cast<std::size_t>(a[i])], 1e-300));
+  if (!cw) {                                         // logarithms of products of many probabilities
+    double prod = 1.0;
+    for (std::size_t i = 0; i < n; ++i) {
+      const double v = P[i * K + static_cast<std::size_t>(a[i])];
+      if (v < 1e-100) { ll += std::log(std::fmax(v, 1e-300)); continue; }
+      prod *= v;
+      if (prod < 1e-100) { ll += std::log(prod); prod = 1.0; }
+    }
+    return ll + std::log(prod);
+  }
+  // weights 1 .. 15 (bootstrap counts): one product of probabilities for each weight, so that few logarithms are needed
+  double prod[16];
+  std::fill(prod, prod + 16, 1.0);
+  for (std::size_t i = 0; i < n; ++i) {
+    const double c = cw[i], v = P[i * K + static_cast<std::size_t>(a[i])];
+    if (c == 0.0) continue;
+    const int m = c < 16.0 ? static_cast<int>(c) : 0;
+    if (static_cast<double>(m) != c || v < 1e-100) { ll += c * std::log(std::fmax(v, 1e-300)); continue; }
+    prod[m] *= v;
+    if (prod[m] < 1e-100) { ll += c * std::log(prod[m]); prod[m] = 1.0; }
+  }
+  for (int m = 1; m < 16; ++m) ll += m * std::log(prod[m]);
   return ll;
 }
 
 // bout (optional): the fitted coefficients, (K - 1) blocks of p (bookkeeping; used by separable.hpp to predict on other rows).
-inline int mlogit_fit(std::size_t n, std::size_t p, std::size_t K, const double* X, const int* a, std::vector<double>& P,
-                      int& iterations, const double* cw = nullptr, std::vector<double>* bout = nullptr) {
+// The columns are first brought to a common scale and origin (condition_design(), scaling.hpp; an exact reparametrisation): on the given
+// scale the ridge would hold back the coefficient of a covariate with very small values, and very large values or a distant origin would
+// lose the information in rounding, both without any sign of it.
+// mlogit_newton(): the iterations on a conditioned design X. start (optional, on the scale of X): used in place of 0 when its log-likelihood is
+// higher than that of 0; the likelihood is concave, so that the starting value changes the number of iterations only. When the
+// information is not positive definite at a start, the fit begins again from 0.
+inline void mlogit_newton(std::size_t n, std::size_t p, std::size_t K, const double* X, const int* a, std::vector<double>& P,
+                          int& iterations, const double* cw, std::vector<double>& b, const double* start = nullptr) {
   const std::size_t q = p * (K - 1);
-  std::vector<double> b(q, 0.0), bn(q), g(q);
+  std::vector<double> bn(q), g(q), info(q * q);
+  double unit = 1.0;                                 // mean case weight, at most 1: ridge and tolerances follow the scale of small weights
+  if (cw) { unit = 0.0; for (std::size_t i = 0; i < n; ++i) unit += cw[i] / static_cast<double>(n); unit = unit > 0.0 ? std::fmin(unit, 1.0) : 1.0; }
+  b.assign(q, 0.0);
   mlogit_probs(n, p, K, X, b, P);
   double l0 = mlogit_ll(n, K, a, P, cw), ln = l0;
   std::vector<double> Pn;
+  bool begun = false;
+  if (start) {
+    bool ok = true;
+    for (std::size_t r = 0; r < q; ++r) { bn[r] = start[r]; ok = ok && std::isfinite(bn[r]); }
+    if (ok) {
+      mlogit_probs(n, p, K, X, bn, Pn);
+      ln = mlogit_ll(n, K, a, Pn, cw);
+      if (std::isfinite(ln) && ln > l0) { b = bn; P.swap(Pn); l0 = ln; begun = true; }
+    }
+  }
   iterations = 0;
   for (int it = 0; it < 100; ++it) {
     iterations = it + 1;
     std::fill(g.begin(), g.end(), 0.0);
     Mat H(q);
+    std::fill(info.begin(), info.end(), 0.0);
     for (std::size_t i = 0; i < n; ++i) {
       const double* x = X + i * p;
       const double ci = cw ? cw[i] : 1.0;
+      if (ci == 0.0) continue;
       for (std::size_t j = 1; j < K; ++j) {
         const double y = static_cast<std::size_t>(a[i]) == j ? 1.0 : 0.0;
         const double rj = ci * (y - P[i * K + j]);
         for (std::size_t r = 0; r < p; ++r) g[(j - 1) * p + r] += x[r] * rj;
-        for (std::size_t k = 1; k < K; ++k) {
+        for (std::size_t k = j; k < K; ++k) {        // the upper triangle; the information is symmetric
           const double w = ci * P[i * K + j] * ((j == k ? 1.0 : 0.0) - P[i * K + k]);
           if (w == 0.0) continue;
-          for (std::size_t r = 0; r < p; ++r)
-            for (std::size_t u = 0; u < p; ++u) H((j - 1) * p + r, (k - 1) * p + u) += x[r] * w * x[u];
+          for (std::size_t r = 0; r < p; ++r) {
+            const double xw = x[r] * w;
+            double* h = info.data() + ((j - 1) * p + r) * q + (k - 1) * p;
+            for (std::size_t u = j == k ? r : 0; u < p; ++u) h[u] += xw * x[u];
+          }
         }
       }
     }
-    for (std::size_t r = 0; r < q; ++r) H(r, r) += 1e-8;
+    for (std::size_t r = 0; r < q; ++r)
+      for (std::size_t u = r; u < q; ++u) H(r, u) = H(u, r) = info[r * q + u];
+    for (std::size_t r = 0; r < q; ++r) H(r, r) += 1e-8 * unit;
     std::vector<double> step = g;
-    if (!cholesky(H)) break;                       // the information is not positive definite: stop
+    if (!cholesky(H)) {                            // the information is not positive definite: stop
+      if (begun) { mlogit_newton(n, p, K, X, a, P, iterations, cw, b); return; }
+      break;
+    }
     chol_solve(H, step);
     double s = 1.0;
     for (;;) {
       for (std::size_t r = 0; r < q; ++r) bn[r] = b[r] + step[r] * s;
       mlogit_probs(n, p, K, X, bn, Pn);
       ln = mlogit_ll(n, K, a, Pn, cw);
-      if (std::isfinite(ln) && ln >= l0 - 1e-10) break;
+      if (std::isfinite(ln) && ln >= l0 - 1e-10 * unit) break;
       s /= 2.0;
       if (s < 1e-8) break;
     }
-    b = bn; P = Pn;
-    if (std::fabs(ln - l0) < 1e-10 * (std::fabs(l0) + 1.0)) break;
+    b = bn; P.swap(Pn);
+    if (std::fabs(ln - l0) < 1e-10 * (std::fabs(l0) + unit)) break;
     l0 = ln;
   }
+}
+
+inline int mlogit_fit(std::size_t n, std::size_t p, std::size_t K, const double* X0, const int* a, std::vector<double>& P,
+                      int& iterations, const double* cw = nullptr, std::vector<double>* bout = nullptr) {
+  const DesignScale cs = condition_design(n, p, X0);
+  std::vector<double> b;
+  mlogit_newton(n, p, K, cs.data(X0), a, P, iterations, cw, b);
+  for (std::size_t j = 0; j + 1 < K; ++j) design_from_scaled(cs, b.data() + j * p);
   if (bout) *bout = b;
   return 0;
 }
@@ -124,6 +197,23 @@ inline void ipw_weights(std::size_t n, std::size_t K, const double* P, const int
   }
 }
 
+// The distinct event times et and, for every subject, the number hi of them up to its time, from one sort. The event of a subject is at et[hi - 1].
+inline void event_positions(std::size_t n, const double* time, const int* status, std::vector<double>& et, std::vector<std::size_t>& hi) {
+  std::vector<std::size_t> ord(n);
+  std::iota(ord.begin(), ord.end(), 0);
+  stable_order(ord, time);
+  et.clear();
+  hi.resize(n);
+  for (std::size_t i = 0; i < n;) {
+    const double u = time[ord[i]];
+    bool event = false;
+    std::size_t j = i;
+    for (; j < n && time[ord[j]] == u; ++j) event = event || status[ord[j]] > 0;
+    if (event) et.push_back(u);
+    for (; i < j; ++i) hi[ord[i]] = et.size();
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // weighted Aalen-Johansen estimate of the cumulative incidence of cause k at times tt (one event
 // type: 1 - weighted Kaplan-Meier); risk set {entry < s <= time} (entry may be null)
@@ -133,22 +223,32 @@ inline void ipw_weights(std::size_t n, std::size_t K, const double* P, const int
 inline void weighted_cif(std::size_t n, const double* time, const int* status, const double* entry, const double* w, int k,
                          std::size_t nt, const double* tt, double* out) {
   std::vector<double> et;
-  for (std::size_t i = 0; i < n; ++i) if (status[i] > 0) et.push_back(time[i]);
-  std::sort(et.begin(), et.end());
-  et.erase(std::unique(et.begin(), et.end()), et.end());
+  std::vector<std::size_t> upto;
+  event_positions(n, time, status, et, upto);
   if (et.empty()) { for (std::size_t j = 0; j < nt; ++j) out[j] = 0.0; return; }
   const std::size_t m = et.size();
-  std::vector<double> Y(m, 0.0), dall(m, 0.0), dk(m, 0.0);
+  std::vector<double> Y(m, 0.0), dall(m, 0.0), dk(m, 0.0), left(entry ? m : 0, 0.0);
+  std::vector<long> at(m, 0);                      // number at risk: tells an empty risk set from a rounding residue
   for (std::size_t i = 0; i < n; ++i) {
     // at risk at every event time s with entry < s <= time
-    const std::size_t hi = static_cast<std::size_t>(std::upper_bound(et.begin(), et.end(), time[i]) - et.begin());
+    const std::size_t hi = upto[i];
     const std::size_t lo = entry ? static_cast<std::size_t>(std::upper_bound(et.begin(), et.end(), entry[i]) - et.begin()) : 0;
-    for (std::size_t j = lo; j < hi; ++j) Y[j] += w[i];
+    if (hi > lo) {                                 // summed from the last event time down afterwards: O(n log n) in all
+      Y[hi - 1] += w[i]; ++at[hi - 1];
+      if (lo > 0) { left[lo - 1] += w[i]; --at[lo - 1]; }
+    }
     if (status[i] > 0) {
-      const std::size_t j = static_cast<std::size_t>(std::lower_bound(et.begin(), et.end(), time[i]) - et.begin());
+      const std::size_t j = hi - 1;
       dall[j] += w[i];
       if (status[i] == k) dk[j] += w[i];
     }
+  }
+  double in = 0.0, out_of = 0.0;
+  long count = 0;
+  for (std::size_t j = m; j-- > 0;) {
+    in += Y[j]; count += at[j];
+    if (entry) out_of += left[j];
+    Y[j] = count > 0 ? in - out_of : 0.0;
   }
   std::vector<double> F(m);
   double S = 1.0, Fc = 0.0;

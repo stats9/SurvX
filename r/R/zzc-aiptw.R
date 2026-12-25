@@ -23,7 +23,7 @@
   one_cause <- S7::S7_inherits(base, FineGrayFit) || S7::S7_inherits(base, DirectCIFFit)
   if (!step_ok && !one_cause)
     stop("method = \"aiptw\" takes an outcome model fitted by cox(), csc(), parsurv(), cure(), a parametric competing-risks model, ",
-         "or (with augment = FALSE) fg() or directcif()", call. = FALSE)
+         "or (with augment = FALSE) fg() or directcif(); for this model use method = \"gformula\" or \"ipw\"", call. = FALSE)
   if (one_cause && augment)
     stop("method = \"aiptw\" with an outcome model fitted by fg() or directcif(): these models give the cumulative incidence of one cause only, ",
          "not the all-cause survival that the augmentation by the censoring martingale needs. Use csc() (the cause-specific hazards of every ",
@@ -41,11 +41,14 @@
 .ar_aiptw_pred <- function(fit, info, nd, times, augment) {
   base <- info$base
   if (!augment) return(list(F = as.matrix(info$risk(fit, nd, times)), S = NULL))
+  # the result of time_effects() predicts with its time-varying effects
+  te <- S7::S7_inherits(fit, TimeEffects)
   if (info$kind == "single") {
-    S <- as.matrix(predict(base, nd, times = times, type = "survival"))
+    S <- as.matrix(if (te) predict(fit, nd, times = times) else predict(base, nd, times = times, type = "survival"))
     return(list(F = .sx_ew("complement", S), S = S))
   }
-  Fk <- lapply(seq_len(base@K), function(k) as.matrix(predict(base, nd, times = times, cause = k)))
+  Fk <- lapply(seq_len(base@K), function(k) as.matrix(if (!te && S7::S7_inherits(base, ParCSCFit)) predict(base, nd, times = times, cause = k, threads = info$threads)
+                                                      else predict(fit, nd, times = times, cause = k)))
   S <- .sx_ew("complement", Fk[[1L]])
   for (k in seq_len(base@K)[-1L]) S <- .sx_ew("sub", S, Fk[[k]])
   list(F = Fk[[info$cause]], S = S)
@@ -81,6 +84,7 @@
     if (!inherits(censoring, "formula") || length(censoring) != 2L)
       stop("censoring must be a one-sided formula such as ~ age + sex (or ~ 1 for the marginal censoring distribution)", call. = FALSE)
     .sx_no_offset(stats::terms(censoring))
+    .ar_complete(censoring[[2L]], d, "censoring", environment(censoring))
     attr(stats::terms(censoring), "term.labels")
   }
   d$.sx_ct <- info$time
@@ -121,7 +125,7 @@
 
 # the AIPTW estimate of the cumulative incidence under every treatment value at the times tt
 # (rows = treatment values, columns = tt), with the influence-function standard errors
-.ar_aiptw <- function(fit, d, info, treatment, lev, tt, ps, aug) {
+.ar_aiptw <- function(fit, d, info, treatment, lev, tt, ps, aug, tg, se = TRUE) {
   .ar_aiptw_check(info, aug)
   n <- nrow(d); K <- length(lev); nt <- length(tt)
   cw <- info$cw
@@ -153,13 +157,18 @@
   cg <- .ar_aiptw_cens(cf, grid, n, cw)
   pa <- if (is.null(cw)) .sx_ew("div", tabulate(a, K), n)
         else .sx_ew("div", vapply(seq_len(K), function(k) .sx_reduce("sum", cw[a == k]), numeric(1)), .sx_reduce("sum", cw))
-  e <- .sx_ew("div", pa[a], ps$w)                    # P(A = A_i | Z_i) from the stabilised weights (truncated ones included)
+  # P(A = A_i | Z_i) from the stabilised weights (truncated ones included); another target population uses its weights themselves
+  e <- if (tg$code == 0L) .sx_ew("div", pa[a], ps$w) else rep(1, n)
+  design <- tg$code > 0L && se                       # the variance with the estimation of the treatment model
+  cl <- if (se) info$cluster
   stepS <- S7::S7_inherits(info$base, CoxFit) || S7::S7_inherits(info$base, CSCFit)
   r <- .C("SX_aiptw_cif", as.integer(n), as.integer(K), as.integer(nt), as.integer(ng), as.double(grid), as.double(tt),
           as.double(info$time), as.integer(info$status), as.integer(info$cause), as.integer(a - 1L), as.double(e),
           if (augment) .rm(Fobs) else Fobs, if (augment) .rm(Sobs) else Sobs, .rm(cg$G), as.double(Fa), as.integer(!is.null(cg$dLam)),
           if (is.null(cg$dLam)) double(1) else .rm(cg$dLam), as.integer(augment), as.integer(stepS),
           as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw),
+          if (design) ncol(ps$X) else 0L, if (design) .rm(ps$X) else double(1), .rm(ps$P), tg$code, tg$focal, as.double(ps$w),
+          as.integer(!is.null(cl)), if (is.null(cl)) integer(1) else cl,
           psi = double(K * nt), se = double(K * nt), diff = double((K - 1L) * nt), diff_se = double((K - 1L) * nt),
           ratio = double((K - 1L) * nt), lratio_se = double((K - 1L) * nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "AIPTW estimate")

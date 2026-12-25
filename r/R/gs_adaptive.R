@@ -54,7 +54,7 @@
 #' @param equal_levels logical; use equal local levels at the two stages (Pocock type). Not with \code{alpha1}; not for \code{"circular"}.
 #' @param weight exponent \eqn{w > 0}{w > 0} of the weighted Fisher test (default 1), or first-stage weight \eqn{w_1}{w1} in (0, 1) of the
 #'   inverse normal test (default \eqn{\sqrt{1/2}}{sqrt(1/2)}, equal information at the two stages); not used by \code{"circular"}.
-#' @param grid accuracy of the numerical integration of the inverse normal test (6 to 64); the default is that of \code{\link{gs_design}}.
+#' @param grid accuracy of the numerical integration of the inverse normal test, a whole number from 6 to 64; the default is that of \code{\link{gs_design}}. No effect with the other tests.
 #' @param k number of stages, a whole number from 2 to 6 (default 2). With \code{k} greater than 2 the design is a multi-stage combination test
 #'   (Wassmer and Brannath 2016, eq. 6.17-6.19) and \code{alpha1}, \code{equal_levels} and \code{weight} are replaced by \code{weights},
 #'   \code{boundary}, \code{method} and \code{cum_alpha}; \code{"circular"} exists only for \code{k = 2}.
@@ -75,12 +75,12 @@
 #' @return An S7 object of class \code{SurvXAdaptiveDesign}. With \code{k > 2}, \code{as.data.frame()} gives one row per stage (\code{stage},
 #'   \code{critical_value}: the threshold on the product of the p-values of the first stages for Fisher's test, the boundary of the combined \eqn{z}{z} statistic
 #'   for the inverse normal test; \code{alpha0}, \code{stage_error}, \code{cumulative_error}); \code{cond_error()}, \code{adaptive_analysis()},
-#'   \code{cp_futility()}, \code{adaptive_inference()} and the figures are for \code{k = 2} only and stop with a message for \code{k > 2}. With \code{k = 2}, \code{as.data.frame()} gives one row with the test, \code{alpha},
+#'   \code{cp_futility()} and the figures are for \code{k = 2} only and stop with a message for \code{k > 2}; \code{adaptive_inference()} then takes the p-values in \code{p} (inverse normal test). With \code{k = 2}, \code{as.data.frame()} gives one row with the test, \code{alpha},
 #'   \code{alpha1}, \code{alpha0} (futility), \code{critical_value} (product scale \eqn{c} for Fisher's test, \eqn{z} scale \eqn{u} for the
 #'   others), \code{alpha2} (second-stage local level: the probability under the null hypothesis that the combination statistic reaches its critical
 #'   value; not defined for the circular function) and \code{weight}. \code{plot()} and \code{autoplot()} draw the rejection region
-#'   (\code{what = "region"}) or the conditional error function (\code{what = "cef"}); \code{\link{cond_error}} evaluates the conditional
-#'   error function.
+#'   (\code{what = "region"}) or the conditional error function (\code{what = "cef"}), with the futility level where the design has one
+#'   (\code{futility < 1}); \code{\link{cond_error}} evaluates the conditional error function. \code{print()} ends with the source of the method.
 #' @section Interpreting the result:
 #' The conditional error function \eqn{A(p_1)}{A(p1)} is the probability, under the null hypothesis, of rejecting at the end given the
 #' first-stage p-value; the second stage may be redesigned in any way (more or fewer events, a different test statistic) as long as its
@@ -100,7 +100,8 @@
 #' all earlier p-values; use a design with \code{k = 2} or \code{as.data.frame()}. \code{stopping for futility is not built for the inverse normal test with more than two stages}:
 #' use Fisher's test, which takes one retention level per interim analysis, or no futility. \code{no adaptive design with these arguments}: the requested first-stage level is below the intrinsic boundary of Fisher's test
 #' (\eqn{\alpha_1 < c}{alpha1 < c}), or \code{futility} is too small for the test to reach \code{alpha}. \code{'futility' ... circular}: the circular function
-#' needs \eqn{\alpha_0 \le 0.5}{alpha0 <= 0.5}. \code{needs a first-stage level}: the inverse normal test without futility has no early rejection;
+#' needs \eqn{\alpha_0 \le 0.5}{alpha0 <= 0.5}. \code{belong to the inverse normal test} or to that of Fisher: with more than two stages an
+#' argument of the other test was given. \code{needs a first-stage level}: the inverse normal test without futility has no early rejection;
 #' the first-stage level is then 0 and the first stage never rejects.
 #' @section Works with:
 #' \code{\link{cond_error}}, \code{\link{adaptive_analysis}} (conditional power and re-assessment of the second stage at the interim analysis),
@@ -143,7 +144,7 @@ adaptive_design <- function(test = c("inverse_normal", "fisher", "circular"), al
   if (!is.numeric(k) || length(k) != 1L || !is.finite(k) || k != round(k) || k < 2 || k > 6) stop("'k' must be a whole number from 2 to 6 (the number of stages)", call. = FALSE)
   k <- as.integer(k)
   if (k > 2L) return(.ad_design_k(cl, test, k, alpha, futility, alpha1, equal_levels, weight, weights, grid, match.arg(boundary), boundary_par,
-                                  match.arg(method), cum_alpha))
+                                  match.arg(method), cum_alpha, !missing(boundary), !missing(method)))
   if (!is.null(weights) || !missing(boundary) || !is.null(boundary_par) || !missing(method) || !is.null(cum_alpha))
     stop("'weights', 'boundary', 'boundary_par', 'method' and 'cum_alpha' are used only with 'k' greater than 2", call. = FALSE)
   one <- function(x, nm) if (!is.numeric(x) || length(x) != 1L || !is.finite(x)) stop("'", nm, "' must be one finite number", call. = FALSE)
@@ -166,7 +167,7 @@ adaptive_design <- function(test = c("inverse_normal", "fisher", "circular"), al
     if (test == "fisher" && weight <= 0) stop("'weight' (the exponent of the weighted Fisher test) must be positive", call. = FALSE)
     if (test == "inverse_normal" && (weight <= 0 || weight >= 1)) stop("'weight' (the first-stage weight of the inverse normal test) must be in (0, 1)", call. = FALSE)
   }
-  if (!is.numeric(grid) || length(grid) != 1L || !is.finite(grid) || grid < 6 || grid > 64) stop("'grid' must be a whole number from 6 to 64", call. = FALSE)
+  if (!is.numeric(grid) || length(grid) != 1L || !is.finite(grid) || grid < 6 || grid > 64 || grid != round(grid)) stop("'grid' must be a whole number from 6 to 64", call. = FALSE)
   mode <- if (!is.null(alpha1)) 0L else if (equal_levels) 2L else 1L
   lv <- .ad_levels(.ad_tests[[test]], mode, alpha, futility, if (is.null(alpha1)) 0 else alpha1, weight, as.integer(grid))
   if (is.null(lv)) stop("no adaptive design with these arguments: ", if (test == "fisher" && mode == 0L)
@@ -188,20 +189,21 @@ adaptive_design <- function(test = c("inverse_normal", "fisher", "circular"), al
   invisible(design)
 }
 
-.ad_design_k <- function(cl, test, k, alpha, futility, alpha1, equal_levels, weight, weights, grid, boundary, boundary_par, method, cum_alpha) {
+.ad_design_k <- function(cl, test, k, alpha, futility, alpha1, equal_levels, weight, weights, grid, boundary, boundary_par, method, cum_alpha, own_boundary, own_method) {
   one <- function(x, nm) if (!is.numeric(x) || length(x) != 1L || !is.finite(x)) stop("'", nm, "' must be one finite number", call. = FALSE)
   one(alpha, "alpha")
   if (alpha <= 0 || alpha >= 0.5) stop("'alpha' must be in (0, 0.5): a one-sided level", call. = FALSE)
   if (test == "circular") stop("the circular conditional error function exists only for two stages: use 'k = 2'", call. = FALSE)
   if (!is.null(alpha1) || !isTRUE(!equal_levels) || !is.null(weight))
     stop("with 'k' greater than 2 the arguments 'alpha1', 'equal_levels' and 'weight' are not used: use 'method', 'cum_alpha' and 'weights'", call. = FALSE)
-  if (!is.numeric(grid) || length(grid) != 1L || !is.finite(grid) || grid < 6 || grid > 64) stop("'grid' must be a whole number from 6 to 64", call. = FALSE)
+  if (!is.numeric(grid) || length(grid) != 1L || !is.finite(grid) || grid < 6 || grid > 64 || grid != round(grid)) stop("'grid' must be a whole number from 6 to 64", call. = FALSE)
   if (is.null(futility)) futility <- 1
   if (!is.numeric(futility) || anyNA(futility) || any(futility <= 0 | futility > 1)) stop("'futility' must be numbers in (0, 1]", call. = FALSE)
   if (length(futility) == 1L) futility <- rep(futility, k - 1L)
   if (length(futility) != k - 1L) stop("'futility' must have one value or ", k - 1L, " values (one per interim analysis)", call. = FALSE)
   if (test == "fisher") {
     if (!is.null(weights)) stop("'weights' belongs to the inverse normal test; Fisher's product test has no weights", call. = FALSE)
+    if (own_boundary || !is.null(boundary_par)) stop("'boundary' and 'boundary_par' belong to the inverse normal test; Fisher's test takes 'method'", call. = FALSE)
     if (method == "user") {
       if (!is.numeric(cum_alpha) || length(cum_alpha) != k || anyNA(cum_alpha) || any(diff(c(0, cum_alpha)) < 0) || cum_alpha[k] != alpha || cum_alpha[1L] <= 0)
         stop("with method = \"user\" 'cum_alpha' must be ", k, " non-decreasing positive numbers, the last equal to 'alpha'", call. = FALSE)
@@ -211,14 +213,14 @@ adaptive_design <- function(test = c("inverse_normal", "fisher", "circular"), al
     res <- list(k = k, crit = o$c, alpha_k = o$P, alpha0 = c(futility, 1), alpha1 = o$c[1L], alpha2 = NA_real_)
   } else {
     if (any(futility < 1)) stop("stopping for futility is not built for the inverse normal test with more than two stages (use 'futility = NULL'); Fisher's test accepts one retention level per interim analysis", call. = FALSE)
-    if (method != "equal_alpha" || !is.null(cum_alpha)) stop("'method' and 'cum_alpha' belong to Fisher's test; the inverse normal test takes 'boundary'", call. = FALSE)
+    if (own_method || !is.null(cum_alpha)) stop("'method' and 'cum_alpha' belong to Fisher's test; the inverse normal test takes 'boundary'", call. = FALSE)
     if (is.null(weights)) weights <- rep(.sx_ew("sqrt", .sx_ew("div", 1, k)), k)
     if (!is.numeric(weights) || length(weights) != k || anyNA(weights) || any(weights <= 0)) stop("'weights' must be ", k, " positive numbers", call. = FALSE)
     nn <- .sx_reduce("sum", .sx_ew("mul", weights, weights))
     if (abs(nn - 1) > 1e-10) stop("'weights' must satisfy sum(weights^2) = 1 (the weights are fixed before the first interim analysis)", call. = FALSE)
-    frac <- .ad_cumsum(.sx_ew("mul", weights, weights))
+    frac <- c(.ad_cumsum(.sx_ew("mul", weights, weights))[-k], 1)     # the last fraction is 1, also when the sum of the squares is so only up to rounding
     fam <- .gs_families[[boundary]]
-    par <- .gs_family_par(boundary, boundary_par, -4)
+    par <- .gs_family_par(boundary, boundary_par, -4, "boundary_par")
     b <- .gs_bounds_spend(frac, .gs_spend(fam, par, alpha, frac), FALSE, as.integer(grid))
     pr <- .gs_probs(frac, rep(-Inf, k), b$upper, 0, NULL, as.integer(grid))
     res <- list(k = k, crit = b$upper, alpha_k = pr$upper, alpha0 = rep(1, k), alpha1 = .gs_scales(rep(1, 1L), b$upper[1L])$p, alpha2 = NA_real_, fraction = frac)
@@ -256,7 +258,7 @@ adaptive_design <- function(test = c("inverse_normal", "fisher", "circular"), al
     if (s$test != "circular") paste0("Second-stage local level (probability under H0 that the statistic reaches its critical value): ", f(r$alpha2)))
 }
 
-S7::method(print, SurvXAdaptiveDesign) <- function(x, ...) { cat(.ad_lines(x), sep = "\n"); invisible(x) }
+S7::method(print, SurvXAdaptiveDesign) <- function(x, ...) { cat(c(.ad_lines(x), "", .method_lines(.method_keys(x))), sep = "\n"); invisible(x) }
 S7::method(summary, SurvXAdaptiveDesign) <- function(object, ...) {
   cat(.ad_lines(object), sep = "\n")
   if (.ad_k(object) > 2L) { cat("\n"); print(as.data.frame(object), row.names = FALSE); return(invisible(object)) }
@@ -398,7 +400,7 @@ adaptive_crp <- function(design, z, at = 1L, hr = NULL) {
     p <- sort(unique(c(.sx_seq(0, s$futility, 401L), r$alpha1, s$futility)))
     list(x = p, y = cond_error(x, p))
   } else {
-    lo <- .sx_ew("qnorm_comp", s$futility); hi <- if (r$alpha1 > 0) .sx_ew("qnorm_comp", r$alpha1) else .sx_ew("qnorm_comp", s$alpha)
+    lo <- if (s$futility < 1) .sx_ew("qnorm_comp", s$futility) else -3; hi <- if (r$alpha1 > 0) .sx_ew("qnorm_comp", r$alpha1) else .sx_ew("qnorm_comp", s$alpha)
     z <- .sx_seq(.sx_ew("sub", lo, 0.6), .sx_ew("add", hi, 0.6), 401L)
     p <- .gs_scales(rep(1, length(z)), z)$p
     list(x = z, y = cond_error(x, p), p = p)
@@ -417,24 +419,26 @@ adaptive_crp <- function(design, z, at = 1L, hr = NULL) {
   what <- match.arg(what, .ad_what)
   d <- .ad_plot_data(x, what); lb <- .sx_override(.ad_labels(x, what), title, subtitle, xlab, ylab)
   s <- x@settings; r <- x@result
-  op <- graphics::par(mar = c(6.4, 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
+  op <- graphics::par(mar = c(.sx_foot_lines(), 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
   .sx_canvas(list(...), d$x, d$y, type = "n", xlab = "", ylab = if (is.null(lb$ylab)) "" else lb$ylab, ylim = c(0, 1), xlim = range(d$x), las = 1)
   .sx_mtext(lb$xlab, side = 1, line = 2.6)
   .gs_top(lb)
   if (what == "region") {
     .sx_polyg(c(d$x, rev(d$x)), c(d$y, rep(0, length(d$y))), col = "#0072B233", border = NA)
     graphics::lines(d$x, d$y, lwd = 2, col = .gs_okabe[["eff"]])
-    graphics::abline(v = s$futility, lty = 2, lwd = 2, col = .gs_okabe[["fut"]])
+    k <- if (s$futility < 1) 1:2 else 1L                                # without a futility rule there is no level to draw
+    if (s$futility < 1) graphics::abline(v = s$futility, lty = 2, lwd = 2, col = .gs_okabe[["fut"]])
     .sx_legend("bottom", inset = .gs_legend_inset(), xpd = NA, horiz = TRUE, bty = "n", cex = 0.8,
-                     legend = c("Reject if (p1, p2) is below the curve", "Stop and retain H0 beyond this p1"),
-                     col = .gs_okabe[c("eff", "fut")], lty = c(1, 2), lwd = 2)
+                     legend = c("Reject if (p1, p2) is below the curve", "Stop and retain H0 beyond this p1")[k],
+                     col = .gs_okabe[c("eff", "fut")[k]], lty = k, lwd = 2)
   } else {
     graphics::lines(d$x, d$y, lwd = 2, col = .gs_okabe[["eff"]])
     if (r$alpha1 > 0) .sx_abline(v = .sx_ew("qnorm_comp", r$alpha1), lty = 3, col = "grey50")
-    graphics::abline(v = .sx_ew("qnorm_comp", s$futility), lty = 2, lwd = 2, col = .gs_okabe[["fut"]])
+    if (s$futility < 1) graphics::abline(v = .sx_ew("qnorm_comp", s$futility), lty = 2, lwd = 2, col = .gs_okabe[["fut"]])
+    k <- c(TRUE, r$alpha1 > 0, s$futility < 1)                          # only the levels that the design has
     .sx_legend("bottom", inset = .gs_legend_inset(), xpd = NA, horiz = TRUE, bty = "n", cex = 0.8,
-                     legend = c("Conditional error A(p1)", "Early rejection level", "Futility level"),
-                     col = c(.gs_okabe[["eff"]], "grey50", .gs_okabe[["fut"]]), lty = c(1, 3, 2), lwd = c(2, 1, 2))
+                     legend = c("Conditional error A(p1)", "Early rejection level", "Futility level")[k],
+                     col = c(.gs_okabe[["eff"]], "grey50", .gs_okabe[["fut"]])[k], lty = c(1, 3, 2)[k], lwd = c(2, 1, 2)[k])
   }
   invisible(x)
 }
@@ -462,7 +466,7 @@ S7::method(plot, SurvXAdaptiveDesign) <- function(
   g <- ggplot2::ggplot(df, ggplot2::aes(x = .data$x, y = .data$y))
   if (what == "region") g <- g + ggplot2::geom_area(fill = .gs_okabe[["eff"]], alpha = 0.2)
   g <- g + ggplot2::geom_line(ggplot2::aes(colour = "curve", linetype = "curve"), linewidth = 0.9) +
-    ggplot2::geom_vline(ggplot2::aes(xintercept = vx, colour = "futility", linetype = "futility"), linewidth = 0.9) +
+    (if (s$futility < 1) ggplot2::geom_vline(ggplot2::aes(xintercept = vx, colour = "futility", linetype = "futility"), linewidth = 0.9)) +
     ggplot2::scale_colour_manual(values = c(curve = .gs_okabe[["eff"]], futility = .gs_okabe[["fut"]]), name = NULL,
                                  labels = c(curve = if (what == "region") "Reject if (p1, p2) is below the curve" else "Conditional error A(p1)", futility = "Futility level")) +
     ggplot2::scale_linetype_manual(values = c(curve = 1, futility = 2), name = NULL,
@@ -482,7 +486,10 @@ S7::method(autoplot, SurvXAdaptiveDesign) <- function(
     ylab = .sx_auto,
     caption = NULL,
     legend = TRUE, reference = TRUE, interval = TRUE, shade = TRUE,
-    ...) .sx_autoplot_caption(caption, layers = list(legend = legend, reference = reference, interval = interval, shade = shade), g = .ad_autoplot_impl(object, what = what, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, ...))
+    ...) {
+  .sx_check_args()
+  .sx_autoplot_caption(caption, layers = list(legend = legend, reference = reference, interval = interval, shade = shade), g = .ad_autoplot_impl(object, what = what, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, ...))
+}
 
 
 # ---- slice 2: interim analysis of a two-stage adaptive design: conditional power and re-assessment of the second stage (W&B ch. 7) ----
@@ -496,8 +503,8 @@ S7::method(autoplot, SurvXAdaptiveDesign) <- function(
   if (!is.null(hr) && !is.null(theta)) stop("'hr' and 'theta' cannot both be given", call. = FALSE)
   if (!ev && !inf) stop("give 'info2' (information) or 'events2' (log-rank events) for the second stage", call. = FALSE)
   q <- NULL
+  .pw_check_vec(ratio, "ratio"); if (length(ratio) != 1L) stop("'ratio' must be one number", call. = FALSE)
   if (ev) {
-    .pw_check_vec(ratio, "ratio"); if (length(ratio) != 1L) stop("'ratio' must be one number", call. = FALSE)
     q <- .sx_ew("div", ratio, .sx_ew("add", ratio, 1))
     to <- function(x, nm) if (is.null(x)) NULL else { .pw_check_vec(x, nm); .gs_info_events(as.double(x), q, 1L) }
     out <- list(info1 = to(events1, "events1"), info2 = to(events2, "events2"), min2 = to(events2_min, "events2_min"), max2 = to(events2_max, "events2_max"))
@@ -508,7 +515,7 @@ S7::method(autoplot, SurvXAdaptiveDesign) <- function(
     out$theta <- if (is.null(theta)) NULL else { if (!is.numeric(theta) || !length(theta) || anyNA(theta) || any(!is.finite(theta))) stop("'theta' must be finite numbers", call. = FALSE); as.double(theta) }
   }
   if (is.null(out$info2)) stop("give ", if (ev) "'events2'" else "'info2'", " (the second-stage ", if (ev) "events" else "information", ")", call. = FALSE)
-  if (!is.null(out$info1) && length(out$info1) != 1L) stop("the first-stage ", if (ev) "events" else "information", " must be one number", call. = FALSE)
+  if (!is.null(out$info1) && length(out$info1) != 1L) stop(if (ev) "'events1': the first-stage events" else "'info1': the first-stage information", " must be one number", call. = FALSE)
   out$events <- ev; out$q <- q
   out
 }
@@ -555,7 +562,7 @@ S7::method(autoplot, SurvXAdaptiveDesign) <- function(
 #' @param cp target conditional power in (0, 1) for the re-assessment of the second-stage information, or \code{NULL} (default) for none.
 #' @param info2_min,info2_max,events2_min,events2_max bounds of the re-assessed second-stage information or events. The upper bound is required with \code{cp};
 #'   the lower bound defaults to 0.
-#' @param ratio allocation ratio (experimental to control) of the log-rank test; default 1. Used only on the log-rank scale.
+#' @param ratio allocation ratio (experimental to control) of the log-rank test; default 1. No effect on the information scale.
 #' @section Editing the figure and drawing it yourself:
 #' The texts of the figure are arguments (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}; a string
 #' replaces the text of the package, \code{NULL} removes it). The ggplot2 figure (\code{ggplot2::autoplot()}, or
@@ -629,9 +636,9 @@ adaptive_analysis <- function(design, p1 = NULL, z1 = NULL, info1 = NULL, events
     if (!is.numeric(cp) || length(cp) != 1L || !is.finite(cp) || cp <= 0 || cp >= 1) stop("'cp' must be one number in (0, 1)", call. = FALSE)
     if (is.null(sc$max2)) stop("'", if (sc$events) "events2_max" else "info2_max", "' is required with 'cp': the second stage needs an upper bound", call. = FALSE)
     if (is.null(sc$min2)) sc$min2 <- 0
-    if (length(sc$min2) != 1L || length(sc$max2) != 1L) stop("the bounds of the second-stage ", if (sc$events) "events" else "information", " must be single numbers", call. = FALSE)
-    if (sc$max2 < sc$min2) stop("the upper bound of the second-stage ", if (sc$events) "events" else "information", " is below the lower bound", call. = FALSE)
-  } else if (!is.null(sc$min2) || !is.null(sc$max2)) stop("the bounds of the second-stage size are used only with 'cp'", call. = FALSE)
+    if (length(sc$min2) != 1L || length(sc$max2) != 1L) stop(if (sc$events) "'events2_min' and 'events2_max'" else "'info2_min' and 'info2_max'", " must be single numbers, the bounds of the second stage", call. = FALSE)
+    if (sc$max2 < sc$min2) stop(if (sc$events) "'events2_max' is below 'events2_min'" else "'info2_max' is below 'info2_min'", call. = FALSE)
+  } else if (!is.null(sc$min2) || !is.null(sc$max2)) stop(if (sc$events) "'events2_min' and 'events2_max'" else "'info2_min' and 'info2_max'", " are used only with 'cp'", call. = FALSE)
   if (is.null(sc$theta) && is.null(sc$info1)) stop("the interim estimate needs '", if (sc$events) "events1" else "info1", "': give it or give '", if (sc$events) "hr" else "theta", "'", call. = FALSE)
   s <- design@settings; r <- design@result
   A <- cond_error(design, p1)
@@ -673,6 +680,7 @@ S7::method(print, SurvXAdaptiveAnalysis) <- function(x, ...) {
   tb <- x@result$table
   cat("\nConditional power of the second stage\n")
   print(as.data.frame(lapply(tb, function(v) if (is.numeric(v)) .sx_signif(v, 4L) else v)), row.names = FALSE)
+  cat(c("", .method_lines(.method_keys(x))), sep = "\n")
   invisible(x)
 }
 S7::method(summary, SurvXAdaptiveAnalysis) <- function(object, ...) { print(object); invisible(object) }
@@ -700,7 +708,7 @@ S7::method(as.data.frame, SurvXAdaptiveAnalysis) <- function(x, ...) x@result$ta
 #' @param design an object from \code{\link{adaptive_design}}.
 #' @param cp0 conditional power threshold(s), in (0, 1).
 #' @param hr,theta,info2,events2,ratio the effect size and the second-stage size, as in \code{\link{adaptive_analysis}} (log-rank scale: \code{hr},
-#'   \code{events2}, \code{ratio}; information scale: \code{theta}, \code{info2}).
+#'   \code{events2}, \code{ratio}; information scale: \code{theta}, \code{info2}; \code{ratio} then has no effect).
 #' @return A data frame with \code{cp0}, \code{theta} (and \code{hr}), \code{information2} (and \code{events2}), the conditional error
 #'   \code{conditional_error}, the first-stage level \code{p1} and its statistic \code{z1}, and \code{design_futility}, the level of the design given.
 #'   \code{p1} is \code{NA} when the conditional error function of the design has no such value (below the first-stage level, or above one half for the circular function).
@@ -817,13 +825,13 @@ cp_futility <- function(design, cp0, hr = NULL, theta = NULL, info2 = NULL, even
 #'
 #' @param design an object from \code{\link{adaptive_design}} with the test \code{"inverse_normal"} or \code{"fisher"}.
 #' @param p1,p2 the one-sided stage-wise p-values (in (0, 1)); \code{p2} is \code{NULL} (or \code{NA}) while the second stage is missing. Use these (alone) for the
-#'   p-values; or use the estimates below. Vectors give one row per trial.
+#'   p-values; or use the estimates below. Vectors give one row per trial; every other argument has one value for all trials or one for each.
 #' @param est1,se1,est2,se2 the stage-wise estimates of the effect (positive = benefit) and their standard errors. The stage-wise p-values are
 #'   \eqn{1 - \Phi(est_k/se_k)}{1 - pnorm(est_k / se_k)} for the null value 0; with them the confidence bounds and the estimates are computed. Not together with \code{p1}, \code{p2}.
-#' @param p design with more than two stages (inverse normal test only): the stage-wise p-values observed up to the stopping stage (1 to \code{k} numbers in (0, 1)); the other data arguments are then not used. The result is one row: stage, combined z, boundary, decision, the overall p-value, maximum likelihood and median unbiased estimates and the confidence interval (as \code{\link{gs_monitor}}, on the scale of a statistic with information 1 at the last planned stage) at \code{level} (default 0.95).
+#' @param p design with more than two stages (inverse normal test only): the stage-wise p-values observed up to the stopping stage (1 to \code{k} numbers in (0, 1)); the arguments of a two-stage design are then refused, as \code{p} is for a two-stage design. The result is one row: stage, combined z, boundary, decision, the overall p-value, maximum likelihood and median unbiased estimates and the confidence interval (as \code{\link{gs_monitor}}, on the scale of a statistic with information 1 at the last planned stage) at \code{level} (default 0.95).
 #' @param level confidence level of the lower bounds; default \code{1 - alpha} of the design (so that a bound above 0 means that the test rejects); with \code{p} the level of the two-sided equal-tailed interval, default 0.95.
-#' @param w1 first-stage weight of the adaptively weighted estimate; default the weight of the design (inverse normal test) or \code{sqrt(1/2)} (Fisher's test).
-#' @param rho first-stage weight of the fixed weighted estimate, fixed before the data; default \code{w1^2} (the planned information fraction).
+#' @param w1 first-stage weight of the adaptively weighted estimate; default the weight of the design (inverse normal test) or \code{sqrt(1/2)} (Fisher's test). With estimates only.
+#' @param rho first-stage weight of the fixed weighted estimate, fixed before the data; default \code{w1^2} (the planned information fraction). With estimates only.
 #' @return A data frame with one row per trial: \code{stage} (the stage at which the design decides: 1, 2, or \code{NA} while the second stage is missing),
 #'   \code{decision} (\code{"reject"}, \code{"retain"} or \code{"continue"}), \code{p_value} (stage-wise ordering), \code{p_repeated}, and with estimates
 #'   \code{lower_bound} (exact), \code{lower_bound_repeated}, \code{estimate_median_unbiased}, \code{estimate_adaptive}, \code{estimate_fixed} and
@@ -842,6 +850,8 @@ cp_futility <- function(design, cp0, hr = NULL, theta = NULL, info2 = NULL, even
 #' the first stage as the design says (\code{p1 <= alpha1} or \code{p1 > alpha0}); the repeated ones do not. The bounds assume normal estimates with known standard errors
 #' that are independent of the stage-wise p-values (approximately true in large samples); for small samples the coverage is approximate (sec. 8.2.1).
 #' @section Messages and common problems:
+#' \code{belongs to a design with two stages} or \code{belongs to a design with more than two stages}: the data arguments of the other kind of design were given.
+#' \code{must have one value, or one for each}: the lengths of the arguments differ. \code{belong to the point estimates}: \code{w1} or \code{rho} was given with p-values.
 #' \code{is built for the inverse normal test only}: a multi-stage Fisher design has no stage-wise ordering in the source (sec. 8.4 of the book states the general case as open). \code{would have stopped with rejection at an earlier stage}: the p-values given contradict the stopping rule. \code{give the p-values ('p1', 'p2') or the estimates ...}: one of the two ways of giving the data. \code{the circular conditional error function ...}: the design has no
 #' combination function, so no overall p-value of this kind exists (it has a conditional error function only). \code{second-stage data are ignored}: the first stage already
 #' stopped the trial. \code{NA} in a bound: the family of designs has no member at that level (for example a very small confidence level with a binding futility rule).
@@ -872,32 +882,45 @@ cp_futility <- function(design, cp0, hr = NULL, theta = NULL, info2 = NULL, even
 adaptive_inference <- function(design, p1 = NULL, p2 = NULL, est1 = NULL, se1 = NULL, est2 = NULL, se2 = NULL, level = NULL, w1 = NULL, rho = NULL, p = NULL) {
   .sx_check_args()
   if (!S7::S7_inherits(design, SurvXAdaptiveDesign)) stop("'design' must be a design from adaptive_design()", call. = FALSE)
-  if (.ad_k(design) > 2L) return(.ad_inference_k(design, p, level))
+  if (.ad_k(design) > 2L) {
+    given <- c("p1", "p2", "est1", "se1", "est2", "se2", "w1", "rho")
+    given <- given[!vapply(list(p1, p2, est1, se1, est2, se2, w1, rho), is.null, NA)]
+    if (length(given)) stop(paste0("'", given, "'", collapse = ", "), if (length(given) > 1L) " belong" else " belongs", " to a design with two stages: this design has ", .ad_k(design),
+                            " stages, give the stage-wise p-values in 'p'", call. = FALSE)
+    return(.ad_inference_k(design, p, level))
+  }
+  if (!is.null(p)) stop("'p' belongs to a design with more than two stages: give 'p1' and 'p2'", call. = FALSE)
   s <- design@settings; r <- design@result
   if (s$test == "circular") stop("the circular conditional error function has no combination function, so no overall p-value of the stage-wise ordering, repeated p-value or confidence bound exists for it (W&B ch. 8 treats combination tests); use the inverse normal or Fisher's test in adaptive_design()", call. = FALSE)
   byp <- !is.null(p1) || !is.null(p2); byest <- !is.null(est1) || !is.null(se1) || !is.null(est2) || !is.null(se2)
   if (byp == byest) stop("give the p-values ('p1', 'p2') or the estimates ('est1', 'se1', 'est2', 'se2'), not both and not neither", call. = FALSE)
-  num <- function(x, nm) if (!is.numeric(x) || !length(x) || any(!is.na(x) & !is.finite(x))) stop("'", nm, "' must be numbers", call. = FALSE) else as.double(x)
+  num <- function(x, nm) if (!is.numeric(x) || !length(x) || any(is.nan(x)) || any(!is.na(x) & !is.finite(x))) stop("'", nm, "' must be numbers", call. = FALSE) else as.double(x)
+  fill <- function(x, nm, n) {                                      # one value for all trials, or one for each
+    x <- num(x, nm)
+    if (!(length(x) %in% c(1L, n))) stop("'", nm, "' must have one value, or one for each of the ", n, " first-stage values", call. = FALSE)
+    rep_len(x, n)
+  }
+  if (byp && (!is.null(w1) || !is.null(rho))) stop("'w1' and 'rho' belong to the point estimates: give 'est1', 'se1', 'est2' and 'se2'", call. = FALSE)
   if (byp) {
     if (is.null(p1)) stop("give 'p1' (the first-stage p-value)", call. = FALSE)
     p1 <- num(p1, "p1")
     if (anyNA(p1) || any(p1 <= 0 | p1 >= 1)) stop("'p1' must be numbers in (0, 1)", call. = FALSE)
     n <- length(p1)
-    p2 <- if (is.null(p2)) rep(NA_real_, n) else rep_len(num(p2, "p2"), n)
+    p2 <- if (is.null(p2)) rep(NA_real_, n) else fill(p2, "p2", n)
     if (any(!is.na(p2) & (p2 <= 0 | p2 >= 1))) stop("'p2' must be numbers in (0, 1) (NA while the second stage is missing)", call. = FALSE)
   } else {
     if (is.null(est1) || is.null(se1)) stop("give 'est1' and 'se1' (the first-stage estimate and standard error)", call. = FALSE)
-    est1 <- num(est1, "est1"); se1 <- num(se1, "se1")
-    n <- length(est1)
+    est1 <- num(est1, "est1"); n <- length(est1); se1 <- fill(se1, "se1", n)
     if (anyNA(est1) || anyNA(se1) || any(se1 <= 0)) stop("'est1' must be numbers and 'se1' positive numbers", call. = FALSE)
-    se1 <- rep_len(se1, n)
     if (is.null(est2) != is.null(se2)) stop("give both 'est2' and 'se2' or neither", call. = FALSE)
-    est2 <- if (is.null(est2)) rep(NA_real_, n) else rep_len(num(est2, "est2"), n)
-    se2 <- if (is.null(se2)) rep(NA_real_, n) else rep_len(num(se2, "se2"), n)
+    est2 <- if (is.null(est2)) rep(NA_real_, n) else fill(est2, "est2", n)
+    se2 <- if (is.null(se2)) rep(NA_real_, n) else fill(se2, "se2", n)
     if (any(is.na(est2) != is.na(se2)) || any(!is.na(se2) & se2 <= 0)) stop("'est2' and 'se2' must be given together, 'se2' positive", call. = FALSE)
     pz <- function(z) .gs_scales(rep(1, length(z)), z)$p      # one-sided p-value 1 - pnorm(z) by the core (information 1: only the p-value is used)
     p1 <- pz(.sx_ew("div", est1, se1))
     p2 <- ifelse(is.na(est2), NA_real_, pz(.sx_ew("div", ifelse(is.na(est2), 0, est2), ifelse(is.na(se2), 1, se2))))
+    for (k in 1:2) if (any(list(p1, p2)[[k]] %in% c(0, 1)))
+      stop("'est", k, "' is too large for 'se", k, "': the p-value of the stage is 0 or 1 in double precision", call. = FALSE)
   }
   if (is.null(level)) level <- .sx_ew("complement", s$alpha)
   if (!is.numeric(level) || length(level) != 1L || !is.finite(level) || level <= 0 || level >= 1) stop("'level' must be one number in (0, 1)", call. = FALSE)

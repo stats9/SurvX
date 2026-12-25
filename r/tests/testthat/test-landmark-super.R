@@ -173,3 +173,47 @@ test_that("landmark supermodel with direct binomial regression (binom)", {
   expect_error(plot(fit), "predict")
   expect_true("scheike_zhang_gerds2008" %in% SurvX:::.method_keys(fit))
 })
+test_that("'.' stands for the columns of the user's data, and the names of the stacked data are refused", {
+  d <- .lm_data(); d$id <- NULL
+  for (m in c("fg", "csc", "binom")) {
+    a <- landmark(Event(time, status) ~ ., d, landmarks = 0:2, horizon = 2, model = m)
+    b <- landmark(Event(time, status) ~ u + x, d, landmarks = 0:2, horizon = 2, model = m)
+    expect_equal(coef(a), coef(b), tolerance = 1e-12)
+    bad <- d; bad$.lm_s <- 1
+    expect_error(landmark(Event(time, status) ~ u, bad, landmarks = 1, horizon = 2, model = m), "`.lm_s` of data is used")
+    expect_error(landmark(Event(time, status) ~ u + cluster(x), d, landmarks = 1, horizon = 2, model = m), m, fixed = TRUE)
+  }
+})
+test_that("landmark_effect without covariates, with strata() and with offset()", {
+  d <- .lm_data()
+  b <- landmark(Event(time, status) ~ 1, d, landmarks = 0:2, horizon = 2, model = "binom", landmark_effect = ~ s)
+  expect_equal(names(coef(b)), c("(Intercept)", "s"))
+  st <- do.call(rbind, lapply(0:2, function(s) { r <- d[d$time > s, ]; r$s <- s; r$tt <- r$time - s; o <- r$tt >= 2; r$status[o] <- 0L; r$tt[o] <- 2; r }))
+  ref <- cifreg_binom(Event(tt, status) ~ s + cluster(id), st, time = 2, censoring_strata = ~ s)
+  expect_equal(unname(coef(b)), unname(coef(ref)), tolerance = 1e-9)
+  f <- landmark(Event(time, status) ~ u + strata(x), d, landmarks = 0:2, horizon = 2, model = "fg", landmark_effect = ~ s)
+  expect_equal(names(coef(f)), c("u", "s", "u:s")); expect_length(unique(f@strata), 2L)
+  o <- landmark(Event(time, status) ~ u + offset(x / 10), d, landmarks = 0:2, horizon = 2, model = "fg", landmark_effect = ~ s)
+  expect_equal(names(coef(o)), c("u", "s", "u:s")); expect_length(o@offset, o@n_stacked)
+})
+test_that("predictions of the cause-specific supermodel are named by the time since the landmark", {
+  f <- landmark(Event(time, status) ~ u, .lm_data(), landmarks = 0:2, horizon = 2, model = "csc")
+  expect_equal(colnames(predict(f, data.frame(u = 0), landmark = 1, times = c(1, 2))), c("t=1", "t=2"))
+})
+test_that("update(), summary() and methods_used() of a supermodel speak of the landmark analysis, not of the stacked data", {
+  d <- .lm_data()
+  for (m in c("fg", "csc", "binom")) {
+    f <- landmark(Event(time, status) ~ u + x, d, landmarks = 0:2, horizon = 2, model = m, landmark_effect = ~ s)
+    b <- landmark(Event(time, status) ~ u, d, landmarks = 0:2, horizon = 2, model = m, landmark_effect = ~ s)
+    expect_equal(coef(update(f, . ~ . - x)), coef(b), tolerance = 1e-12)
+    expect_equal(update(f, landmarks = c(0, 1))@landmarks, c(0, 1))
+    for (out in list(utils::capture.output(print(f, level = 0.9)), summary(f, level = 0.9)@text)) {
+      expect_match(out[1L], "Landmark supermodel"); expect_match(out[2L], "Landmarks: 0, 1, 2")
+      expect_true(any(grepl("Stacked rows: ", out)) && any(grepl("90% CI", out)))
+      expect_false(any(grepl("\\.lm_|cif_plot|ph_test|^  Subjects:", out)))
+    }
+    used <- as.data.frame(methods_used(f)); used <- stats::setNames(used[[2L]], used[[1L]])
+    expect_equal(used[["formula"]], "Event(time, status) ~ u + x"); expect_equal(used[["landmark_effect"]], "~s")
+    expect_false(any(grepl(".lm_", used, fixed = TRUE)))
+  }
+})

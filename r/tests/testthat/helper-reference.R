@@ -584,10 +584,13 @@ ref_timefix <- function(y, tol = sqrt(.Machine$double.eps)) {
   v <- m[, cols]
   u <- sort(unique(v[is.finite(v)]))
   if (length(u) < 2L) return(y)
-  du <- diff(u)
-  tied <- du <= tol | du / mean(abs(u)) <= tol
-  if (!any(tied)) return(y)
-  cuts <- u[c(TRUE, !tied)]
+  zero <- tol^1.5 * u[length(u) %/% 2L + 1L]
+  cuts <- u[1L]
+  for (b in u[-1L]) {
+    a <- cuts[length(cuts)]
+    if (!(b - a <= tol * b || a == 0 && b <= zero)) cuts <- c(cuts, b)
+  }
+  if (length(cuts) == length(u)) return(y)
   for (cn in cols) {
     ok <- is.finite(m[, cn])
     m[ok, cn] <- cuts[findInterval(m[ok, cn], cuts)]

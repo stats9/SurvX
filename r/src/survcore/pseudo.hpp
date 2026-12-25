@@ -12,7 +12,7 @@
 //     within clusters (here: the rows of a subject, Lee, Wei & Amato 1992, see expand.hpp).
 //   McCullagh & Nelder (1989), sec. 2.5 (iteratively reweighted least squares) for the fit; the constant variance
 //     function is the quasi-likelihood of `quasi(variance = "constant")`.
-// The leave-one-out estimate is recomputed exactly for every subject (O(n (n + nt))); no approximation of the
+// The leave-one-out estimate is exact for every subject (O(n nt) after sorting); no approximation of the
 // influence function is used (stability before speed, project rule 3).
 #pragma once
 #include <algorithm>
@@ -25,72 +25,94 @@
 #include "survcore/expand.hpp"
 #include "survcore/linalg.hpp"
 #include "survcore/newton.hpp"
+#include "sorting.hpp"
 
 namespace survcore {
 
 enum PseudoType { PSEUDO_CUMINC = 0, PSEUDO_SURVIVAL = 1, PSEUDO_RMST = 2, PSEUDO_RMTL = 3 };
 enum PseudoLink { PG_IDENTITY = 0, PG_LOG = 1, PG_CLOGLOG = 2, PG_LOGIT = 3 };
 
-// Aalen-Johansen state evaluated at ev[0..nt) (increasing, > 0) leaving out the subject at sorted position `skip`
-// (skip >= n: nobody). Sorted arrays: st times, sc status (0 censored, 1..K cause). Right-continuous: events at t <= tau count.
+// theta: n x nt row-major pseudo-observations; est: nt values of the full-sample estimate. ev: increasing, > 0; events at t <= ev count.
 // Restricted means: integral over [0, tau] of the step functions S (rmst) or F_cause (rmtl).
-inline void pseudo_aj_eval(const std::vector<double>& st, const std::vector<int>& sc, int cause, int type, std::size_t skip,
-                           const double* ev, std::size_t nt, double* out) {
-  const std::size_t n = st.size();
-  const double neff = static_cast<double>(skip < n ? n - 1 : n);
-  double S = 1.0, F = 0.0, areaS = 0.0, areaF = 0.0, cur = 0.0, left = 0.0;
-  std::size_t e = 0;
-  auto emit = [&](std::size_t k) {
-    const double dt = ev[k] - cur;
-    switch (type) {
-      case PSEUDO_CUMINC: out[k] = F; break;
-      case PSEUDO_SURVIVAL: out[k] = S; break;
-      case PSEUDO_RMST: out[k] = areaS + S * dt; break;
-      default: out[k] = areaF + F * dt; break;
-    }
-  };
-  for (std::size_t i = 0; i < n;) {
-    const double g = st[i];
-    double dcause = 0.0, dall = 0.0, cnt = 0.0;
-    std::size_t j = i;
-    for (; j < n && st[j] == g; ++j) {
-      if (j == skip) continue;
-      cnt += 1.0;
-      if (sc[j] >= 1) { dall += 1.0; if (sc[j] == cause) dcause += 1.0; }
-    }
-    while (e < nt && ev[e] < g) { emit(e); ++e; }
-    areaS += S * (g - cur);
-    areaF += F * (g - cur);
-    cur = g;
-    const double risk = neff - left;
-    if (dall > 0.0 && risk > 0.0) {
-      F += S * dcause / risk;                 // S(t-) dLambda_cause(t)
-      S *= 1.0 - dall / risk;
-    }
-    while (e < nt && ev[e] == g) { emit(e); ++e; }
-    left += cnt;
-    i = j;
-  }
-  while (e < nt) { emit(e); ++e; }
-}
-
-// theta: n x nt row-major pseudo-observations; est: nt values of the full-sample estimate.
+// The leave-one-out estimate is exact and is put together from three parts of the product-limit recursion, so that a subject costs O(nt) and not
+// O(n): the distinct times before the subject's own (its risk sets lose one subject), its own time (it loses the subject and its event), and the
+// later times (unchanged). The recursion is linear in S, so that the later times are summarised by the quantities of a process that starts there with
+// S = 1, F = 0; these come from a backward recursion without subtractions or divisions.
 inline void pseudo_obs(std::size_t n, const double* time, const int* status, int cause, int type, std::size_t nt, const double* ev,
                        double* theta, double* est) {
-  std::vector<std::size_t> ord(n);
+  std::vector<std::size_t> ord(n), at(n);                 // at: position of the subject's time among the distinct times
   std::iota(ord.begin(), ord.end(), 0);
-  std::stable_sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
-  std::vector<double> st(n);
-  std::vector<int> sc(n);
-  for (std::size_t q = 0; q < n; ++q) { st[q] = time[ord[q]]; sc[q] = status[ord[q]]; }
-  std::vector<double> full(nt), loo(nt);
-  pseudo_aj_eval(st, sc, cause, type, n, ev, nt, full.data());
-  if (est) for (std::size_t k = 0; k < nt; ++k) est[k] = full[k];
-  const double dn = static_cast<double>(n);
-  for (std::size_t q = 0; q < n; ++q) {
-    pseudo_aj_eval(st, sc, cause, type, q, ev, nt, loo.data());
-    for (std::size_t k = 0; k < nt; ++k) theta[ord[q] * nt + k] = dn * full[k] - (dn - 1.0) * loo[k];
+  stable_order(ord, time);
+  std::vector<double> g, all, own, risk;                  // distinct times, events of any cause and of this cause, numbers at risk
+  for (std::size_t q = 0; q < n;) {
+    const double t = time[ord[q]];
+    double da = 0.0, dc = 0.0;
+    std::size_t j = q;
+    for (; j < n && time[ord[j]] == t; ++j) {
+      const int s = status[ord[j]];
+      at[ord[j]] = g.size();
+      if (s >= 1) { da += 1.0; if (s == cause) dc += 1.0; }
+    }
+    g.push_back(t); all.push_back(da); own.push_back(dc); risk.push_back(static_cast<double>(n - q));
+    q = j;
   }
+  const std::size_t D = g.size();
+  struct State { double S = 1.0, F = 0.0, aS = 0.0, aF = 0.0; };
+  auto step = [](State& s, double da, double dc, double r) {
+    if (da > 0.0 && r > 0.0) { s.F += s.S * dc / r; s.S *= 1.0 - da / r; }
+  };
+  auto value = [type](const State& s) {
+    switch (type) { case PSEUDO_CUMINC: return s.F; case PSEUDO_SURVIVAL: return s.S; case PSEUDO_RMST: return s.aS; default: return s.aF; }
+  };
+  // state just before every distinct time when the subject left out has a later or this time (risk sets smaller by one)
+  std::vector<State> pre(D);
+  { State s;
+    double cur = 0.0;
+    for (std::size_t k = 0; k < D; ++k) {
+      s.aS += s.S * (g[k] - cur); s.aF += s.F * (g[k] - cur);
+      cur = g[k];
+      pre[k] = s;
+      step(s, all[k], own[k], risk[k] - 1.0);
+    } }
+  const double dn = static_cast<double>(n);
+  std::vector<State> post(D + 1);                         // process started just after distinct time k - 1 with S = 1, at the time ev
+  std::vector<double> full(nt);
+  for (std::size_t e = 0; e < nt; ++e) {
+    const double tau = ev[e];
+    const std::size_t m = static_cast<std::size_t>(std::upper_bound(g.begin(), g.end(), tau) - g.begin());   // distinct times <= tau
+    State s;                                              // nothing happens after the last of them
+    s.aS = m > 0 ? tau - g[m - 1] : tau;
+    post[m] = s;
+    for (std::size_t k = m; k-- > 0;) {
+      const double q = all[k] > 0.0 ? 1.0 - all[k] / risk[k] : 1.0, h = own[k] > 0.0 ? own[k] / risk[k] : 0.0, from = k > 0 ? g[k - 1] : 0.0;
+      s.F = h + q * s.F;
+      s.aF = h * (tau - g[k]) + q * s.aF;
+      s.aS = (g[k] - from) + q * s.aS;
+      s.S = q * s.S;
+      post[k] = s;
+    }
+    full[e] = value(post[0]);
+    // a subject with a time after tau: only its risk sets matter
+    State late = m > 0 ? pre[m - 1] : State();
+    if (m > 0) step(late, all[m - 1], own[m - 1], risk[m - 1] - 1.0);
+    const double from = m > 0 ? g[m - 1] : 0.0;
+    late.aS += late.S * (tau - from); late.aF += late.F * (tau - from);
+    const double later = dn * full[e] - (dn - 1.0) * value(late);
+    for (std::size_t i = 0; i < n; ++i) {
+      const std::size_t k = at[i];
+      if (k >= m) { theta[i * nt + e] = later; continue; }
+      State v = pre[k];
+      step(v, all[k] - (status[i] >= 1 ? 1.0 : 0.0), own[k] - (status[i] == cause ? 1.0 : 0.0), risk[k] - 1.0);
+      const State& p = post[k + 1];
+      const double S0 = v.S, F0 = v.F;
+      v.F = F0 + S0 * p.F;
+      v.aF += F0 * (tau - g[k]) + S0 * p.aF;
+      v.aS += S0 * p.aS;
+      v.S = S0 * p.S;
+      theta[i * nt + e] = dn * full[e] - (dn - 1.0) * value(v);
+    }
+  }
+  if (est) for (std::size_t e = 0; e < nt; ++e) est[e] = full[e];
 }
 
 inline double pg_linkinv(int link, double e) {
@@ -107,6 +129,15 @@ inline double pg_mueta(int link, double e) {
     case PG_LOG: return std::exp(e);
     case PG_CLOGLOG: return std::exp(e - std::exp(e));
     default: { const double m = 1.0 / (1.0 + std::exp(-e)); return m * (1.0 - m); }
+  }
+}
+// second derivative of the inverse link, given the mean m and its first derivative d
+inline double pg_mueta2(int link, double e, double m, double d) {
+  switch (link) {
+    case PG_IDENTITY: return 0.0;
+    case PG_LOG: return d;
+    case PG_CLOGLOG: return d * (1.0 - std::exp(e));
+    default: return d * (1.0 - 2.0 * m);
   }
 }
 inline double pg_link(int link, double m) {
@@ -139,7 +170,7 @@ inline int pseudo_gee(std::size_t N, std::size_t p, const double* y, const doubl
   if (link == PG_LOG && !(mustart > 0.0)) { *flags |= FIT_NONFINITE; return -4; }
   if (link == PG_CLOGLOG || link == PG_LOGIT) mustart = std::min(std::max(mustart, 1e-3), 1.0 - 1e-3);
   std::vector<double> b(p, 0.0), bnew(p), eta(N), mu(N), dmu(N), z(N), wt(N);
-  bool have_old = false;
+  bool have_old = false, close = false;
   for (std::size_t i = 0; i < N; ++i) { eta[i] = pg_link(link, mustart); mu[i] = mustart; }
   for (int it = 1; it <= max_iter; ++it) {
     *iterations = it;
@@ -165,8 +196,25 @@ inline int pseudo_gee(std::size_t N, std::size_t p, const double* y, const doubl
       }
     }
     for (std::size_t a = 0; a < p; ++a) for (std::size_t c = a + 1; c < p; ++c) A(a, c) = A(c, a);
-    if (!cholesky(A)) { *flags |= FIT_INFO_NOT_PD; return -4; }
-    chol_solve(A, rhs);
+    // Fisher scoring converges slowly when the residuals are large (few events, an extreme covariate value). Near the solution the step uses
+    // the exact derivative of the estimating equation, -dU/dbeta = sum w {mu'^2 - (y - mu) mu''} x x', when it is positive definite (Newton's
+    // method; the equation, and so the solution, is the same).
+    Mat O;
+    if (close && link != PG_IDENTITY) {
+      O = Mat(p);
+      for (std::size_t i = 0; i < N; ++i) {
+        const double* xi = X + i * p;
+        const double v = wi_of(w, i) * (dmu[i] * dmu[i] - (y[i] - mu[i]) * pg_mueta2(link, eta[i], mu[i], dmu[i]));
+        for (std::size_t a = 0; a < p; ++a) for (std::size_t c = 0; c <= a; ++c) O(a, c) += v * xi[a] * xi[c];
+      }
+      for (std::size_t a = 0; a < p; ++a) for (std::size_t c = a + 1; c < p; ++c) O(a, c) = O(c, a);
+      if (!cholesky(O)) O = Mat();
+    }
+    if (O.n == p) chol_solve(O, rhs);
+    else {
+      if (!cholesky(A)) { *flags |= FIT_INFO_NOT_PD; return -4; }
+      chol_solve(A, rhs);
+    }
     bnew = rhs;
     if (have_old) for (std::size_t a = 0; a < p; ++a) bnew[a] += b[a];
     // step halving towards the previous iterate while the mean or the deviance is not acceptable
@@ -192,6 +240,7 @@ inline int pseudo_gee(std::size_t N, std::size_t p, const double* y, const doubl
     for (std::size_t a = 0; a < p; ++a) { dmax = std::max(dmax, std::fabs(bnew[a] - b[a])); bmax = std::max(bmax, std::fabs(bnew[a])); }
     b = bnew;
     have_old = true;
+    close = it > 1 && dmax <= 0.1 * bmax;
     if (it > 1 && dmax <= tol * bmax) { *converged = 1; break; }
   }
   if (!*converged) *flags |= FIT_MAX_ITER;
@@ -306,7 +355,7 @@ inline int pseudo_var_corrected(std::size_t n, const double* time, const int* st
   const std::size_t N = n * nt;
   std::vector<std::size_t> ord(n);
   std::iota(ord.begin(), ord.end(), 0);
-  std::stable_sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
+  stable_order(ord, time);
   std::vector<double> st(n);
   std::vector<int> sc(n);
   for (std::size_t q = 0; q < n; ++q) { st[q] = time[ord[q]]; sc[q] = status[ord[q]]; }

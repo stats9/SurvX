@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "survcore/rounding.hpp"
 #include "area_test.hpp"
 
 namespace survcore {
@@ -100,7 +101,7 @@ inline int aj_band(const std::vector<double>& time, const std::vector<int>& stat
   if (B > 0) {
     std::vector<double> srt = out.sup;
     std::sort(srt.begin(), srt.end());
-    std::size_t k = static_cast<std::size_t>(std::ceil(static_cast<double>(B) * (1.0 - alpha)));
+    std::size_t k = static_cast<std::size_t>(ceil_near(static_cast<double>(B) * (1.0 - alpha)));
     k = std::min(std::max<std::size_t>(k, 1), srt.size());
     out.q = srt[k - 1];
     for (std::size_t i : use) {
@@ -191,7 +192,7 @@ inline int aj_diff_band(const std::vector<double>& time1, const std::vector<int>
     out.p_value = (1.0 + static_cast<double>(ge)) / (static_cast<double>(B) + 1.0);
     std::vector<double> srt = out.sup;
     std::sort(srt.begin(), srt.end());
-    std::size_t k = static_cast<std::size_t>(std::ceil(static_cast<double>(B) * (1.0 - alpha)));
+    std::size_t k = static_cast<std::size_t>(ceil_near(static_cast<double>(B) * (1.0 - alpha)));
     k = std::min(std::max<std::size_t>(k, 1), srt.size());
     out.q = srt[k - 1];
     for (std::size_t i = 0; i < r; ++i) { out.lower[i] = std::max(-1.0, out.diff[i] - out.q); out.upper[i] = std::min(1.0, out.diff[i] + out.q); }

@@ -165,7 +165,7 @@ SurvXFGPath <- S7::new_class("SurvXFGPath", package = "SurvX",
 #'   \code{predict(x, newdata, times, lambda = NULL)} \tab cumulative incidence \cr
 #'   \code{plot(x, type = )}, \code{autoplot(x, type = )} \tab coefficient paths (\code{"path"}), the
 #'     criterion against \eqn{\lambda} (\code{"select"}) or both; \code{title}, \code{subtitle}, \code{xlab}, \code{ylab} replace (a string) or
-#'     remove (\code{NULL}) the texts; \code{caption} adds a note under the figure; \code{legend}, \code{reference} (marks of the chosen \eqn{\lambda} and the
+#'     remove (\code{NULL}) the texts; \code{caption} adds a note under the figure; \code{col}, \code{lty}, \code{lwd}: one colour and line type per column, and the line width; \code{legend}, \code{reference} (marks of the chosen \eqn{\lambda} and the
 #'     zero line) and \code{interval} (the cross-validation bars) switch a layer off \cr
 #'   \code{as.data.frame(x, what = )} \tab \code{"path"} or \code{"coef"} \cr
 #'   \code{logLik}, \code{AIC}, \code{BIC}, \code{nobs}, \code{formula}, \code{update},
@@ -219,8 +219,9 @@ SurvXFGPath <- S7::new_class("SurvXFGPath", package = "SurvX",
 #' Every solution satisfies the optimality conditions of the objective to \code{tol}. With
 #' \eqn{\lambda = 0} the fit equals \code{\link{fg}} and integer weights equal replicated rows
 #' (\eqn{10^{-6}}{1e-6} or closer, tests of the package). Without competing events the LASSO, ridge
-#' and elastic net agree with \code{glmnet} (Cox, Breslow ties) and with competing events with
-#' \code{fastcmprsk::fastCrrp}.
+#' and elastic net agree with \code{glmnet} (Cox, Breslow ties) to \eqn{10^{-8}}{1e-8}, and with competing
+#' events with \code{fastcmprsk::fastCrrp} to \eqn{2 \times 10^{-8}}{2e-8}. With SCAD and MCP
+#' \code{fastCrrp} can stop at another point; its objective was never smaller than that of \code{fg_path()}.
 #' @references
 #' Fu Z, Parikh CR, Zhou B (2017) Penalized variable selection in competing risks regression.
 #'   Lifetime Data Analysis 23:353-376.
@@ -437,7 +438,8 @@ fg_path <- function(formula, data, cause = 1L, penalty = c("lasso", "ridge", "en
   beta <- stats::setNames(object@beta[k, ], colnames(object@beta))
   Xn <- .sx_newX(object, newdata); nr <- nrow(Xn); nt <- length(times)
   out <- matrix(0, nr, nt, dimnames = list(NULL, paste0("t=", times)))
-  bh <- .fg_fit_baseline(object@time, object@status, object@X, beta, object@cause, object@entry, object@weights, object@offset,
+  at <- .sx_centred(object@X, beta, Xn); Xn <- at$Xn
+  bh <- .fg_fit_baseline(object@time, object@status, at$X, beta, object@cause, object@entry, object@weights, object@offset,
                          object@strata, object@cens_group, object@entry_weights %||% "zhang", cens_z = object@cens_z, trunc_z = object@trunc_z)
   sn <- .sx_newstrata(object, newdata)
   on <- .sx_newoffset(object, newdata)
@@ -502,7 +504,7 @@ S7::method(print, SurvXFGPath) <- function(x, ...) {
     if (!x@convex[k]) cat("Note: the objective is not locally convex at this solution; other local optima may exist.\n")
     if (!x@converged[k]) cat("Note: the fit at this lambda did not converge.\n")
   }
-  cat("\n", .method_lines(.method_keys(x)), sep = "\n")
+  cat("", .method_lines(.method_keys(x)), sep = "\n")
   invisible(x)
 }
 
@@ -526,7 +528,7 @@ S7::method(print, SurvXFGPath) <- function(x, ...) {
   names(tab)[1L] <- ""
   cat("\nPath (", length(show), " of ", nl, " values; all with as.data.frame(x)):\n", sep = "")
   cat(.table_lines(tab), sep = "\n")
-  cat("\n", .method_lines(.method_keys(x)), sep = "\n")
+  cat("", .method_lines(.method_keys(x)), sep = "\n")
   invisible(x)
 }
 S7::method(summary, SurvXFGPath) <- .penfg_summary
@@ -597,9 +599,10 @@ S7::method(simulate, SurvXFGPath) <- .sx_no_simulate("a penalised Fine-Gray path
 }
 
 .fgp_plot_impl <- function(x, type = c("both", "path", "select"), title = .sx_auto, subtitle = .sx_auto,
-                                          xlab = .sx_auto, ylab = .sx_auto, ...) {
+                                          xlab = .sx_auto, ylab = .sx_auto, col = NULL, lty = NULL, lwd = NULL, ...) {
   type <- match.arg(type)
   d <- .penfg_plot_data(x, type)
+  one <- (col %||% .okabe_ito)[1L]
   op <- graphics::par(mfrow = if (type == "both") c(1L, 2L) else c(1L, 1L), mar = c(5.4, 4.5, 5, 1)); on.exit(graphics::par(op))
   keep <- d$keep; lam <- x@lambda[keep]
   xlim <- range(lam)
@@ -607,15 +610,23 @@ S7::method(simulate, SurvXFGPath) <- .sx_no_simulate("a penalised Fine-Gray path
   if (type != "select") {
     lb <- .sx_override(d$path, title, subtitle, xlab, ylab)
     B <- x@beta[keep, , drop = FALSE]; p <- ncol(B)
-    col <- rep_len(.okabe_ito, p); lty <- rep_len(rep(1:4, each = length(.okabe_ito)), p)
-    .sx_canvas(list(...), lam, B, type = "l", log = "x", xlim = xlim, col = col, lty = lty, lwd = 1.5,
+    col <- rep_len(col %||% .okabe_ito, p); lty <- if (is.null(lty)) .sx_lty(p) else rep_len(lty, p)
+    last <- B[nrow(B), ]; lab <- which(last != 0)
+    if (length(lab) > 10L) lab <- lab[order(abs(last[lab]), decreasing = TRUE)[1:10]]
+    pin <- graphics::par("pin")[1L]; nm <- .sx_fit_label(colnames(B)[lab], 0.3 * pin, 0.7)           # the names stand at the left ends of the curves
+    part <- if (length(lab)) min(0.35, (max(graphics::strwidth(nm, units = "inches", cex = 0.7)) + 0.08) / pin) else 0
+    room <- xlim[1L] * (xlim[1L] / xlim[2L])^(part / (1 - part))
+    .sx_canvas(list(...), lam, B, type = "l", log = "x", xlim = c(room, xlim[2L]), col = col, lty = lty, lwd = lwd %||% 1.5,
                       xlab = lb$xlab %||% "", ylab = lb$ylab %||% "", .fun = graphics::matplot)
     .sx_abline(h = 0, col = "grey60")
     marks()
-    last <- B[nrow(B), ]
-    lab <- which(last != 0)
-    if (length(lab) > 10L) lab <- lab[order(abs(last[lab]), decreasing = TRUE)[1:10]]
-    if (length(lab)) graphics::text(min(lam), last[lab], .sx_fit_label(colnames(B)[lab], 0.8 * graphics::par("pin")[1L], 0.75), col = col[lab], cex = 0.75, pos = 4, offset = 0.1)
+    if (length(lab)) {
+      o <- order(last[lab]); lab <- lab[o]; at <- last[lab]; gap <- 1.1 * graphics::strheight("M", cex = 0.7)
+      for (i in seq_along(at)[-1L]) at[i] <- max(at[i], at[i - 1L] + gap)                               # the names never cover each other
+      top <- graphics::par("usr")[4L] - gap / 2
+      if (at[length(at)] > top) { at[length(at)] <- top; for (i in rev(seq_along(at))[-1L]) at[i] <- min(at[i], at[i + 1L] - gap) }
+      graphics::text(min(lam), at, nm[o], col = col[lab], cex = 0.7, pos = 2, offset = 0.2)
+    }
     sb <- .gs_wrap(lb$sub, 50); .sx_title(lb$title, line = 2 + 0.9 * max(0, length(sb) - 1L))
     for (i in seq_along(sb)) graphics::mtext(sb[i], side = 3, line = 0.5 + 0.9 * (length(sb) - i), cex = 0.75)
   }
@@ -625,7 +636,7 @@ S7::method(simulate, SurvXFGPath) <- .sx_no_simulate("a penalised Fine-Gray path
     yl <- range(c(v[ok], d$lo[keep][ok], d$hi[keep][ok]))
     .sx_canvas(list(...), lam[ok], v[ok], log = "x", xlim = xlim, ylim = yl, type = "n", xlab = lb$xlab %||% "", ylab = lb$ylab %||% "")
     if (d$crit == "cv") .sx_segi(lam[ok], d$lo[keep][ok], lam[ok], d$hi[keep][ok], col = "grey70")
-    graphics::points(lam[ok], v[ok], pch = 16, cex = 0.6, col = .okabe_ito[1L])
+    graphics::points(lam[ok], v[ok], pch = 16, cex = 0.6, col = one)
     marks()
     if (d$crit == "cv" && !is.na(x@index[["1se"]])) .sx_abline(v = x@lambda[x@index[["1se"]]], lty = 2, col = "grey30")
     sb <- .gs_wrap(lb$sub, 50); .sx_title(lb$title, line = 2 + 0.9 * max(0, length(sb) - 1L))
@@ -643,15 +654,16 @@ S7::method(plot, SurvXFGPath) <- function(
     ylab = .sx_auto,
     caption = NULL,
     legend = TRUE, reference = TRUE, interval = TRUE, shade = TRUE,
+    col = NULL, lty = NULL, lwd = NULL,
     ...) {
   .sx_check_args()
   .sx_method_cause(list(...), x, "plot()")
-  .sx_plot_caption(caption, y_in = 0.15, layers = list(legend = legend, reference = reference, interval = interval, shade = shade), function() .fgp_plot_impl(x, type = type, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, ...))
+  .sx_plot_caption(caption, y_in = 0.15, layers = list(legend = legend, reference = reference, interval = interval, shade = shade), function() .fgp_plot_impl(x, type = type, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, col = col, lty = lty, lwd = lwd, ...))
 }
 
 
 .fgp_autoplot_impl <- function(object, type = c("path", "select"), title = .sx_auto, subtitle = .sx_auto,
-                                              xlab = .sx_auto, ylab = .sx_auto, ...) {
+                                              xlab = .sx_auto, ylab = .sx_auto, col = NULL, lty = NULL, lwd = NULL, ...) {
   if (!requireNamespace("ggplot2", quietly = TRUE)) stop("autoplot() needs the ggplot2 package", call. = FALSE)
   x <- object; type <- match.arg(type)
   d <- .penfg_plot_data(x, type)
@@ -661,9 +673,9 @@ S7::method(plot, SurvXFGPath) <- function(
     B <- x@beta[keep, , drop = FALSE]; p <- ncol(B)
     df <- data.frame(lambda = rep(x@lambda[keep], p), coef = as.double(B), term = factor(rep(colnames(B), each = nrow(B)), colnames(B)))
     g <- ggplot2::ggplot(df, ggplot2::aes(x = .data[["lambda"]], y = .data[["coef"]], colour = .data[["term"]], linetype = .data[["term"]])) +
-      ggplot2::geom_hline(yintercept = 0, colour = "grey60") + ggplot2::geom_line(linewidth = 0.7) +
-      ggplot2::scale_colour_manual(values = rep_len(.okabe_ito, p)) +
-      ggplot2::scale_linetype_manual(values = rep_len(rep(1:4, each = length(.okabe_ito)), p)) +
+      ggplot2::geom_hline(yintercept = 0, colour = "grey60") + ggplot2::geom_line(linewidth = lwd %||% 0.7) +
+      ggplot2::scale_colour_manual(values = rep_len(col %||% .okabe_ito, p)) +
+      ggplot2::scale_linetype_manual(values = if (is.null(lty)) .sx_lty(p) else rep_len(lty, p)) +
       ggplot2::theme_minimal()
     if (p > 12L) g <- g + ggplot2::theme(legend.position = "none")
   } else {
@@ -672,7 +684,7 @@ S7::method(plot, SurvXFGPath) <- function(
     df <- df[is.finite(df$value), , drop = FALSE]
     g <- ggplot2::ggplot(df, ggplot2::aes(x = .data[["lambda"]], y = .data[["value"]])) + ggplot2::theme_minimal()
     if (d$crit == "cv") g <- g + ggplot2::geom_linerange(ggplot2::aes(ymin = .data[["lo"]], ymax = .data[["hi"]]), colour = "grey70")
-    g <- g + ggplot2::geom_point(colour = .okabe_ito[1L], size = 1)
+    g <- g + ggplot2::geom_point(colour = (col %||% .okabe_ito)[1L], size = 1)
     if (d$crit == "cv" && !is.na(x@index[["1se"]])) g <- g + ggplot2::geom_vline(xintercept = x@lambda[x@index[["1se"]]], linetype = 2, colour = "grey30")
   }
   if (!is.na(d$k)) g <- g + ggplot2::geom_vline(xintercept = x@lambda[d$k], linetype = 3, colour = "grey30")
@@ -689,5 +701,9 @@ S7::method(autoplot, SurvXFGPath) <- function(
     ylab = .sx_auto,
     caption = NULL,
     legend = TRUE, reference = TRUE, interval = TRUE, shade = TRUE,
-    ...) .sx_autoplot_caption(caption, layers = list(legend = legend, reference = reference, interval = interval, shade = shade), g = .fgp_autoplot_impl(object, type = type, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, ...))
+    col = NULL, lty = NULL, lwd = NULL,
+    ...) {
+  .sx_check_args()
+  .sx_autoplot_caption(caption, layers = list(legend = legend, reference = reference, interval = interval, shade = shade), g = .fgp_autoplot_impl(object, type = type, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, col = col, lty = lty, lwd = lwd, ...))
+}
 

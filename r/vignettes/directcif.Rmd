@@ -112,6 +112,17 @@ cif_plot(w, type = "marginal", reference = TRUE, cause = 1, xlab = "Years",
 Look for systematic departures, not for small wiggles of the step function at late times, where few patients remain
 (three at 30 years).
 
+The formal counterpart is `cum_resid_test()`: cumulative sums of residuals, compared with simulated paths of a correct model (Li,
+Scheike and Zhang 2015). It asks whether the effects are proportional over time:
+
+```{r cum-resid}
+cum_resid_test(w, B = 500, seed = 1)
+```
+
+Nothing speaks against a constant effect of the M-spike, the covariate of interest. The effect of age does change: old patients progress early or die
+first, so that their curve flattens sooner. The ratio of age is therefore an average over follow-up, and the predictions for very different ages
+are to be compared with the nonparametric curves of age groups before they are used.
+
 ### Absolute risks and time lost
 
 Two patients of average M-spike, 60 and 80 years old:
@@ -265,13 +276,17 @@ Jeong JH, Fine JP (2007). Parametric regression on cumulative incidence function
 Kyle RA, Therneau TM, Rajkumar SV, et al. (2002). A long-term study of prognosis in monoclonal gammopathy of
 undetermined significance. *New England Journal of Medicine* 346:564-569.
 
+Li J, Scheike TH, Zhang MJ (2015). Checking Fine and Gray subdistribution hazards model with cumulative sums of
+residuals. *Lifetime Data Analysis* 21:197-218.
+
 Morris TP, White IR, Crowther MJ (2019). Using simulation studies to evaluate statistical methods. *Statistics in
 Medicine* 38:2074-2102.
 
 Shi H, Cheng Y, Jeong JH (2013). Constrained parametric model for simultaneous inference of two cumulative
 incidence functions. *Biometrical Journal* 55:82-96.
 
+All sources of the method: `sx_references("directcif")`.
+
 ```{r session, eval = TRUE}
-sx_references("directcif")
 sessionInfo()
 ```

@@ -34,17 +34,22 @@ assess(
   calibration_band = 0L,
   se = c("estimated", "conservative"),
   by = NULL,
-  cutoffs = NULL
+  cutoffs = NULL,
+  outcome = NULL
 )
 }
 \arguments{
-\item{x}{a fitted model of the package, a \code{\link{risk_input}} object, or a (named) list of them.}
+\item{x}{a fitted model of the package or of another package, a model written by the user (see the section on models that are not of this package), a
+\code{\link{risk_input}} object, or a (named) list of them. A source without a name is named by its class. With \code{outcome} also a vector of
+predicted probabilities, or a matrix or data frame with one source in each column.}
 
 \item{time, status}{follow-up time and status (0 = censored, 1..K = cause) as vectors, or the names of columns of
 \code{data}. May be omitted when \code{x} contains a fitted model (taken from its formula and \code{data}).}
 
 \item{data}{the data frame the models predict for (the evaluation sample). For a fitted model without \code{data}
-the data of the fit are used (an apparent evaluation, optimistic).}
+the data of the fit are used (an apparent evaluation, optimistic). The subjects with a
+missing value in a variable of any of the models are left out for every source, and a note gives their number (when the outcome is taken from a
+model, or when \code{time} and \code{status} are given and every source is a model of this package).}
 
 \item{times}{the horizons. Default: the times of the \code{risk_input} objects (common ones), otherwise the quartiles
 of the event times of the cause.}
@@ -70,9 +75,8 @@ distribution of the predicted risks when there is no other).}
 \code{risk_input} object: a \code{function(object, newdata, times, cause)} that returns a matrix with one row per
 subject (in the order of \code{data}) and one column per time, the probability that the event (competing risks: the
 cumulative incidence of the cause) has occurred by that time; it may name fewer arguments. One function for all sources
-or a list named like the sources. Without it, models of other packages are asked through
-\code{riskRegression::predictRisk()}, which knows \code{coxph}, \code{cph}, \code{CauseSpecificCox}, \code{FGR},
-\code{rfsrc}, \code{ranger}, \code{glm} and more.}
+or a list named like the sources. Without it, see the section on models that are not of
+this package.}
 
 \item{score}{the risk score of the concordance index when it cannot be found: a numeric vector (one per subject, larger =
 higher risk) or a \code{function(object, newdata)}, one for all sources or a list named like the sources. Found
@@ -83,13 +87,15 @@ linear predictor).}
 \code{NULL} or \code{"km"} (default): the Kaplan-Meier estimate of the censoring distribution, valid when censoring does
 not depend on covariates. A one-sided formula such as \code{~ age + sex} (or \code{~ age + strata(centre)}): a Cox model
 for the censoring time on those columns of \code{data} (Gerds and Schumacher 2006), for censoring that depends on covariates;
-\code{~ strata(centre)} alone gives the Kaplan-Meier estimate within strata. Or the weights themselves, from your own
+\code{~ strata(centre)} alone gives the Kaplan-Meier estimate within strata; \code{cluster()}, \code{frailty()}, \code{tt()}, \code{offset()} and \code{.}
+are refused there. Or the weights themselves, from your own
 censoring model: a matrix with one row per subject and one column per time (\code{1/G(T_i-)} for a subject with an event
 by the time, \code{1/G(t)} for one still at risk after it, 0 for one censored before it), or a
 \code{function(data, times, time, status)} returning such a matrix.}
 
 \item{check_censoring}{\code{TRUE} (default): with the Kaplan-Meier weights and \code{data}, test whether censoring depends on
-the columns of \code{data} and warn when it does.}
+the columns of \code{data} (at most 30) and say so in a note when it does. Columns that are the outcome, that have one value for each
+status (the status under another coding) or that number the subjects are not used.}
 
 \item{landmark}{\code{NULL} (default) or one time \eqn{s}: evaluate the risk in the window after \eqn{s} of the subjects still
 event-free and under observation at \eqn{s}: those with time above \eqn{s} and, with delayed entry, entry at or before
@@ -118,12 +124,12 @@ before the model was fitted is not repeated; to validate it, give \code{fit} wit
 score (with IPA), the AUC, O/E and ICI (\code{"calibration"}), the calibration slope, D and \eqn{R^2_D}, the concordance index
 and the sensitivity, specificity and predictive values at \code{cutoffs} that \code{measures} asks for (the last in
 \code{as.data.frame(x, what = "validation_threshold")}). The validated value is the one of the pooled out-of-fold risks, or the
-apparent value minus the mean bootstrap optimism (Efron 1983; Harrell et al. 1996; the .632+ correction is not used, as it is
+apparent value minus the mean bootstrap optimism over the replicates in which it is defined, missing when fewer than half are (Efron 1983; Harrell et al. 1996; the .632+ correction is not used, as it is
 defined for a prediction-error loss, not for an index of discrimination). D and the concordance index use the linear predictor of
 each refitted model; the bootstrap does not use clusters in these statistics. No published study validates the correction for
 these measures with censored data, and a note says so. A request for none of these stops.}
 
-\item{folds, B}{number of folds of the cross-validation, number of bootstrap replicates. The folds are stratified by the event
+\item{folds, B}{number of folds of the cross-validation (no effect otherwise), number of bootstrap replicates (no effect without them). The folds are stratified by the event
 status, as in \code{\link{compare_models}}; with \code{cluster} they keep whole clusters.}
 
 \item{seed, rng}{seed of the folds and of the bootstrap, and the generator (\code{"R"}: set by \code{set.seed()} when \code{seed} is
@@ -138,7 +144,7 @@ the times inside the follow-up, without a warning (a note lists the times left o
 
 \item{weights}{case weights, one per subject: a column of \code{data} or a vector (a column name is needed when subjects with missing values in the model are left out). Every measure is the one of the data set in which subject \eqn{i} is repeated \code{weights[i]} times (exact for whole-number weights), including the Kaplan-Meier estimate of the censoring distribution; weights of a sampling design (the inverse of the inclusion probability) estimate the measures of the population. The standard errors use the influence functions, with the weights as part of each subject's data (an extension of the cited estimators, validated against repeated rows and by Monte Carlo). The grouped calibration table forms its risk groups from equal numbers of subjects.}
 
-\item{calibration_band}{number of bootstrap replicates of a pointwise percentile band for the smooth calibration curve (0, the default: no band; 200 is usual). Whole clusters are resampled when \code{cluster} is given; the seed is \code{seed}/\code{rng}. The band is an application of the percentile bootstrap to the curve of Austin et al. (2020) and is offered without a published study of its coverage; a note says so.}
+\item{calibration_band}{number of bootstrap replicates of a pointwise percentile band for the smooth calibration curve (0, the default: no band; otherwise at least 20; 200 is usual). Whole clusters are resampled when \code{cluster} is given; the seed is \code{seed}/\code{rng}. The band is an application of the percentile bootstrap to the curve of Austin et al. (2020) and is offered without a published study of its coverage; a note says so.}
 
 \item{se}{how the standard errors of the Brier score, the AUC, the integrated Brier score and their differences treat the censoring weights: \code{"estimated"} (the default) includes the estimation of the censoring distribution in the influence function (Blanche et al. 2013; equal to \code{riskRegression::Score(conservative = FALSE)}); \code{"conservative"} takes the weights as known, which gives larger values (\code{riskRegression::Score(conservative = TRUE)}). The same holds for a Kaplan-Meier model within strata and for a Cox model of the censoring time (\code{censoring = ~ strata(g)} or \code{~ x1 + x2}); weights supplied by the user (a matrix or function) are taken as known. With \code{weights} or \code{cluster} the estimated form is an extension (checked against repeated rows and a bootstrap that re-estimates the weights).}
 
@@ -151,11 +157,15 @@ positive and negative predictive value of calling a subject positive when the pr
 (\code{B} replicates, \code{seed}/\code{rng}, whole clusters when \code{cluster} is given). The values are those of the cumulative/dynamic ROC curve of
 \code{\link{roc_curve}} (Heagerty et al. 2000; Blanche et al. 2013 with competing risks); the predictive values use the prevalence of the sample.
 No published study validates the coverage of the interval for these values, and a note says so.}
+
+\item{outcome}{\code{NULL} (default), or a binary outcome in place of \code{time} and \code{status}: 0/1, logical or a factor with two levels (the second level is the
+case), as a vector or the name of a column of \code{data}. No missing values. See the section on a binary outcome.}
 }
 \value{
 An S7 object of class \code{RiskAssessment}: \code{table} (a row per source and time), \code{calibration},
-  \code{decision}, \code{concordance}, \code{measures}, \code{skipped} (measure and reason) and \code{notes}.
-  \code{print()}, \code{summary()}, \code{as.data.frame()} and \code{plot()} (calibration and decision curves).
+  \code{decision}, \code{concordance}, \code{integrated}, \code{roc}, \code{slope}, \code{dstat}, \code{threshold} and \code{validation} (\code{NULL} where
+  not computed), \code{outcome} (\code{NULL} unless the outcome is binary), \code{measures}, \code{skipped} (measure and reason) and \code{notes}. \code{print()}, \code{summary()}, \code{as.data.frame()} and
+  \code{plot()} with six figures.
 }
 \description{
 One entry point for the evaluation of predicted risks of an event, or of the cumulative incidence of a cause with
@@ -168,7 +178,8 @@ and says which it skipped and why.
 
 \strong{Use it when} the report asks how well risk predictions work at the horizons that matter: for one event type or
 one cause with competing risks, under right censoring, for models of this package, of other packages, or for risks given
-as numbers. Delayed entry of the evaluation data is not taken into account.
+as numbers; with delayed entry, from a landmark time (\code{landmark}). For a binary outcome that is known for every subject (no time and
+no censoring) give \code{outcome} and the predicted probabilities: \code{assess(p, outcome = y)}.
 
 \strong{Use something else when} competing models are to be fitted and cross-validated in one step
 (\code{\link{compare_models}}, \code{\link{model_scan}}), a single number is needed (\code{\link{brier_score}},
@@ -186,8 +197,7 @@ So \code{"auto"} gives the concordance index only when every source has such a s
 one, and \code{measures = "cindex"} uses the risk at the first time as the score, with a note. A measure that cannot be
 computed (no events by a time) is skipped with the reason.
 
-\strong{Choosing the measures.} \code{measures} takes any of \code{"brier"}, \code{"auc"}, \code{"calibration"},
-\code{"decision"} and \code{"cindex"}, alone or together, and only those are computed and shown; the censoring weights are
+\strong{Choosing the measures.} \code{measures} takes the measures of its description, alone or together, and only those are computed and shown; the censoring weights are
 made once and shared. Asking for a measure that \code{"auto"} would skip is allowed and comes with a note (the decision curve
 of several horizons is drawn at the last one).
 
@@ -210,7 +220,7 @@ being called negative among the non-cases (the share of non-cases cleared). The 
 positive (of the subjects who would be treated, the share who needed it), the \emph{negative predictive value} (NPV) the probability of being a non-case among those called negative.
 Sensitivity and specificity do not depend on how frequent the event is, the predictive values do: a model with the same sensitivity and specificity has a lower PPV and a higher
 NPV where the event is rarer. A lower cutoff raises sensitivity and NPV and lowers specificity and PPV. Subjects censored before \eqn{t} are handled by the inverse probability
-of censoring weights, and with competing events a subject with another cause by \eqn{t} is a non-case.
+of censoring weights, and with competing events a subject with another cause by \eqn{t} is a non-case. A predictive value is missing when nobody is on its side of the cutoff.
 
 \strong{Further measures.} \code{"ibs"} is the integrated Brier score over the given \code{times} (Graf et al. 1999; the trapezoid
 average of the Brier score, chosen by \code{"auto"} when there are two or more times); its standard error is the average of the influence functions of the Brier scores (see \code{se}). \code{"roc"} is the time-dependent ROC curve at one time (Blanche et al. 2013), whose area is the AUC; draw it with
@@ -218,14 +228,14 @@ average of the Brier score, chosen by \code{"auto"} when there are two or more t
 complementary log-log of the predicted risk in a Fine-Gray model (a Cox model without competing events), 1 = right scale; with competing
 events no accepted published definition exists, and the output says so in a note. \code{"d"} (asked for explicitly) is the Royston-Sauerbrei
 \eqn{D} and \eqn{R^2_D} of the prognostic index of each source (Collett 2015, sec. 3.12.1): \eqn{D = \sqrt{8/\pi}} times the coefficient of the normal scores of the
-index in a Cox model, \eqn{R^2_D = D^2/(D^2 + \pi^2/6)}, with the Wald interval of that coefficient; it is defined for one type of event only (a message otherwise) and
+index in a Cox model, \eqn{R^2_D = V/(V + \pi^2/6)} with \eqn{V = \pi D^2/8}, with the Wald interval of that coefficient; it is defined for one type of event only (a message otherwise) and
 not with \code{weights} or \code{cluster}; it does not depend on \code{times}. \code{plot(fit, what = )} draws \code{"calibration"}
 (risk groups and the smooth curve), \code{"brier"} and \code{"auc"} over time, \code{"roc"}, \code{"risk"} (distribution of the predicted
 risks) and \code{"decision"}; each plot carries a note on how to read it as its default caption. Every text is an argument
 (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}: the package text when not given, a string to replace
 it, \code{NULL} to remove it) and every layer can be switched off without computing again (\code{legend}, \code{reference}: the
 diagonal, the null model or the chance level; \code{interval}: the bars at each time; \code{band}: the bootstrap band of the
-calibration curve); \code{col} and \code{lwd} give the colours and line width.
+calibration curve; \code{points}: its risk groups; \code{smooth}: the smooth curve itself); \code{col}, \code{lty} and \code{lwd} give the colours, line types and line width.
 
 \strong{Sources and what is checked.} A source is a model of this package, a \code{risk_input} object, or a model of
 another package. If \code{assess()} cannot get predictions from an object, or the predictions have the wrong shape (not
@@ -240,6 +250,27 @@ better than they are; give \code{data} that were not used to fit the model.
 \strong{Censoring.} The measures weight by the inverse probability of censoring estimated by the Kaplan-Meier
 estimator of the censoring distribution; this is valid when censoring does not depend on covariates.
 }
+\section{Models that are not of this package}{
+
+\code{assess()}, \code{\link{compare_models}} and \code{\link{model_scan}} read the risk of such a model in the same way, by the first of these that exists:
+\enumerate{
+  \item the function in \code{predict} (\code{assess()} only), or the one registered for its class with \code{\link{assess_register}};
+  \item \code{riskRegression::predictRisk()}, for \code{coxph}, \code{cph}, \code{psm}, \code{survreg}, \code{CauseSpecificCox}, \code{FGR}, \code{rfsrc}, \code{ranger} and
+    others; \code{coxph} and \code{flexsurvreg} need no other package than their own (a \code{coxph} without
+    \code{x = TRUE} is refused when the data it was fitted to are gone or have changed);
+  \item a method \code{predict(object, newdata, times, cause)} of its class that returns the risk (one row per subject, one column per time): the way for a
+    model written by the user.
+}
+The most specific class of the object decides. A model without a time is never taken in silence: \code{glm} is evaluated at one time only, with a warning,
+because its probability is that of the outcome it was fitted to, and a class whose \code{predict()} has no argument \code{times} (\code{lm}, \code{nnet}, \code{glmnet}) is
+refused. For a model that gives only a linear predictor or a score, put the score in a column \code{lp} of the training and of the evaluation data, fit
+\code{cox(Event(time, status) ~ lp)} to the training data and assess that fit; for the ranking alone use \code{\link{cindex}} or \code{\link{roc_curve}}.
+
+Three mistakes are named by a warning and a note: an AUC whose whole interval is below 0.5 or predictions that fall with time (survival probabilities given
+as risks), a \code{status} that has only the values 1 and 2 (1 = censored, 2 = event in some programs), and a model fitted with one type of event that is
+evaluated on an outcome with competing events, whose risk is too high as a cumulative incidence (Austin et al. 2016).
+}
+
 \section{Evaluation from a later time (\code{landmark = }) and delayed entry}{
 
 With delayed entry (\code{Event(time, status, entry = )}) subjects are not observed from time 0, so measures from time 0
@@ -275,6 +306,29 @@ cannot be computed and \code{assess()} stops; give \code{landmark = s}. The meas
 }
 }
 
+\section{A binary outcome}{
+
+With \code{outcome} the sources predict the probability of the case, and the outcome of every subject is known: there is no time and no censoring. The measures are the
+Brier score with the index of prediction accuracy, the AUC with its variance and paired tests (DeLong et al. 1988), calibration, the calibration slope with the
+calibration in the large, the decision curve and the ROC curve (\code{"auto"}: all of these), and \code{"threshold"} with \code{cutoffs}.
+
+\emph{Calibration} uses logistic models of the outcome. The smooth curve, with ICI, E50 and E90, is that of a restricted cubic spline (3 knots) of the logit of the
+predicted probability (Austin et al. 2020). The \emph{calibration slope} is the coefficient of that logit: 1 is the right scale, below 1 the predictions are too extreme (the usual sign of
+overfitting). The \emph{calibration in the large} is the intercept when the slope is fixed at 1: 0 is right, below 0 the probabilities are too high on average (Steyerberg et al.
+2004). Do not use a constant time with \code{time} and \code{status} instead: the calibration curve is then that of a proportional hazards model, which does
+not fit a binary outcome well.
+
+\emph{Sources.} A vector of probabilities, a \code{risk_input} object with one time, or a model with \code{data}: \code{glm} with a binomial family, \code{rms::lrm},
+\code{rpart}, \code{randomForest}, \code{ranger(probability = TRUE)}, \code{caret::train}, classes with a method for \code{riskRegression::predictRisk}, a class registered with
+\code{\link{assess_register}}, and any other with \code{predict = function(object, newdata)}. Models of a time to an event are refused.
+
+\emph{Arguments.} \code{time}, \code{status}, \code{times}, \code{cause}, \code{score}, \code{censoring}, \code{check_censoring}, \code{landmark}, \code{cindex_method},
+\code{cindex_tied_censoring}, \code{tau}, \code{beyond} and \code{se} belong to a time to an event and are refused with \code{outcome}; so are the measures \code{"ibs"},
+\code{"cindex"} (the concordance index of a binary outcome is its AUC) and \code{"d"}. \code{weights}, \code{cluster}, \code{by}, \code{calibration_band} and \code{validation} (with
+\code{fit}) work as for a time to an event. The tables have no column \code{time}, the slot \code{slope} holds the calibration in the large, and the slot \code{outcome} the name of
+the outcome and how its case is written.
+}
+
 \section{Interpreting the result}{
 
 Read each table with its direction, printed above it. For example: \emph{Brier 0.180 against 0.181 for the null model, IPA
@@ -292,6 +346,9 @@ point on average. None of these is a causal effect, and measures computed on the
     not carry the outcome.}
   \item{\code{element ... of x is a table or vector of numbers: it needs its times}}{wrap it with
     \code{\link{risk_input}(risk, times = )}.}
+  \item{\code{with outcome = (a binary outcome) there is no time and no censoring ...}}{leave the named arguments out, or give \code{time} and
+    \code{status} in place of \code{outcome}.}
+  \item{\code{the predictions are not probabilities}}{give the probability of the case, not a linear predictor.}
   \item{\code{element ... of x is the result of km() ...}}{curves by group predict no risk for each subject; give a
     regression model or a \code{risk_input()} object.}
   \item{\code{validation: ... cannot be refitted from its stored call}}{see \code{fit}.}
@@ -303,7 +360,7 @@ point on average. None of these is a causal effect, and measures computed on the
   \item{\code{measures = "ibs" needs two or more times}}{the integrated Brier score averages over times.}
   \item{\code{every time is beyond the last observed time}, or the warning \code{assess(): ...}}{choose \code{times}
     within the follow-up; see \code{beyond}.}
-  \item{A warning that censoring depends on covariates}{give a model for the censoring distribution in
+  \item{A note that censoring depends on covariates}{give a model for the censoring distribution in
     \code{censoring}.}
   \item{\code{Measures not computed}}{the measure does not suit the data or the input; the reason is printed with it.}
 }
@@ -313,14 +370,16 @@ point on average. None of these is a causal effect, and measures computed on the
 
 \code{x} takes models of the package, \code{\link{risk_input}} objects and models of other packages. The result has
 \code{print()}, \code{summary()}, \code{as.data.frame()} (\code{what = } for the further blocks), \code{plot()},
-\code{ggplot2::autoplot()} and \code{\link{sx_references}}. It is not a model: \code{predict()} and \code{coef()} are not
+\code{ggplot2::autoplot()}, \code{\link{sx_references}} and \code{\link{report}(x, file)} (one HTML file with the summary, every figure, the
+tables, the methods in words, the settings, the call and the references). It is not a model: \code{predict()} and \code{coef()} are not
 defined, and it cannot be passed to \code{\link{compare_models}}, which needs a formula or the models themselves.
 }
 
 \section{Validation}{
 
 The measures equal those of \code{riskRegression::Score} (Brier score, AUC), of \code{survival::survfit} (observed risk) and
-of \code{survival::concordance} to rounding error; the comparisons are in the validation suite of the package (directory
+of \code{survival::concordance} to rounding error; those of a binary outcome equal \code{riskRegression::Score}, \code{pROC}, \code{dcurves} and logistic models of
+\code{stats::glm} to rounding error (the standard error of the slope to 1e-8, where the iterations of \code{glm} end); the comparisons are in the validation suite of the package (directory
 \code{validation}).
 }
 
@@ -347,6 +406,12 @@ p <- predict(fit, d, times = 2)[, 1]
 assess(risk_input(p, times = 2, label = "external"), time = d$time, status = d$status)
 ## only one measure
 assess(fit, data = d, times = c(1, 2), measures = "brier")
+## a binary outcome, without time: probabilities, and a logistic model with them
+d$y <- rbinom(n, 1, plogis(-0.5 + d$x))
+p <- plogis(-0.4 + 0.8 * d$x)
+a <- assess(list(rule = p, logistic = glm(y ~ x, binomial, d)), outcome = "y", data = d)
+a
+plot(a, what = "calibration")
 ## a landmark supermodel, evaluated at landmark 1 for the window of 2 after it
 lm <- landmark(Event(time, status) ~ x, d, landmarks = c(0.5, 1, 1.5), horizon = 2, model = "fg")
 assess(lm, time = d$time, status = d$status, data = d, landmark = 1, measures = c("brier", "auc"))
@@ -355,12 +420,21 @@ assess(lm, time = d$time, status = d$status, data = d, landmark = 1, measures = 
 Graf E, Schmoor C, Sauerbrei W, Schumacher M (1999) Assessment and comparison of prognostic classification schemes for
 survival data. Statistics in Medicine 18:2529-2545.
 
+Austin PC, Lee DS, Fine JP (2016) Introduction to the analysis of survival data in the presence of competing risks.
+Circulation 133:601-609.
+
 Blanche P, Kattan MW, Gerds TA (2019) The c-index is not proper for the evaluation of t-year predicted risks.
 Biostatistics 20:347-357.
+
+Austin PC, Harrell FE, van Klaveren D (2020) Graphical calibration curves and the integrated calibration index (ICI) for
+survival models. Statistics in Medicine 39:2714-2742.
+
+Steyerberg EW, Borsboom GJJM, van Houwelingen HC, Eijkemans MJC, Habbema JDF (2004) Validation and updating of predictive
+logistic regression models: a study on sample size and shrinkage. Statistics in Medicine 23:2567-2586.
 
 All references: \code{sx_references("assess")}.
 }
 \seealso{
 \code{\link{risk_input}}, \code{\link{brier_score}}, \code{\link{auc_t}}, \code{\link{calibration}},
-  \code{\link{decision_curve}}, \code{\link{cindex}}, \code{\link{compare_models}}
+  \code{\link{decision_curve}}, \code{\link{cindex}}, \code{\link{compare_models}}, \code{\link{roc_curve}}, \code{\link{report}}
 }

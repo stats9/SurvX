@@ -1,4 +1,4 @@
-# One tree of a random forest as a table (R9, step S5; design note R9_S4_S6_DESIGN.md). The structure and the counts come from the
+# One tree of a random forest as a table (design note R9_S4_S6_DESIGN.md). The structure and the counts come from the
 # C++ core (sc_rf_tree_table, survcore/treerep.hpp; the node estimates from sc_rf_leaf_values): this file decodes the stored split
 # descriptions, lays out the table and prints it. No statistic is computed here.
 
@@ -124,7 +124,7 @@
 #' the condition that a row must satisfy is written on each branch, and the width of the line grows with the share of
 #' the rows that take the branch. Terminal nodes stand in one column. Each is a box that holds the estimate of the node
 #' over time (survival and competing-risks forests; a dotted line marks the time of the estimate), with a colour strip
-#' that gives the estimate at that time, and is labelled with the estimate, the rows and the events. One colour key
+#' that gives the estimate at that time (regression and classification: the whole box is coloured), and is labelled with the estimate, the rows and the events. One colour key
 #' applies to all terminal nodes and does not change with \code{max_depth}. Arguments of \code{plot()} and
 #' \code{autoplot()}: \code{max_depth} (draw down to this depth; deeper subtrees are replaced by an empty box that
 #' names the number of terminal nodes it stands for, and the subtitle says so; default all); \code{time} (one of the
@@ -231,6 +231,7 @@ S7::method(forest_tree, SurvXForest) <- function(object, tree = 1L, times = NULL
   } else {
     status <- 0L
     if (!is.null(cause)) stop("cause applies to competing-risks forests only", call. = FALSE)
+    if (!is.null(times)) stop("times applies to survival and competing-risks forests only", call. = FALSE)
     cause <- 1L
   }
   r <- do.call(.rf_C, c(list("SX_rf_tree_table"), .rf_args(tr, 1L),
@@ -307,9 +308,11 @@ print.SurvXTree <- function(x, ...) {
   show <- as.data.frame(x)[c("node", "parent", "depth", "branch", "split", "n", setdiff(names(x), c("node", "parent", "depth", "leaf", "variable", "split", "cut", "left", "right", "gain", "miss_left", "branch", "n")))]
   show$branch[is.na(show$branch)] <- ""
   show$split[is.na(show$split)] <- "(terminal)"
+  blank <- function(v, text) { out <- rep("", length(v)); out[!is.na(v)] <- text; out }   # a cell without a value stays empty
+  show$parent <- blank(show$parent, as.character(show$parent[!is.na(show$parent)]))
   est <- vapply(show, is.double, logical(1))
-  show[est] <- lapply(show[est], function(v) .sx_signif(v, 4L))
-  print(show, row.names = FALSE, na.print = "")
+  show[est] <- lapply(show[est], function(v) if (all(is.na(v))) blank(v, character()) else blank(v, format(.sx_signif(v[!is.na(v)], 4L))))
+  print(show, row.names = FALSE)
   invisible(x)
 }
 
@@ -401,7 +404,7 @@ print.SurvXTree <- function(x, ...) {
                     y = c(bot, top, bot, bot), xend = c(rep(xr, length(eo)), rep(xr, length(eo)), rep(xl, length(eo)), rep(xr, length(eo))),
                     yend = c(bot, top, top, top))
   layers <- c(layers, list(.fl("seg", box, "terminal nodes", colour = "grey35", size = 0.5)))
-  hs <- 0.2 * H
+  hs <- if (surv) 0.2 * H else H   # without curves the whole box is coloured
   withest <- eo[!is.na(est[eo])]
   fill_lab <- NULL
   if (length(withest)) {
@@ -475,7 +478,7 @@ S7::method(autoplot, S7::new_S3_class("SurvXTree")) <- function(object, max_dept
   .rf_show(.rf_fig_tree(object, max_depth, time), "gg", title, subtitle, xlab, ylab, caption, hide, colors, linetypes, linewidth)
 
 # ----------------------------------------------------------------------------------------------
-# the representative tree (R9 S5; design note R9_S4_S6_DESIGN.md; core survcore/treerep.hpp)
+# the representative tree (design note R9_S4_S6_DESIGN.md; core survcore/treerep.hpp)
 # ----------------------------------------------------------------------------------------------
 .rf_tree_distances <- c(wsv = 4L, d0 = 0L, d1 = 1L, d2 = 2L, d1w = 3L)
 .rf_tree_distance_names <- c(wsv = "weighted splitting-variable distance", d0 = "splitting-variable distance (d0)",
@@ -621,7 +624,10 @@ S7::method(representative_tree, SurvXForest) <- function(object, distance = c("w
     if (is.null(times)) times <- .sx_signif(.sx_quantile(f@time[f@status > 0L], 0.5), 3L)
     if (!is.numeric(times) || !length(times) || anyNA(times) || any(times < 0)) stop("times must be non-negative numbers", call. = FALSE)
     times <- sort(unique(as.double(times)))
-  } else if (!is.null(cause)) stop("cause applies to competing-risks forests only", call. = FALSE)
+  } else {
+    if (!is.null(cause)) stop("cause applies to competing-risks forests only", call. = FALSE)
+    if (!is.null(times)) stop("times applies to survival and competing-risks forests only", call. = FALSE)
+  }
   # rows on which the trees are compared: the training rows, or newdata
   if (is.null(newdata)) { leaf <- f@leaf; m <- f@n }
   else {

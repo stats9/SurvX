@@ -26,13 +26,13 @@ spending function) of every sequence of intervals.}
 
 \item{hr}{hazard ratio of the alternative, in (0, 1) (\code{"one_sided"} and \code{"two_sided"}).}
 
-\item{alpha}{Type I error: one-sided for \code{"one_sided"} and \code{"equivalence"}, ignored for \code{"two_sided"} (the design's alpha).}
+\item{alpha}{Type I error: one-sided for \code{"one_sided"} and \code{"equivalence"}, not for \code{"two_sided"} (the level is that of the design).}
 
-\item{beta}{Type II error (\code{"one_sided"}, \code{"two_sided"}) or error of the second procedure (\code{"equivalence"}).}
+\item{beta}{Type II error (\code{"one_sided"}, and \code{"two_sided"} with \code{procedure = 2}) or error of the second procedure (\code{"equivalence"}).}
 
 \item{margin}{equivalence margin on the hazard ratio, greater than 1 (\code{"equivalence"}).}
 
-\item{procedure}{1 or 2, for \code{"two_sided"} (default 2) and \code{"equivalence"}.}
+\item{procedure}{1 or 2, for \code{"two_sided"} (default 2) and \code{"equivalence"}; no effect for \code{"one_sided"}.}
 }
 \value{
 A data frame with one row per analysis: the intervals used (\code{hr_lower_1}, \code{hr_upper_1}, \code{hr_lower_2}, \code{hr_upper_2},
@@ -94,7 +94,8 @@ the rule is correct otherwise but the final decision then defaults to the conser
 
 \section{Messages and common problems}{
 
-\code{'procedure' must be 1 or 2}, \code{'hr' must be in (0, 1)}, \code{'margin' must be greater than 1}, \code{'alpha'}/\code{'beta'} in (0, 0.5), and the messages of \code{\link{gs_rci}}.
+\code{'procedure' must be 1 or 2}, \code{'hr' must be in (0, 1)}, \code{'margin' must be greater than 1}, \code{'alpha'}/\code{'beta'} in (0, 0.5),
+\code{has no meaning with type = ...} (an argument that belongs to another \code{type} or \code{procedure} was given), and the messages of \code{\link{gs_rci}}.
 }
 
 \section{Works with}{

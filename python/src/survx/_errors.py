@@ -1,3 +1,6 @@
+import os
+import warnings
+
 from ._lib import lib
 
 
@@ -48,3 +51,8 @@ def check(rc, what):
     cls = _BY_CODE.get(rc, InternalError)
     text = _R_TEXT.get(rc) or f"internal error code {rc}: {lib.sc_error_message(rc).decode()}"
     raise cls(f"{what}: {text}")
+
+
+def warn(text, kind=UserWarning):
+    """A warning that points at the line of the user, not at a line of the package."""
+    warnings.warn(text, kind, skip_file_prefixes=(os.path.dirname(__file__),))

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <utility>
 #include <vector>
@@ -206,7 +207,7 @@ int sc_roc_id(int n, const double* entry, const double* time, const int* cause, 
               double* sens, double* spec, double* auc, double* gamma, int* ne, double* etime, double* eauc, double* egamma,
               double* conc) try {
   if (n <= 0 || M <= 0 || nt <= 0 || !time || !cause || !pred || !times || !m || !thr || !sens || !spec || !auc || !gamma ||
-      !ne || !etime || !eauc || !egamma || !conc || method < 0 || method > 2 || interest < 1) return -1;
+      !ne || !etime || (eauc && (!egamma || !conc)) || method < 0 || method > 2 || interest < 1) return -1;
   const std::size_t N = static_cast<std::size_t>(n), K = static_cast<std::size_t>(M), J = static_cast<std::size_t>(nt);
   bool competing = false;
   double wsum = 0.0;
@@ -242,7 +243,7 @@ int sc_roc_id(int n, const double* entry, const double* time, const int* cause, 
     const IdRocData d{N, entry, time, cause, interest, x, cw};
     std::vector<std::size_t> ord(N);
     std::iota(ord.begin(), ord.end(), std::size_t(0));
-    std::sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return x[a] > x[b]; });
+    stable_order_down(ord, x);
     // the coefficient: constant of the Cox model (method 0) or of the residual smoother (method 1)
     bool constant = true;
     for (std::size_t i = 1; i < N; ++i) if (x[i] != x[0]) constant = false;
@@ -262,11 +263,13 @@ int sc_roc_id(int n, const double* entry, const double* time, const int* cause, 
         }
       }
     }
+    std::unique_ptr<const IdLocalData> local;
+    if (!constant && method == 2) local = std::make_unique<const IdLocalData>(d, ut);
     auto coef = [&](double t) {
       if (constant) return 0.0;
       if (method == 0) return beta;
       if (method == 1) return roc_id_smooth(st, scaled, sw, t, span);
-      return roc_id_local(d, ut, t, span);
+      return roc_id_local(*local, t, span);
     };
     for (std::size_t j = 0; j < J; ++j) {
       const std::size_t slot = r * J + j, off = slot * (N + 1);
@@ -277,6 +280,7 @@ int sc_roc_id(int n, const double* entry, const double* time, const int* cause, 
       m[slot] = static_cast<int>(c.thr.size());
       for (std::size_t q = 0; q < c.thr.size(); ++q) { thr[off + q] = c.thr[q]; sens[off + q] = c.sens[q]; spec[off + q] = c.spec[q]; }
     }
+    if (!eauc) continue;                                 // only the curves at the given times are wanted (resampling)
     for (std::size_t j = 0; j < ut.size(); ++j) {
       const double g = coef(ut[j]);
       egamma[r * N + j] = g;
@@ -302,7 +306,7 @@ int sc_roc_static(int n, const double* time, const int* status, int M, const dou
                   double* sens, double* spec, double* auc, int* ne, double* etime, double* eauc, double* coef,
                   double* base) try {
   if (n <= 0 || M <= 0 || nt <= 0 || !time || !status || !pred || !times || !m || !thr || !sens || !spec || !auc || !ne ||
-      !etime || !eauc || !coef || !base || link < 0 || link > 1 || basis < 0 || basis > 1 || degree < 1 || degree > 3) return -1;
+      !etime || !coef || !base || link < 0 || link > 1 || basis < 0 || basis > 1 || degree < 1 || degree > 3) return -1;
   const std::size_t N = static_cast<std::size_t>(n), K = static_cast<std::size_t>(M), J = static_cast<std::size_t>(nt),
                     q = static_cast<std::size_t>(degree);
   if (!(rho >= 0.0) || !std::isfinite(rho) || !(trim >= 0.0 && trim < 0.5) || !(tau > 0.0) || !std::isfinite(tau)) return -2;
@@ -340,7 +344,7 @@ int sc_roc_static(int n, const double* time, const int* status, int M, const dou
     *ne = static_cast<int>(fit.ut.size());
     for (std::size_t j = 0; j < fit.ut.size(); ++j) {
       etime[j] = fit.ut[j];
-      eauc[r * N + j] = fit.ut[j] > 0.0 || basis == 1 ? roc_area(curve(fit.ut[j])) : nan;
+      if (eauc) eauc[r * N + j] = fit.ut[j] > 0.0 || basis == 1 ? roc_area(curve(fit.ut[j])) : nan;
     }
     // coefficients of the basis in the units of z = log t or t, and the baseline h(y)
     double shift = 0.0;

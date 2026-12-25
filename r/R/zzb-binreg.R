@@ -35,7 +35,7 @@
 #' \eqn{w_i = K_i / \hat G_i(\min(T_i, t)-)}{w_i = K_i / G_i(min(T_i, t)-)}, where \eqn{K_i = 0} only for subjects censored
 #' before \code{time}, and \eqn{g = 1} for the logit link. The weights multiply the response only, so that every
 #' subject contributes to the equation; a competing event before \code{time} counts as \eqn{Y = 0}. The model contains an
-#' intercept. The weights are computed in the core and can be inspected in \code{fit@ipcw}. The equation is that of type I
+#' intercept, so that a covariate far from 0 (a calendar year, say) is centred during the fit without a change of the model. The weights are computed in the core and can be inspected in \code{fit@ipcw}. The equation is that of type I
 #' of \code{mets::binreg}; the augmented estimator (type II) is not offered.
 #' @section Interpreting the coefficients:
 #' \itemize{
@@ -67,6 +67,8 @@
 #' \describe{
 #'   \item{\code{time must be a single positive number}}{give one time; for several times fit one model per time or use
 #'     \code{\link{pseudo_glm}}.}
+#'   \item{\code{no event of cause 1 up to time ...}}{no event of this cause (with a positive weight) is observed by \code{time}: a later time or
+#'     another cause is needed.}
 #'   \item{\code{strata() is not available in cifreg_binom()}}{use \code{censoring_strata = ~ g} for groups with their own
 #'     censoring distribution, or a covariate for the outcome.}
 #'   \item{\code{... it has no likelihood, so logLik(), AIC() and BIC() are not defined}}{the model solves an estimating
@@ -101,7 +103,7 @@
 #'   \code{vcov_robust}, \code{vcov_analytic}, \code{ipcw}, the censoring model (\code{cens_coefficients},
 #'   \code{cens_vcov}) and the fit information. \code{predict()} gives the risk at \code{time} (or the linear predictor with
 #'   \code{type = "lp"}); \code{estimates()} the table of effects; \code{plot()} draws the effects as a forest plot (odds
-#'   ratios for the logit link, on a logarithmic axis; \code{interval}, \code{reference}, \code{col}, \code{lwd} and the five texts \code{title},
+#'   ratios for the logit link, on a logarithmic axis; \code{interval}, \code{reference}, \code{col}, \code{lty}, \code{lwd} and the five texts \code{title},
 #'   \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption} are arguments); \code{residuals()} gives the influence of each subject
 #'   (\code{"dfbeta"}, \code{"dfbetas"}). \code{logLik()}, \code{AIC()} and \code{BIC()} stop with a message, because an
 #'   estimating equation with estimated weights has no likelihood.
@@ -140,6 +142,7 @@ cifreg_binom <- function(formula, data, time, cause = 1L, link = c("logit", "clo
   cl <- match.call(); link <- match.arg(link); variance <- match.arg(variance)
   if (missing(time) || !is.numeric(time) || length(time) != 1L || !is.finite(time) || time <= 0)
     stop("time must be a single positive number: the time at which the cumulative incidence is modelled", call. = FALSE)
+  if (max_iter < 1) stop("max_iter must be a whole number, 1 or larger", call. = FALSE)
   f <- .sx_frame(formula, data, entry_ok = FALSE, what = "cifreg_binom()", specials_ok = TRUE, offset_ok = TRUE)
   if (!is.null(f$strata)) stop("strata() is not available in cifreg_binom(); use censoring_strata = ~ ... for groups with their own censoring distribution", call. = FALSE)
   n <- length(f$time); cause <- as.integer(cause)
@@ -181,6 +184,7 @@ cifreg_binom <- function(formula, data, time, cause = 1L, link = c("logit", "clo
           as.integer(max_iter), as.double(tol), beta = double(p), var_robust = double(p * p), 1L, var_analytic = double(p * p),
           as.integer(infl), infl = double(nc * p), cens_beta = double(max(pc, 1L)), cens_var = double(max(pc, 1L)^2), ipcw = double(n),
           info_d = double(3), info_i = integer(4), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  if (r$rc == -3L) stop("cifreg_binom: no event of cause ", cause, " up to time ", format(tau), call. = FALSE)
   .sx_rc(r$rc, "cifreg_binom")
   nm <- colnames(X)
   list(coefficients = stats::setNames(r$beta, nm), vcov_robust = matrix(r$var_robust, p, p, dimnames = list(nm, nm)),
@@ -222,6 +226,7 @@ S7::method(estimates, BinRegFit) <- function(object, level = 0.95, ...) {
 
 .render_binreg <- function(x, level, detail) {
   e <- estimates(x, level = level)
+  none <- all(e$term == "(Intercept)")
   out <- c(paste0("Direct binomial regression for the cumulative incidence of cause ", x@cause, " at time ", format(x@horizon), " (",
                   if (x@link == "logit") "logit" else "complementary log-log", " link)"),
            paste0("  Subjects: ", x@n, "   events of cause ", x@cause, " by this time: ", x@nevent,
@@ -237,10 +242,11 @@ S7::method(estimates, BinRegFit) <- function(object, level = 0.95, ...) {
                   if (is.null(x@cluster)) "subjects" else "clusters",
                   if (x@variance == "analytic") " (infinitesimal jackknife; includes the estimated censoring model)" else ", censoring weights taken as known"),
            "",
-           if (x@link == "logit") "Effect of covariates: odds ratio (OR) of the cumulative incidence at this time"
+           if (none) "No covariates: the estimates are given by estimates(fit) and predict(fit)."
+           else if (x@link == "logit") "Effect of covariates: odds ratio (OR) of the cumulative incidence at this time"
            else "Effect of covariates: exp(coefficient), complementary log-log link",
-           .effect_lines(e, if (x@link == "logit") "OR" else "exp(b)", level, x@xlevels))
-  if (detail)
+           if (!none) .effect_lines(e, if (x@link == "logit") "OR" else "exp(b)", level, x@xlevels))
+  if (detail && !none)
     out <- c(out, "",
              "The model describes one time; the coefficients at another time can differ (use one fit per time).",
              "Numeric covariates: effect of a one-unit increase; categorical covariates: level against the reference level.",
@@ -267,9 +273,37 @@ S7::method(residuals, BinRegFit) <- function(object, type = c("dfbeta", "dfbetas
   D
 }
 
+# the forest plot of the effects in base graphics (cifreg_binom(), pseudo_glm()); est, lo, hi: one value per term, ref: no effect, logx: ratios. The names
+# take at most 42% of the width and are broken into lines; an estimate or a limit that is not finite is left out.
+.effects_base <- function(terms, est, lo, hi, ref, logx, lb, col, lty, lwd, interval, reference, cex, dots) {
+  k <- length(terms); y <- rev(seq_len(k))
+  op <- graphics::par(mgp = c(2.6, 0.7, 0), cex = cex); on.exit(graphics::par(op))
+  wide <- function(s) graphics::strwidth(s, units = "inches", cex = graphics::par("cex.axis"))
+  room <- 0.42 * graphics::par("fin")[1L]
+  names <- vapply(terms, function(s) {
+    n <- nchar(s); out <- s
+    while (max(wide(out)) > room && n > 12L) { n <- as.integer(0.95 * n); out <- strwrap(s, n) }
+    paste(out, collapse = "\n")
+  }, "", USE.NAMES = FALSE)
+  graphics::par(mar = graphics::par("mar"))                          # `cex` changes the height of a margin line only when the margins are set
+  line <- graphics::par("mai")[2L] / graphics::par("mar")[2L]
+  .sx_base_margins(lb, left = max(4, max(wide(unlist(strsplit(names, "\n", fixed = TRUE)))) / line + 1.4), bottom = 4.2)
+  at <- c(est, if (interval) c(lo, hi), ref)
+  if (logx) at <- at[is.finite(at) & at > 0]
+  xr <- range(at, finite = TRUE)
+  if (xr[1L] == xr[2L]) xr <- if (logx) xr * c(0.5, 2) else xr + c(-1, 1)
+  .sx_canvas(dots, NA, xlim = xr, ylim = c(0.5, k + 0.5), log = if (logx) "x" else "", yaxt = "n",
+             xlab = if (is.null(lb$xlab)) "" else lb$xlab, ylab = if (is.null(lb$ylab)) "" else lb$ylab, bty = "l")
+  if (reference) graphics::abline(v = ref, lty = 3, col = "grey55")
+  if (interval) graphics::segments(lo, y, hi, y, col = col, lty = lty, lwd = lwd)
+  graphics::points(est, y, pch = 19, col = col)
+  graphics::axis(2L, at = y, labels = names, las = 1, tick = FALSE)
+  .sx_decorate(lb, bottom = 4.2)
+}
+
 # plot(): the effects as a forest plot (odds ratios for the logit link, exp(coefficient) for the complementary log-log link,
 # Wald intervals from estimates(), logarithmic axis); the intercept is not drawn.
-S7::method(plot, BinRegFit) <- function(x, level = 0.95, col = "#0072B2", lwd = 2, interval = TRUE, reference = TRUE,
+S7::method(plot, BinRegFit) <- function(x, level = 0.95, col = "#0072B2", lty = 1, lwd = 2, interval = TRUE, reference = TRUE,
                                         title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, main = NULL, cex = 0.85, ...) {
   .sx_check_args()
   .sx_method_cause(list(...), x, "plot()")
@@ -280,16 +314,8 @@ S7::method(plot, BinRegFit) <- function(x, level = 0.95, col = "#0072B2", lwd = 
   lb <- .sx_text_set(list(title = NULL, sub = paste0("Cause ", x@cause, ", time ", format(x@horizon), ": effects with ", format(100 * level), "% intervals"),
                           xlab = if (x@link == "logit") "Odds ratio of the cumulative incidence (log scale)" else "exp(coefficient) (log scale)", ylab = NULL),
                      title, subtitle, xlab, ylab, caption)
-  k <- nrow(e); y <- rev(seq_len(k))
-  op <- graphics::par(mgp = c(2.6, 0.7, 0), cex = cex); on.exit(graphics::par(op))
-  .sx_base_margins(lb, left = max(6, 0.55 * max(nchar(e$term))), bottom = 4.2)
-  .sx_canvas(list(...), NA, xlim = range(c(if (interval) c(e$exp_lower, e$exp_upper) else e$exp_estimate, 1), finite = TRUE), ylim = c(0.5, k + 0.5), log = "x", yaxt = "n",
-                 xlab = if (is.null(lb$xlab)) "" else lb$xlab, ylab = if (is.null(lb$ylab)) "" else lb$ylab, bty = "l")
-  if (reference) graphics::abline(v = 1, lty = 3, col = "grey55")
-  if (interval) graphics::segments(e$exp_lower, y, e$exp_upper, y, col = col, lwd = lwd)
-  graphics::points(e$exp_estimate, y, pch = 19, col = col)
-  graphics::axis(2L, at = y, labels = e$term, las = 1, tick = FALSE)
-  .sx_decorate(lb, bottom = 4.2)
+  e$term <- .pretty_terms(e$term, x@xlevels)
+  .effects_base(e$term, e$exp_estimate, e$exp_lower, e$exp_upper, 1, TRUE, lb, col, lty, lwd, interval, reference, cex, list(...))
   invisible(x)
 }
 

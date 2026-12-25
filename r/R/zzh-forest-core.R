@@ -21,7 +21,9 @@ SurvXForest <- S7::new_class("SurvXForest", package = "SurvX",
     settings = S7::class_list,        # resolved arguments
     oob = S7::class_any,              # out-of-bag predictions of the training rows
     error = S7::class_any,            # out-of-bag error, one per outcome column
-    extra = S7::class_list            # ordinal borders, unsupervised data, imputed values
+    extra = S7::class_list,           # ordinal borders, unsupervised data, imputed values
+    entry = S7::new_property(getter = function(self)      # entry times, NULL without delayed entry: the third column of the response
+      if (self@family %in% c("survival", "competing") && NCOL(self@Y) >= 3L) as.double(self@Y[, 3L]))
   ))
 
 .rf_rules <- c(logrank = 0L, logrankscore = 1L, maxstat = 2L, cindex = 3L, bs.gradient = 4L, conserve = 5L, gray = 6L,
@@ -241,8 +243,8 @@ SurvXForest <- S7::new_class("SurvXForest", package = "SurvX",
 
 .rf_count <- function(x, what, min = 1L, null_ok = FALSE) {
   if (is.null(x) && null_ok) return(NULL)
-  if (!is.numeric(x) || length(x) != 1L || is.na(x) || x < min || x != round(x))
-    stop(what, " must be a whole number of at least ", min, call. = FALSE)
+  if (!is.numeric(x) || length(x) != 1L || is.na(x) || x < min || x > .sx_int_max || x != round(x))
+    stop(what, " must be a whole number of at least ", min, if (is.numeric(x) && length(x) == 1L && isTRUE(x > .sx_int_max)) paste0(" and at most ", .sx_int_max), call. = FALSE)
   as.integer(x)
 }
 
@@ -316,7 +318,8 @@ SurvXForest <- S7::new_class("SurvXForest", package = "SurvX",
 #' @param ordinal_performance weights of the classes in the criterion by which the scores of an ordinal forest are chosen
 #'   (Hornung 2020, eqs. 2-3): \code{"proportional"} (default) to the class shares, aiming at few misclassified rows, or
 #'   \code{"equal"}, giving rare classes the same weight.
-#' @param sample_fraction share of the rows drawn for every tree.
+#' @param sample_fraction rows drawn for every tree, as a share of all rows; \code{NULL}: 0.632 without replacement
+#'   and 1 with replacement, the bootstrap sample of Breiman (2001). Without effect for \code{"none"} and \code{"balanced"}.
 #' @param honesty \code{TRUE}: the rows of a tree are divided into a part that chooses the splits and a part that
 #'   gives the estimates (Athey et al. 2019).
 #' @param honesty_fraction share of the first part.
@@ -342,7 +345,7 @@ SurvXForest <- S7::new_class("SurvXForest", package = "SurvX",
 #'   times (Mogensen and Gerds 2013). With several horizons every split serves all of them and \code{predict()} gives one
 #'   column per horizon (an extension).
 #' @param pseudo_cause cause of the pseudo-values.
-#' @param threads number of threads; the results do not depend on it.
+#' @param threads number of threads, at most 1024; the results do not depend on it.
 #' @param seed,rng random numbers: \code{rng = "R"} uses R's generator (set by \code{seed} when given),
 #'   \code{rng = "core"} the generator of the core and needs a \code{seed}.
 #' @details
@@ -432,9 +435,22 @@ SurvXForest <- S7::new_class("SurvXForest", package = "SurvX",
 #' @section Predictions:
 #' \code{predict()} of a survival forest gives the survival probability; with \code{cause = 1} and no \code{type}, as for
 #' a competing-risks forest, the cumulative incidence (the risk). Without \code{newdata} the predictions are out of bag.
+#' \code{\link{cindex}(fit)} without \code{newdata} uses the out-of-bag risks too.
 #' \code{assess()} predicts the rows of \code{data} with all trees, so its values for a forest on its training data are
 #' apparent ones and much too good; give it out-of-bag risks, \code{risk_input(predict(fit, type = "risk", times = t),
 #' times = t)}, or new data.
+#' @section The figures:
+#' \code{plot(fit, what = )} and \code{ggplot2::autoplot(fit, what = )} draw one of: \code{"error"} (default; the out-of-bag
+#' error against the number of trees), \code{"importance"}, \code{"depth"} (minimal depth), \code{"map"} (distances between
+#' the covariates in the trees), \code{"partial"} and \code{"surface"} (partial dependence on one and on two covariates),
+#' \code{"curves"} (predicted curves of the rows \code{rows} or of \code{newdata}), \code{"calibration"}, \code{"groups"}
+#' (observed curves in groups of the predicted risk), \code{"performance"} (Brier score over time), \code{"risk"} (predictions
+#' of all rows), \code{"observed"} (regression), \code{"confusion"} (classes) and \code{"proximity"} (the rows in the order of
+#' their out-of-bag predictions, of an unsupervised forest in the order of an average-linkage tree of the proximities). Arguments:
+#' \code{variable}, \code{times}, \code{cause}, \code{newdata}, \code{rows}, \code{groups}, \code{level}; \code{hide} (names of
+#' optional parts that are left out; a wrong name is answered by the list of the parts of the figure); \code{colors} (one
+#' colour for a figure of one series, one for each series, or two or more colours between which a heat map runs);
+#' \code{linetypes} and \code{linewidth}.
 #' @section Editing the figure and drawing it yourself:
 #' The texts of the figure are arguments (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}; a string
 #' replaces the text of the package, \code{NULL} removes it). The ggplot2 figure (\code{ggplot2::autoplot()}, or
@@ -506,7 +522,7 @@ rforest <- function(formula, data, ntree = 500L, mtry = NULL, nodesize = NULL, n
                     splitmethod = c("axis", "extratrees", "oblique"), nsplit = 10L, oblique = NULL, cause_weights = NULL,
                     sample = c("subsample", "bootstrap", "none", "balanced"), class_rule = c("highest", "rfq", "vote"),
                     ordinal_performance = c("proportional", "equal"),
-                    sample_fraction = 0.632, honesty = FALSE,
+                    sample_fraction = NULL, honesty = FALSE,
                     honesty_fraction = 0.5, bags = 1L, weights = NULL, cluster = NULL, id = NULL,
                     na_action = c("refuse", "impute"), nimpute = 2L, bs_prob = 0.9, quantiles = c(0.1, 0.5, 0.9), alpha = 0.05, minprop = 0.1, ntime = 150L,
                     pseudo_time = NULL, pseudo_cause = 1L, threads = 1L, seed = NULL, rng = c("R", "core")) {
@@ -519,6 +535,7 @@ rforest <- function(formula, data, ntree = 500L, mtry = NULL, nodesize = NULL, n
   seed <- .resolve_seed(seed, rng)
   ntree <- .rf_count(ntree, "ntree"); threads <- .rf_count(threads, "threads")
   d <- .rf_data(formula, data)
+  if (length(formula) == 3L && is.data.frame(data)) formula <- .sx_undot(formula, data)
   cl$formula <- formula   # the formula itself, also when it was given as a variable: formula() and assess() read it from the call
   n0 <- nrow(d$mf)
   cluster_code <- .rf_codes(cluster, n0, "cluster"); id_code <- .rf_codes(id, n0, "id")
@@ -609,7 +626,7 @@ rforest <- function(formula, data, ntree = 500L, mtry = NULL, nodesize = NULL, n
   if (!is.null(pseudo_time)) {
     if (!family %in% c("survival", "competing")) stop("pseudo_time needs an Event() response", call. = FALSE)
     if (!is.null(weights) || !is.null(id_code) || ncol(Y) > 2L)
-      stop("the pseudo-value forest does not take weights, id or delayed entry", call. = FALSE)
+      stop("pseudo_time: the pseudo-value forest does not take weights, id or delayed entry", call. = FALSE)
     pseudo_cause <- .rf_count(pseudo_cause, "pseudo_cause")
     if (pseudo_cause > ncause) stop("no event of cause ", pseudo_cause, call. = FALSE)
     if (!is.numeric(pseudo_time) || !length(pseudo_time) || anyNA(pseudo_time) || !all(pseudo_time > 0) || anyDuplicated(pseudo_time))
@@ -679,7 +696,7 @@ rforest <- function(formula, data, ntree = 500L, mtry = NULL, nodesize = NULL, n
   s <- list(ntree = ntree, mtry = mtry, nodesize = .rf_count(nodesize, "nodesize"), minevent = 0L,
             nodedepth = .rf_count(nodedepth, "nodedepth", null_ok = TRUE) %||% -1L, nsplit = .rf_count(nsplit, "nsplit", 0L),
             splitmethod = splitmethod, oblique = oblique, sample = sample,
-            sample_fraction = .rf_share(sample_fraction, "sample_fraction"), honesty = honesty,
+            sample_fraction = .rf_share(if (is.null(sample_fraction)) if (sample == "bootstrap") 1 else 0.632 else sample_fraction, "sample_fraction"), honesty = honesty,
             honesty_fraction = .rf_share(honesty_fraction, "honesty_fraction"), bags = bags, alpha = .rf_share(alpha, "alpha"),
             minprop = .rf_share(minprop, "minprop", 0, 0.5), threads = threads, seed = seed, rng = rng, na_action = na_action,
             variance = if (bags > 1L) "littlebags" else "infjack", class_rule = class_rule, ordinal_performance = ordinal_performance)
@@ -692,6 +709,7 @@ rforest <- function(formula, data, ntree = 500L, mtry = NULL, nodesize = NULL, n
     probs <- sort(as.double(quantiles)); fam_code <- .rf_family_codes[["moment"]]
   }
   s$probs <- probs
+  s$cause_weights <- cause_w                       # the refits of importance() split by the same rule
   o <- .rf_options(s, ncause, probs = probs)
 
   # ---- ordinal forest: the class borders are chosen first (Hornung 2020) ----

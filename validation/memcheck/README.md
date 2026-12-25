@@ -33,7 +33,7 @@ valgrind --error-exitcode=9 --leak-check=full --track-origins=yes ./memcheck_vg
 
 The exit status is 1 if an invalid input was accepted.
 
-A clean run prints the number of calls and `invalid inputs refused 1157 of 1157` (`memcheck_capi`) or `95 of 95` (`memcheck_support`), with no sanitizer
+A clean run prints the number of calls and `invalid inputs refused 1194 of 1194` (`memcheck_capi`) or `113 of 113` (`memcheck_support`), with no sanitizer
 report and, for valgrind, `ERROR SUMMARY: 0 errors` and no leaks. Non-zero return codes in the
 count are expected: they are invalid combinations (for example an AFT form of a family that has
 none) refused by the core. Last run (2026-12-22, gcc, ASan + UBSan):

@@ -47,7 +47,10 @@ bool unpack(int K, int has_cens, const int* dist, const int* aft, const int* p, 
     sim::CsModel& t = *tgt[j < K ? 0 : 1];
     t.sp.push_back(sp); t.th.push_back(th); t.xoff.push_back(xoff[j]);
   }
-  return sim::model_valid(m) && (!has_cens || sim::model_valid(c));
+  if (!sim::model_valid(m) || (has_cens && !sim::model_valid(c))) return false;
+  sim::prepare(m);
+  if (has_cens) sim::prepare(c);
+  return true;
 }
 }  // namespace
 

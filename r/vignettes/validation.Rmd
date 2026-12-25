@@ -1,8 +1,8 @@
 ---
-title: "14. Validation"
+title: "17. Validation"
 output: rmarkdown::html_vignette
 vignette: >
-  %\VignetteIndexEntry{14. Validation}
+  %\VignetteIndexEntry{17. Validation}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
@@ -141,9 +141,9 @@ five timings; R 4.6.2 on a 16-core AMD64 machine under Windows).
 | Royston-Parmar spline | `flexsurv::flexsurvspline` | 30 | 48 ($n = 100000$) |
 | mixture cure model | `flexsurvcure::flexsurvcure` | 51 | 86 ($n = 100000$) |
 | Cox with gamma frailty | `frailtyEM::emfrail` | 87 | 1030 ($n = 10000$) |
-| Kaplan-Meier | `survival::survfit` | 0.8 | 1.5 ($n = 100000$) |
-| Turnbull estimate | `icenReg::ic_np` | 0.4 | 1.3 ($n = 100000$) |
-| log-normal regression | `survival::survreg` | 0.7 | 1.0 ($n = 100000$) |
+| Kaplan-Meier | `survival::survfit` | 1.0 | 5.3 ($n = 100000$) |
+| Turnbull estimate | `icenReg::ic_np` | 0.6 | 1.3 ($n = 100000$) |
+| log-normal regression | `survival::survreg` | 1.1 | 1.9 ($n = 100000$) |
 
 `crr` grows with the square of the sample size and SurvX does not, hence the very large ratio. On
 data of a few hundred subjects the last three tasks take one to two milliseconds in SurvX, a

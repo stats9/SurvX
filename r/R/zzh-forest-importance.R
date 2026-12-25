@@ -207,7 +207,7 @@ S7::method(importance, SurvXForest) <- function(object, ..., type = c("permute",
       Xk <- X[, keep, drop = FALSE]
       Yk <- if (f@family == "ordinal") matrix(f@extra$ordinal$score[as.integer(f@Y[, 1L]) + 1L]) else f@Y
       gk <- .rf_grow(.rf_family_codes[[kind]], .rf_rules[[f@splitrule]], Xk, f@xtype[keep], Yk, f@ytype, f@ntree, o$ip, o$dp,
-                     f@id, f@cluster, f@weights, if (f@family == "competing") rep(1, f@ncause), s$threads, s$seed)
+                     f@id, f@cluster, f@weights, f@settings$cause_weights, s$threads, s$seed)
       h <- f
       h@X <- Xk; h@xtype <- f@xtype[keep]; h@trees <- gk$trees; h@inbag <- gk$inbag
       h@leaf <- .rf_apply(gk$trees, f@ntree, Xk, f@xtype[keep], s$threads)
@@ -246,7 +246,7 @@ S7::method(importance, SurvXForest) <- function(object, ..., type = c("permute",
       h@X <- X[rows, , drop = FALSE]; h@Y <- f@Y[rows, , drop = FALSE]; h@n <- length(rows)
       if (!is.null(f@time)) { h@time <- f@time[rows]; h@status <- f@status[rows] }
       gk <- .rf_grow(.rf_family_codes[[kind]], .rf_rules[[f@splitrule]], h@X, f@xtype, h@Y, f@ytype, f@ntree, o$ip, o$dp,
-                     NULL, NULL, if (!is.null(f@weights)) f@weights[rows], if (f@family == "competing") rep(1, f@ncause),
+                     NULL, NULL, if (!is.null(f@weights)) f@weights[rows], f@settings$cause_weights,
                      f@settings$threads, s_k)
       h@trees <- gk$trees; h@inbag <- gk$inbag; h@extra$imputed <- NULL
       h@leaf <- .rf_apply(gk$trees, f@ntree, h@X, f@xtype, f@settings$threads)
@@ -469,7 +469,8 @@ S7::method(partial_dependence, SurvXForest) <- function(object, ..., variable, t
     }
     res <- c(res, list(y = g2$label, surface = surf, observed2 = f@X[, j[2L]], factor2 = !is.null(f@xlevels[[variable[2L]]])))
   } else {
-    rows <- if (ice && f@n > max_ice) unique(round(.sx_seq(1, f@n, .rf_count(max_ice, "max_ice", 2L)))) else seq_len(f@n)
+    max_ice <- .rf_count(max_ice, "max_ice", 2L)
+    rows <- if (ice && f@n > max_ice) unique(round(.sx_seq(1, f@n, max_ice))) else seq_len(f@n)
     r <- .rf_pd_core(f, pv$v, X, j[1L], g1$x, FALSE)
     res$average <- finish(r$out)
     if (ice) {

@@ -6,8 +6,11 @@
 # formatting helpers
 # ----------------------------------------------------------------------------------------------
 .num <- function(x, d = 3L) {
-  out <- formatC(as.numeric(x), format = "f", digits = d)
-  out[!is.finite(as.numeric(x))] <- "-"
+  x <- as.numeric(x)
+  out <- formatC(x, format = "f", digits = d)
+  big <- is.finite(x) & abs(x) >= 1e7                    # a diverging hazard ratio has hundreds of digits: scientific notation
+  if (any(big)) out[big] <- formatC(x[big], format = "e", digits = 2L)
+  out[!is.finite(x)] <- "-"
   out
 }
 
@@ -92,6 +95,7 @@
   ft <- setdiff(.flag_text(flags), c("sum of fitted CIFs exceeds 1 within follow-up", "sum of fitted CIFs exceeds 1 at infinity"))
   if (!isTRUE(converged))
     out <- c(out, "WARNING: the fit did NOT converge. Standard errors, intervals and tests should not be used.")
+  else if (length(ft)) out <- c(out, "NOTE: the search ended, but an estimate is not reliable: its value, standard error, interval and Wald test should not be used.")
   if (length(ft)) out <- c(out, paste0("  reason: ", paste(ft, collapse = "; ")))
   out
 }
@@ -233,7 +237,7 @@ S7::method(confint, SurvXFit) <- function(object, parm, level = 0.95, ...) {
   w <- .sx_wald(est, se, level, FALSE)
   out <- cbind(w$lo, w$hi)
   dimnames(out) <- list(names(est), paste(format(.sx_ew("mul", c(a, up), 100), trim = TRUE, digits = 3L), "%"))
-  if (missing(parm)) out else out[parm, , drop = FALSE]
+  if (missing(parm)) out else .sx_parm_rows(out, parm)
 }
 
 S7::method(coef, CSCFit) <- function(object, ...) {
@@ -364,7 +368,7 @@ S7::method(confint, CSCFit) <- function(object, parm, level = 0.95, ...) {
   e <- estimates(x, level = level)
   out <- c(paste0("Cause-specific Cox regression (", x@ties, " method for ties)"),
            paste0("  ", if (is.null(x@entry)) "Subjects" else "Rows", ": ", x@n, "   censored: ", sum(x@status == 0L)),
-           .design_lines(x))
+           .design_lines(x), .csc_offset_lines(x))
   for (k in seq_len(x@K)) {
     m <- x@models[[k]]
     ek <- e[e$cause == k, , drop = FALSE]
@@ -659,8 +663,8 @@ S7::method(coef, FitSummary) <- function(object, ...) object@coefficients
 .at_risk <- function(x, lev, times) {
   g <- x@group == lev
   y <- .sx_n_at_risk(x@time[g], times)
-  # delayed entry (AJFit): subjects with entry >= t have not entered yet, so they are not at risk at t
-  if (S7::S7_inherits(x, AJFit) && !is.null(x@entry)) y <- .sx_ew("sub", y, .sx_n_at_risk(x@entry[g], times))
+  # delayed entry (AJFit, HazardFit): subjects with entry >= t have not entered yet, so they are not at risk at t
+  if ((S7::S7_inherits(x, AJFit) || S7::S7_inherits(x, HazardFit)) && !is.null(x@entry)) y <- .sx_ew("sub", y, .sx_n_at_risk(x@entry[g], times))
   y
 }
 
@@ -698,6 +702,7 @@ S7::method(print, KMFit) <- function(x, ...) {
 }
 
 S7::method(summary, KMFit) <- function(object, times = NULL, ...) {
+  .sx_check_args()
   tabs <- .km_tables(object, times)
   text <- "Kaplan-Meier estimate of the survival function"
   for (lev in names(tabs)) {
@@ -713,7 +718,7 @@ S7::method(summary, KMFit) <- function(object, times = NULL, ...) {
 }
 
 S7::method(as.data.frame, KMFit) <- function(x, ...) {
-  do.call(rbind, lapply(names(x@curves), function(lev) cbind(group = lev, x@curves[[lev]], stringsAsFactors = FALSE)))
+  do.call(rbind, lapply(names(x@curves), function(lev) cbind(group = rep(lev, nrow(x@curves[[lev]])), x@curves[[lev]], stringsAsFactors = FALSE)))
 }
 
 S7::method(print, AJFit) <- function(x, ...) {
@@ -749,9 +754,10 @@ S7::method(print, AJFit) <- function(x, ...) {
     db <- attr(tests, "diff_band")
     tt$band <- vapply(tests$cause, function(j) { u <- db$curves[db$curves$cause == j, , drop = FALSE]
       if (!nrow(u)) "" else paste0("+-", .num(db$q[j], 3L)) }, character(1))
-    names(tt)[4L] <- paste0(.pct(db$level), " band")
+    names(tt)[4L] <- paste0(.pct(db$level), " band of the difference")
     return(c(paste0("Kolmogorov-Smirnov type test (Lin 1997, wild bootstrap) for equal cumulative incidence; Q = sup |F(", db$groups[1L],
-                    ") - F(", db$groups[2L], ")|"), .table_lines(tt)))
+                    ") - F(", db$groups[2L], ")|"), .table_lines(tt),
+             if (any(nzchar(tt[[4L]]))) paste0("Band: difference of the curves F(", db$groups[1L], ") - F(", db$groups[2L], ") +- this value, for all times together; if Q is above it, the band leaves out 0 at some time (the curves differ).")))
   }
   tt <- data.frame(cause = tests$cause, chi = .num(tests$statistic, 2L), df = tests$df, p = .pval(tests$p.value), stringsAsFactors = FALSE)
   names(tt) <- c("cause", "chi-square", "df", "p")
@@ -773,6 +779,7 @@ S7::method(print, AJFit) <- function(x, ...) {
 }
 
 S7::method(summary, AJFit) <- function(object, times = NULL, ...) {
+  .sx_check_args()
   tabs <- .aj_tables(object, times)
   text <- "Aalen-Johansen estimate of the cumulative incidence functions"
   for (lev in names(tabs)) {
@@ -790,7 +797,7 @@ S7::method(summary, AJFit) <- function(object, times = NULL, ...) {
 }
 
 S7::method(as.data.frame, AJFit) <- function(x, ...) {
-  do.call(rbind, lapply(names(x@curves), function(lev) cbind(group = lev, x@curves[[lev]], stringsAsFactors = FALSE)))
+  do.call(rbind, lapply(names(x@curves), function(lev) cbind(group = rep(lev, nrow(x@curves[[lev]])), x@curves[[lev]], stringsAsFactors = FALSE)))
 }
 
 # predict(): the estimate, its standard error and interval at chosen times, one block per group (the table of summary(), as a
@@ -829,16 +836,17 @@ S7::method(print, ModelComparison) <- function(x, ...) {
            if (length(x@by) && length(unique(tab$model)) > 1L) paste0("  Best model (the one the differences are taken from): ", .sx_by_text[[x@by]]))
   col <- function(nm) if (cv) paste0(nm, "_cv") else nm
   se_txt <- function(est, se, d) ifelse(is.finite(se), paste0(.num(est, d), " (", .num(se, d), ")"), .num(est, d))
-  dif_txt <- function(d, p) ifelse(is.finite(p), paste0(.num(d, 4L), " (p ", .pval(p), ")"), ifelse(is.finite(d) & d == 0, "best", "-"))
+  dif_txt <- function(d, p, model, ref) ifelse(is.finite(p), paste0(.num(d, 4L), " (p ", .pval(p), ")"),
+                                              ifelse(is.finite(d) & d == 0, ifelse(model == ref, "best", "the same"), "-"))
   # the models in the order of the first measure asked for, best first
   by <- if (length(x@by)) x@by else if (has("calibration")) "calib_error"
   if (!is.null(by)) for (t in unique(tab$time)) {
     s <- tab[tab$time == t, , drop = FALSE]
-    s <- s[if (by == "ibs") order(x@integrated[[col("ibs")]][match(s$model, x@integrated$model)], na.last = TRUE)
-           else order(s[[col(by)]], decreasing = by == "auc", na.last = TRUE), , drop = FALSE]
+    s <- s[if (by == "ibs") order(.sx_same(x@integrated[[col("ibs")]][match(s$model, x@integrated$model)]), na.last = TRUE)
+           else order(.sx_same(s[[col(by)]]), decreasing = by == "auc", na.last = TRUE), , drop = FALSE]
     v <- function(nm) s[[col(nm)]] %||% rep(NA_real_, nrow(s))
     df <- list("model (best first)" = s$model)
-    if (has("brier")) df <- c(df, list("Brier (SE)" = se_txt(v("brier"), v("brier_se"), 4L), "difference from best" = dif_txt(v("brier_diff"), v("brier_diff_p")),
+    if (has("brier")) df <- c(df, list("Brier (SE)" = se_txt(v("brier"), v("brier_se"), 4L), "difference from best" = dif_txt(v("brier_diff"), v("brier_diff_p"), s$model, v("reference")),
                                        "IPA %" = .num(.sx_pct(v("ipa")), 1L)))
     if (has("auc")) df <- c(df, list("AUC (SE)" = se_txt(v("auc"), v("auc_se"), 3L)))
     if (has("auc")) df <- c(df, list("AUC difference" = ifelse(is.finite(v("auc_diff_p")), paste0(.num(v("auc_diff"), 4L), " (p ", .pval(v("auc_diff_p")), ")"), "-")))
@@ -851,8 +859,8 @@ S7::method(print, ModelComparison) <- function(x, ...) {
   ib <- x@integrated
   if (!is.null(ib)) {
     v <- function(nm) ib[[col(nm)]]
-    o <- order(v("ibs"), na.last = TRUE)
-    df <- data.frame(model = ib$model, ibs = se_txt(v("ibs"), v("se"), 4L), dif = dif_txt(v("diff"), v("diff_p")),
+    o <- order(.sx_same(v("ibs")), na.last = TRUE)
+    df <- data.frame(model = ib$model, ibs = se_txt(v("ibs"), v("se"), 4L), dif = dif_txt(v("diff"), v("diff_p"), ib$model, v("reference")),
                      ipa = .num(.sx_pct(v("ipa")), 1L), stringsAsFactors = FALSE)[o, ]
     names(df) <- c("model (best first)", "integrated Brier (SE)", "difference from best", "IPA %")
     out <- c(out, "", paste0("Over the times ", format(min(tab$time)), " to ", format(max(tab$time))), .table_lines(df))
@@ -863,7 +871,7 @@ S7::method(print, ModelComparison) <- function(x, ...) {
     for (t in unique(th$time)) {
       s <- th[th$time == t, , drop = FALSE]
       s <- s[order(s$cutoff, match(s$model, unique(s$model))), , drop = FALSE]
-      df <- data.frame(cutoff = format(s$cutoff), model = s$model, positive = paste0(.num(100 * s[[paste0("positive", sfx)]], 1L), "%"),
+      df <- data.frame(cutoff = format(s$cutoff), model = s$model, positive = paste0(.num(.sx_pct(s[[paste0("positive", sfx)]]), 1L), "%"),
                        sensitivity = .num(s[[paste0("sensitivity", sfx)]], 3L), specificity = .num(s[[paste0("specificity", sfx)]], 3L),
                        PPV = .num(s[[paste0("ppv", sfx)]], 3L), NPV = .num(s[[paste0("npv", sfx)]], 3L), check.names = FALSE)
       out <- c(out, "", paste0("At risk cutoffs, time horizon ", format(t, trim = TRUE), if (cv) " (cross-validated)" else ""), .table_lines(df))
@@ -935,6 +943,15 @@ S7::method(as.data.frame, ModelComparison) <- function(x, row.names = NULL, opti
   switch(what, table = x@table, integrated = x@integrated, fit = x@fit)
 }
 
+.sx_no_comparison_figure <- paste("this comparison has no measure that is drawn: D and the values at cutoffs are tables (print(x), as.data.frame(x));",
+                                  "the figure shows \"brier\", \"ibs\", \"auc\" or \"calibration\" of measures =")
+# the scores without their rounding errors, so that models with the same predictions have the same place
+.sx_same <- function(v) .sx_ew("round_digits", v, 10)
+# the note under the figure: what the orange diamond and the bars are
+.sx_comparison_note <- function(marked, bars, several) {
+  said <- c(if (marked) paste0("orange diamond: the best model", if (several) " at each time"), if (bars) "bars: 95% confidence intervals")
+  if (length(said)) { s <- paste(said, collapse = "; "); paste0(toupper(substr(s, 1L, 1L)), substring(s, 2L), ".") }
+}
 S7::method(plot, ModelComparison) <- function(x, measure = c("ipa", "brier", "auc", "calib_error", "ici", "oe", "ibs"), times = NULL,
                                                highlight = TRUE, reference = TRUE, interval = TRUE, col = "#0072B2", title = .sx_auto,
                                                subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, main = NULL, cex = 0.85, ...) {
@@ -945,6 +962,7 @@ S7::method(plot, ModelComparison) <- function(x, measure = c("ipa", "brier", "au
   if (missing(measure)) {
     have <- c("ipa", "auc", "calib_error", "ibs")
     measure <- have[have %in% c(sub("_cv$", "", names(tab)), if (!is.null(x@integrated)) "ibs")][1L]
+    if (is.na(measure)) stop(.sx_no_comparison_figure, call. = FALSE)
   } else {
     if (identical(measure, "calibration")) measure <- "calib_error"      # the name of measures =
     measure <- match.arg(measure)
@@ -969,7 +987,7 @@ S7::method(plot, ModelComparison) <- function(x, measure = c("ipa", "brier", "au
   if (!is.null(x@landmark)) label <- paste0(label, ", from time ", format(x@landmark$s))
   # one common order of the models, best on top: mean rank over the time horizons
   mods <- unique(tab$model)
-  key <- function(v) if (measure == "oe") .sx_ew("absdiff", v, 1) else if (smaller) v else .sx_ew("neg", v)   # smaller key = better
+  key <- function(v) .sx_same(if (measure == "oe") .sx_ew("absdiff", v, 1) else if (smaller) v else .sx_ew("neg", v))   # smaller key = better
   rk <- sapply(tt, function(t) { s <- tab[tab$time == t, , drop = FALSE]; v <- s[[nm]][match(mods, s$model)]
                                  rank(key(v), na.last = "keep") })
   ord <- order(.sx_rowmeans(matrix(rk, nrow = length(mods)), na.rm = TRUE), decreasing = TRUE)
@@ -981,7 +999,9 @@ S7::method(plot, ModelComparison) <- function(x, measure = c("ipa", "brier", "au
   panel_in <- max(0.9, (din[1L] - lab_in - 0.2) / nt)
   op <- graphics::par(no.readonly = TRUE); on.exit(graphics::par(op))
   graphics::layout(matrix(seq_len(nt), 1L), widths = c(lab_in + panel_in, rep(panel_in, nt - 1L)))
-  lb <- .sx_text_set(list(title = NULL, sub = NULL, xlab = label, ylab = NULL), title, subtitle, xlab, ylab, caption)
+  has_ci <- measure %in% c("brier", "auc", "oe", "ibs") && any(is.finite(tab[[paste0(measure, "_lower", if (cv) "_cv")]]))
+  lb <- .sx_text_set(list(title = NULL, sub = NULL, xlab = label, ylab = NULL), title, subtitle, xlab, ylab, caption,
+                     .sx_comparison_note(highlight && any(is.finite(tab[[nm]])), interval && has_ci, nt > 1L))
   lab_l <- if (is.null(lb$xlab)) character(0) else .wrap_inches(lb$xlab, din[1L] - 0.4, cex)
   main_l <- if (is.null(lb$title)) character(0) else .wrap_inches(lb$title, din[1L] - 0.4, 1.1 * cex, font = 2L)
   sub_l <- if (is.null(lb$sub)) character(0) else .wrap_inches(lb$sub, din[1L] - 0.4, 0.85 * cex)
@@ -1009,8 +1029,8 @@ S7::method(plot, ModelComparison) <- function(x, measure = c("ipa", "brier", "au
     ok <- is.finite(lo) & is.finite(hi)
     if (interval && any(ok)) graphics::segments(lo[ok], seq_len(ny)[ok], hi[ok], seq_len(ny)[ok], col = "grey50", lwd = 1.2)
     best <- if (all(is.na(v))) integer(0) else which.min(key(v))
-    pc <- rep(col, ny); if (highlight && length(best)) pc[best] <- "#D55E00"
-    graphics::points(v, seq_len(ny), pch = 19, col = pc, cex = 1.1)
+    pc <- rep(col, ny); ps <- rep(19, ny); if (highlight && length(best)) { pc[best] <- "#D55E00"; ps[best] <- 18 }
+    graphics::points(v, seq_len(ny), pch = ps, col = pc, cex = ifelse(ps == 18, 1.6, 1.1))
     graphics::title(main = paste(if (measure == "ibs") "times" else "time", format(tt[j], trim = TRUE)), font.main = 1, cex.main = 1, line = 0.6)
     if (j == 1L) graphics::axis(2L, at = seq_len(ny), labels = mods, las = 1L, tick = FALSE, cex.axis = 0.9, line = -0.5)
   }
@@ -1029,19 +1049,37 @@ S7::method(plot, ModelComparison) <- function(x, measure = c("ipa", "brier", "au
 # ----------------------------------------------------------------------------------------------
 .step_xy <- function(time, y, y0) list(x = c(0, time), y = c(y0, y))
 
+# what is drawn of group g of a Kaplan-Meier fit: the step function from time 0 to the last observed time of the group (the curves of
+# the fit hold the event times only) and the distinct censored times
+.km_drawn <- function(x, g) {
+  s <- x@curves[[g]]; own <- as.integer(x@group) == g; last <- max(x@time[own]); k <- nrow(s)
+  add <- if (!k || s$time[k] < last) 1L else 0L
+  ext <- function(v) c(1, v, if (add) (if (k) v[k] else 1))
+  list(time = c(0, s$time, if (add) last), surv = ext(s$surv), lower = ext(s$lower), upper = ext(s$upper),
+       censored = sort(unique(x@time[own & x@status == 0L])), last = last,
+       band = if (!is.null(s$band.lower) && any(is.finite(s$band.lower)))   # the simultaneous band, missing outside its range
+         list(lower = .step_at(s$time, s$band.lower, c(0, s$time, if (add) last), NA_real_), upper = .step_at(s$time, s$band.upper, c(0, s$time, if (add) last), NA_real_)))
+}
+.km_subtitle <- function(x, conf.int, band, more = "") {
+  b <- attr(x@curves, "band")
+  paste0("Kaplan-Meier estimate of the survival probability", if (isTRUE(conf.int)) paste0(", ", format(.sx_pct(x@level)), "% pointwise intervals"),
+         if (isTRUE(band) && !is.null(b)) .band_text(b), more)
+}
+
 S7::method(plot, KMFit) <- function(x, conf.int = length(x@curves) == 1L, risk.table = TRUE, legend = TRUE, mark.times = NULL,
-                                    percent = FALSE, grid = FALSE, median = FALSE, censor.marks = TRUE, labels = NULL, col = NULL, lty = 1, lwd = 2,
+                                    percent = FALSE, grid = FALSE, median = FALSE, censor.marks = TRUE, band = TRUE, labels = NULL, col = NULL, lty = NULL, lwd = 2,
                                     title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto,
                                     main = NULL, xlim = NULL, ylim = c(0, 1), cex = 0.85, ...) {
   .sx_check_args()
   .sx_method_cause(list(...), x, "plot()")
-  cv <- x@curves; ng <- length(cv); keys <- if (is.null(labels)) names(cv) else rep_len(labels, ng)
+  cv <- x@curves; ng <- length(cv); keys <- .sx_curve_names(labels, names(cv))
   if (is.null(col)) col <- rep_len(.okabe_ito, ng)
-  col <- rep_len(col, ng); lty <- rep_len(lty, ng)
+  col <- rep_len(col, ng)
   nrow_rt <- if (isTRUE(risk.table)) ng else 0L
   if (!is.null(main) && inherits(title, "sx_auto")) title <- main                # `main` is the earlier name of `title`
-  lb <- .sx_text_set(list(title = NULL, sub = paste0("Kaplan-Meier estimate of the survival probability",
-                                                      if (isTRUE(conf.int)) paste0(", ", format(100 * x@level), "% pointwise intervals") else ""),
+  if (!is.logical(band) || length(band) != 1L || is.na(band)) stop("band must be TRUE or FALSE", call. = FALSE)
+  lty <- .sx_lty(ng, lty, skip = if (band && any(vapply(seq_len(ng), function(g) !is.null(.km_drawn(x, g)$band), NA))) 3L)
+  lb <- .sx_text_set(list(title = NULL, sub = .km_subtitle(x, conf.int, band),
                           xlab = "Time", ylab = "Survival probability"), title, subtitle, xlab, ylab, caption)
   leg <- if (ng > 1L && isTRUE(legend)) keys else NULL
   bot <- 4.2 + if (nrow_rt) 1.6 + 1.1 * nrow_rt else 0
@@ -1054,18 +1092,20 @@ S7::method(plot, KMFit) <- function(x, conf.int = length(x@curves) == 1L, risk.t
   .prob_axis(percent)
   if (isTRUE(grid)) graphics::abline(h = graphics::axTicks(2L), col = "grey92", lwd = 0.8)
   for (g in seq_len(ng)) {
-    s <- cv[[g]]; tt <- c(0, s$time)
+    s <- cv[[g]]; dr <- .km_drawn(x, g); tt <- dr$time
     if (isTRUE(conf.int)) {
-      pg <- .step_poly(tt, c(1, s$lower), c(1, s$upper))
+      pg <- .step_poly(tt, dr$lower, dr$upper)
       if (!is.null(pg)) graphics::polygon(pg$x, pg$y, col = grDevices::adjustcolor(col[g], alpha.f = 0.15), border = NA)
     }
-    graphics::lines(tt, c(1, s$surv), type = "s", col = col[g], lty = lty[g], lwd = lwd)
-    cens <- s$time[s$n.event == 0]
+    if (band && !is.null(dr$band)) for (v in dr$band) graphics::lines(tt, v, type = "s", col = col[g], lty = 3L, lwd = 1)   # simultaneous band: dotted limits
+    graphics::lines(tt, dr$surv, type = "s", col = col[g], lty = lty[g], lwd = lwd)
+    cens <- dr$censored
     if (isTRUE(censor.marks) && length(cens)) graphics::points(cens, .step_at(s$time, s$surv, cens, 1), pch = 3, cex = 0.5, col = col[g])
     if (length(mark.times)) {
-      v <- .step_at(s$time, s$surv, mark.times, 1)
-      graphics::points(mark.times, v, pch = 19, cex = 0.6, col = col[g])
-      graphics::text(mark.times, v, labels = if (percent) sprintf("%.1f%%", .sx_pct(v)) else sprintf("%.3f", v), pos = 3, cex = 0.7, col = col[g], offset = 0.35)
+      mt <- mark.times[mark.times <= dr$last]              # no value after the end of the curve
+      v <- .step_at(s$time, s$surv, mt, 1)
+      graphics::points(mt, v, pch = 19, cex = 0.6, col = col[g])
+      if (length(mt)) graphics::text(mt, v, labels = if (percent) sprintf("%.1f%%", .sx_pct(v)) else sprintf("%.3f", v), pos = 3, cex = 0.7, col = col[g], offset = 0.35)
     }
     if (isTRUE(median) && is.finite(x@counts$median[g]))
       graphics::segments(c(xr[1L], x@counts$median[g]), c(0.5, 0.5), c(x@counts$median[g], x@counts$median[g]), c(0.5, 0), lty = 3, col = col[g])
@@ -1077,18 +1117,19 @@ S7::method(plot, KMFit) <- function(x, conf.int = length(x@curves) == 1L, risk.t
   invisible(x)
 }
 
-S7::method(plot, CoxFit) <- function(x, newdata = NULL, times = NULL, legend = TRUE, labels = NULL, col = NULL, lty = 1, lwd = 2,
+S7::method(plot, CoxFit) <- function(x, newdata = NULL, times = NULL, legend = TRUE, labels = NULL, col = NULL, lty = NULL, lwd = 2,
                                      title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, ...) {
   .sx_check_args()
   .sx_method_cause(list(...), x, "plot()")
   .no_tt(x, "plot()")
   if (is.null(times)) times <- sort(unique(c(0, x@time[x@status == 1L], max(x@time))))
   P <- stats::predict(x, newdata = newdata, times = times, type = "survival")
+  .known_curves(P, "plot()")
   if (is.null(newdata)) P <- matrix(.sx_colmeans(P), 1L)
   n <- nrow(P)
   if (is.null(col)) col <- rep_len(.okabe_ito, n)
-  col <- rep_len(col, n); lty <- rep_len(lty, n)
-  if (is.null(labels)) labels <- if (!is.null(rownames(newdata))) rownames(newdata) else if (n > 1L) paste("profile", seq_len(n)) else "average"
+  col <- rep_len(col, n); lty <- .sx_lty(n, lty)
+  labels <- .sx_curve_names(labels, if (!is.null(rownames(newdata))) rownames(newdata) else if (n > 1L) paste("profile", seq_len(n)) else "average")
   lb <- .sx_text_set(list(title = NULL, sub = if (is.null(newdata)) "Cox model: survival averaged over the subjects of the sample (Breslow baseline)"
                                               else "Cox model: predicted survival at the given covariate values (Breslow baseline)",
                           xlab = "Time", ylab = "Survival probability"), title, subtitle, xlab, ylab, caption)
@@ -1195,11 +1236,12 @@ S7::method(logLik, CSCFit) <- function(object, ...) {
 #'     and the ICI, and a short explanation of each measure.}
 #'   \item{\code{plot(x, measure = "ipa", times = NULL, highlight = TRUE, reference = TRUE, interval = TRUE, col, title, subtitle, xlab, caption, cex = 0.85)} for a comparison}{
 #'     one panel per time horizon with the models in the same order in every panel (best on top, by the
-#'     mean rank over the horizons); the best model at each horizon is drawn in orange
+#'     mean rank over the horizons); the best model at each horizon is drawn as an orange diamond, the others as circles
 #'     (\code{highlight = FALSE} switches this off) and, for the IPA, a dashed line marks no gain over the
 #'     null model (\code{reference = FALSE} switches it off; for the O/E the line marks 1). \code{measure} is
 #'     one of \code{"ipa"}, \code{"brier"}, \code{"auc"}, \code{"calib_error"}, \code{"ici"}, \code{"oe"};
-#'     the Brier score, AUC and O/E are drawn with their 95\% intervals (\code{interval = FALSE} omits them).}
+#'     the Brier score, AUC and O/E are drawn with their 95\% intervals (\code{interval = FALSE} omits them). The note under
+#'     the figure explains what is drawn.}
 #'   \item{Objects with their own methods}{\code{\link{turnbull}} (\code{TurnbullFit}),
 #'     \code{\link{frailty}} models (\code{FrailtyFit}), \code{\link{time_effects}}
 #'     (\code{TimeEffects}), \code{\link{adjusted_risk}} (\code{AdjustedRisk}) and

@@ -18,7 +18,9 @@ def numeric_vector(x, name, allow_bool=False):
         raise InvalidTypeError(f"{name} must be numeric, not a categorical (factor)")
     if hasattr(x, "to_numpy") and not isinstance(x, np.ndarray):
         try:
-            x = x.to_numpy(dtype=float, na_value=np.nan)
+            raw = x.to_numpy()
+            text = raw.dtype.kind in "USOT" and any(isinstance(v, str) for v in raw.reshape(-1))         # numbers written as text are not numbers
+            x = raw if text else x.to_numpy(dtype=float, na_value=np.nan)
         except (TypeError, ValueError):
             x = x.to_numpy()
     a = np.asarray(x) if not isinstance(x, (str, bytes)) else None

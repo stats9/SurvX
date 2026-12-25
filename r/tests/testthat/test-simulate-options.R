@@ -81,6 +81,8 @@ test_that("trial layout: analyses, data of a look, switching and refusals", {
   S0 <- function(t) exp(-(h0 + a) * t) + a / (h0 + a - h1) * (exp(-h1 * t) - exp(-(h0 + a) * t))
   expect_equal(mean(sw$time[sw$trt == 0] > 8), S0(8), tolerance = 0.05)
   expect_error(sim_trial(accrual = 12), "followup")
+  for (bad in list(NA, 0, 1.5, Inf, "", c(1, 2), list(), TRUE)) expect_error(sim_trial(1, 1, events = 5, count = bad), "'count' must be")
+  for (bad in list(NA, 1, "", c("a", "b"), TRUE)) expect_error(sim_trial(1, 1, treatment = bad), "'treatment' must be")
   expect_error(sim_surv(n = 10, causes = one(1), tau = 3, trial = sim_trial(accrual = 1, followup = 1), seed = 1), "trial")
   expect_error(sim_look(sim_surv(n = 10, causes = one(1), seed = 1, truth = FALSE), 1), "sim_trial")
 })
@@ -107,6 +109,7 @@ test_that("simulate() of fitted models follows the predicted curves", {
   expect_identical(simulate(fits[[1]], newdata = base["x"], seed = 4, rng = "core"), simulate(fits[[1]], newdata = base["x"], seed = 4, rng = "core"))
   expect_error(simulate(fits[[1]]), "newdata")
   expect_error(simulate(fg(Event(time, status) ~ x, base), newdata = nd), "not defined")
+  expect_error(simulate(directcif(Event(time, status) ~ x, base, estimation = "weighted"), newdata = nd), "one cause only")
   expect_error(simulate(km(Event(time, ev) ~ 1, base), newdata = nd), "not defined")
 })
 
@@ -209,4 +212,23 @@ test_that("the restricted mean time lost is the area under a very steep incidenc
   cif <- function(v) as.numeric(predict(f, newdata = nd, times = exp(v))) * exp(v)
   ref <- integrate(cif, -Inf, log(5), rel.tol = 1e-12, subdivisions = 2000L)$value
   expect_equal(as.numeric(predict(f, newdata = nd, times = 5, type = "rmtl")), ref, tolerance = 1e-8)
+})
+
+test_that("covariate names of the outcome and text columns of truth_at", {
+  one <- list(baseline = "exponential", rate = 0.1, formula = ~ g, coef = 0.5)
+  expect_error(sim_surv(data = data.frame(time = 1:3), causes = list(baseline = "exponential", rate = 1)), "used for the outcome")
+  expect_error(sim_surv(n = 5, covariates = list(status = sim_normal()), causes = list(baseline = "exponential", rate = 1)), "used for the outcome")
+  d <- data.frame(g = rep(c("a", "b"), 20))
+  s <- sim_surv(data = d, causes = one, tau = 10, times = c(2, 5), truth_at = data.frame(g = "b"), seed = 1, rng = "core")
+  expect_equal(as.numeric(s@truth$survival), exp(-0.1 * exp(0.5) * c(2, 5)), tolerance = 1e-12)
+  expect_error(sim_surv(data = d, causes = one, tau = 10, truth_at = data.frame(g = "c")), "do not occur in the data")
+  h <- sim_surv(n = 5, covariates = list(x = sim_normal()), causes = list(baseline = "user", hazard = function(t, x) 0.1 + 0 * t, grid = c(1, 20)), seed = 1, rng = "core")
+  expect_identical(names(h@data), c("time", "status", "x"))
+})
+
+test_that("sim_study() and sim_surv() refuse impossible times, truth rows and correlations", {
+  k <- list(k = list(fit = "km", formula = Event(time, status) ~ 1)); sc <- list(list(n = 20, causes = list(baseline = "exponential", rate = 1)))
+  expect_error(sim_study(sc, k, nrep = 1, times = Inf), "increasing non-negative")
+  expect_error(sim_study(sc, k, nrep = 1, truth_at = data.frame()), "truth_at must be")
+  expect_error(sim_surv(n = 5, covariates = list(x = sim_normal()), cor = 2, causes = list(baseline = "exponential", rate = 1)), "above -1 and below 1")
 })

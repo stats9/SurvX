@@ -158,3 +158,43 @@ test_that("ph_test(fg) accepts every modifier of fg() and keeps its messages", {
   expect_error(ph_test(lm), "landmark supermodel")
   expect_error(ph_test(fg(Event(time, status) ~ x1 + x2 + frailty(id), d)), "frailty")
 })
+
+test_that("without delayed entry every route uses the weights of fg() when times are tied", {
+  d <- psh_data(300, 11)
+  d$time <- pmax(ceiling(4 * d$time), 1) / 4; d$id <- rep(1:60, each = 5); d$zero <- 0; d$one <- 1
+  fit <- fg(Event(time, status) ~ x1 + x2, d)
+  # time_effects() screens at the estimate of fg() with the test of ph_test()
+  te <- as.data.frame(time_effects(fit, seed = 1), what = "screening")
+  expect_equal(te$chisq[1:2], ph_test(fit)@table$chisq[1:2], tolerance = 1e-8)
+  # frailty: the fast route and the route over the weighted rows (taken with an offset or weights) are the same model
+  a <- fg(Event(time, status) ~ x1 + x2 + frailty(id), d)
+  b <- fg(Event(time, status) ~ x1 + x2 + frailty(id) + offset(zero), d)
+  expect_equal(coef(b), coef(a), tolerance = 1e-6)
+  expect_equal(as.numeric(logLik(b)), as.numeric(logLik(a)), tolerance = 1e-8)
+  # the rows followed by a weighted Cox model give the estimate of fg(), whatever the kind of weights
+  for (k in c("zhang", "geskus")) {
+    r <- SurvX:::.fg_expand_ext(d$time, d$status, NULL, 1L, entry_weights = k)
+    x <- as.matrix(d[c("x1", "x2")])[r$id, ]
+    f <- survival::coxph(survival::Surv(r$start, r$stop, r$status) ~ x, weights = r$w, ties = "breslow")
+    expect_equal(unname(coef(f)), unname(coef(fit)), tolerance = 1e-7)
+  }
+})
+
+test_that("ph_test() with nearly the same covariates equals the test in the covariate and the difference", {
+  set.seed(4)
+  n <- 300
+  d <- data.frame(x1 = rnorm(n), x3 = rnorm(n), z = rnorm(n), entry = runif(n, 0, 0.05), w = runif(n, 0.5, 2))
+  d$t <- round(d$entry + rexp(n, exp(0.5 * d$x1 - 0.3 * d$z)), 6) + 0.01
+  d$s <- sample(0:2, n, replace = TRUE, prob = c(0.3, 0.5, 0.2))
+  for (eps in c(1e-4, 1e-6)) {
+    d$x2 <- d$x1 + eps * d$z
+    fits <- list(function(f) cox(f, data = d), function(f) fg(f, data = d), function(f) fg(f, data = d, weights = d$w))
+    for (k in seq_along(fits)) for (late in c(FALSE, TRUE)) {
+      out <- if (k == 1L) "Event(t, s == 1" else "Event(t, s"
+      out <- paste0(out, if (late) ", entry = entry", ") ~ x3 + x1 + ")
+      a <- as.data.frame(ph_test(fits[[k]](as.formula(paste0(out, "z")))))
+      b <- as.data.frame(ph_test(fits[[k]](as.formula(paste0(out, "x2")))))
+      expect_equal(b$chisq[c(1L, 2L, 4L)], a$chisq[c(1L, 2L, 4L)], tolerance = 1e-7)
+    }
+  }
+})

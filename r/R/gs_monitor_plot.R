@@ -6,7 +6,7 @@
   if (all(c("hr_lower", "hr_upper", "hr_mle", "critical_value") %in% names(x))) return("rci")
   if (all(c("decision", "hr_lower_1", "hr_upper_1", "hr_lower_2", "hr_upper_2") %in% names(x)) && !is.null(attr(x, "hr_reference"))) return("derived")
   if (all(c("events", "information", "z", "hr_estimate") %in% names(x)) && any(c("power_null", "power") %in% names(x))) return("cond")
-  if (all(c("z_reject", "events") %in% names(x)) && !is.null(attr(x, "information_final"))) return("curtail")
+  if (all(c("z_reject", "events") %in% names(x)) && !is.null(attr(x, "events_final"))) return("curtail")
   stop("'x' must be the result of gs_rci(), curtail_bounds(), gs_derived() or cond_power()", call. = FALSE)
 }
 
@@ -41,8 +41,9 @@
     have <- intersect(names(cols), names(x))
     rows <- do.call(rbind, lapply(have, function(nm) data.frame(x = x$events, y = x[[nm]], kind = cols[[nm]])))
     return(list(d = rows, keys = unname(cols[have]), xlab = "Events at the interim analysis", ylab = "Probability that the final test rejects",
-                title = "Conditional power at the interim analysis", log = FALSE,
-                sub = "Chance, given the data so far, that the planned final test is significant, under each assumption about the true effect"))
+                title = if (identical(have, "power")) "Predictive power at the interim analysis" else "Conditional power at the interim analysis", log = FALSE,
+                sub = paste0("Chance, given the data so far, that the planned final test is significant, ",
+                             if (identical(have, "power")) "averaged over the effects that the data support" else "under each assumption about the true effect")))
   }
   tp <- attr(x, "type"); sides <- attr(x, "sides")
   rows <- data.frame(x = x$events, y = x$z_reject, kind = "Stop for efficacy: reject if above")
@@ -50,7 +51,7 @@
   list(d = rows, xlab = "Events at the interim analysis", ylab = "Interim log-rank Z",
        title = "Stochastic curtailment boundaries", log = FALSE,
        sub = paste0(if (identical(tp, "predictive")) "Predictive" else "Conditional", "-power curtailment of the fixed-sample test at ",
-                    format(attr(x, "information_final") * 4, digits = 4), " events at the end (", sides, "-sided); positive Z favours the experimental group"),
+                    format(attr(x, "events_final"), digits = 4), " events at the end (", sides, "-sided); positive Z favours the experimental group"),
        series = c(up = "Stop for efficacy: reject if above", lo = "Stop for futility: accept if below", ref = "Z = 0 (no difference)"))
 }
 
@@ -130,8 +131,8 @@ monitor_plot <- function(x, engine = c("base", "ggplot2"), title = .sx_auto, sub
   eng <- match.arg(engine)
   r <- .sx_plot_caption(if (eng == "base") caption else NULL, layers = list(legend = legend, reference = reference, interval = interval, shade = shade),
                         function() .monitor_plot_impl(x, engine = engine, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, ...))
-  if (eng == "ggplot2") r <- .sx_autoplot_caption(caption, r, layers = list(legend = legend, reference = reference, interval = interval, shade = shade))
-  r
+  if (eng == "ggplot2") return(.sx_autoplot_caption(caption, r, layers = list(legend = legend, reference = reference, interval = interval, shade = shade)))
+  invisible(r)
 }
 
 .monitor_plot_impl <- function(x, engine = c("base", "ggplot2"), title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, ...) {
@@ -193,7 +194,7 @@ monitor_plot <- function(x, engine = c("base", "ggplot2"), title = .sx_auto, sub
     return(p + ggplot2::labs(x = lb$xlab, y = lb$ylab, title = lb$title, subtitle = subt) +
              ggplot2::theme_classic(base_size = 11) + ggplot2::theme(legend.position = "top"))
   }
-  op <- graphics::par(mar = c(6.4, 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
+  op <- graphics::par(mar = c(.sx_foot_lines(if (kind == "cond") ceiling(length(sp$keys) / 2) else 1), 5.4, 3.6 + .gs_top_extra(lb), 1), mgp = c(3.6, 0.8, 0)); on.exit(graphics::par(op))
   if (kind == "cond") {
     keys <- sp$keys; cols <- c("#009E73", "#D55E00", "#0072B2", "#CC79A7")[seq_along(keys)]; pch <- c(15, 16, 17, 18)[seq_along(keys)]; lty <- 1 + (seq_along(keys) - 1) %% 4
     xl <- range(d$x) + c(-1, 1) * 0.05 * max(diff(range(d$x)), 1)

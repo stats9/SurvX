@@ -95,3 +95,70 @@ test_that("cure() keeps the best converged fit of several starting points", {
     if (g@converged) expect_lte(g@loglik, f@loglik + 1e-6)
   }
 })
+
+cure_sample <- function(n = 400, seed = 8010) {
+  set.seed(seed)
+  d <- data.frame(x = rnorm(n), z = rbinom(n, 1, 0.5), w = rep(c(1, 2, 0.5, 1.5), length.out = n))
+  t0 <- ifelse(runif(n) < plogis(-0.6 + 0.8 * d$z), Inf, 2 * (rexp(n) * exp(-0.5 * d$x))^(1 / 1.4)); cens <- runif(n, 1, 10)
+  d$time <- pmin(t0, cens); d$status <- as.integer(t0 <= cens)
+  d
+}
+
+test_that("cure(): units of time and far or nearly collinear covariates change nothing", {
+  d <- cure_sample()
+  for (b in c("weibull", "gompertz", "gengamma")) {
+    f <- cure(Event(time, status) ~ x, d, cure = ~ z, baseline = b)
+    for (u in c(1e-9, 1e9)) {
+      g <- cure(Event(time, status) ~ x, transform(d, time = time * u), cure = ~ z, baseline = b)
+      expect_equal(g@loglik, f@loglik - sum(d$status) * log(u), tolerance = 1e-9)
+      expect_equal(coef(g)[c("x", "cure: z")], coef(f)[c("x", "cure: z")], tolerance = 1e-4)
+    }
+    g <- cure(Event(time, status) ~ x, transform(d, x = x + 1e6, z = z + 1e6), cure = ~ z, baseline = b)
+    expect_equal(g@loglik, f@loglik, tolerance = 1e-10)
+    expect_equal(coef(g)[c("x", "cure: z")], coef(f)[c("x", "cure: z")], tolerance = 1e-4)
+  }
+  set.seed(1); v <- rnorm(nrow(d))
+  a <- cure(Event(time, status) ~ x + v, cbind(d, v = v), cure = ~ z); b <- cure(Event(time, status) ~ x + v, cbind(d, v = d$x + 1e-5 * v), cure = ~ z)
+  expect_equal(b@loglik, a@loglik, tolerance = 1e-10)
+  expect_equal(coef(b)[["v"]], coef(a)[["v"]] * 1e5, tolerance = 1e-4)
+})
+
+test_that("cure(): limits at time 0 and at infinity, bases that depend on the data, rows with missing covariates of the cured fraction", {
+  d <- cure_sample(); th <- coef(f <- cure(Event(time, status) ~ x, d, cure = ~ z)); nd <- data.frame(x = c(-1, 1), z = 0:1)
+  expect_equal(unname(as.matrix(predict(f, nd, times = c(0, Inf)))), unname(cbind(1, plogis(th[["cure: (Intercept)"]] + th[["cure: z"]] * nd$z))), tolerance = 1e-12)
+  e <- cure(Event(time, status) ~ 1, d, baseline = "exponential")
+  expect_equal(as.numeric(predict(e, d[1, ], times = c(0, Inf), type = "hazard")), c(plogis(-coef(e)[[2L]]) * exp(coef(e)[[1L]]), 0), tolerance = 1e-12)
+  s <- cure(Event(time, status) ~ x, d, cure = ~ splines::ns(x, 2))
+  expect_equal(as.numeric(predict(s, d[1:3, ], times = 1)), as.numeric(predict(s, times = 1))[1:3], tolerance = 1e-12)
+  m <- d; m$z[c(3, 9)] <- NA
+  a <- cure(Event(time, status) ~ x, m, cure = ~ z, weights = d$w); b <- cure(Event(time, status) ~ x, d[-c(3, 9), ], cure = ~ z, weights = d$w[-c(3, 9)])
+  expect_identical(a@n, b@n); expect_equal(coef(a), coef(b), tolerance = 1e-12)
+})
+
+test_that("cure(): a fit without information on the cured fraction, and input without a meaning", {
+  d <- cure_sample(); f <- cure(Event(time, status) ~ x, d, cure = ~ z)
+  # nobody is cured and the follow-up ends early: the likelihood increases as the cured fraction goes to 0
+  set.seed(1); short <- data.frame(x = rnorm(400), z = rbinom(400, 1, 0.5)); t0 <- 2 * rexp(400) * exp(-0.5 * short$x + short$z)
+  short$time <- pmin(t0, 0.7); short$status <- as.integer(t0 <= 0.7)
+  expect_output(print(cure(Event(time, status) ~ x, short, cure = ~ 1)), "a parameter is diverging")
+  expect_error(cure(Event(time, status) ~ x, transform(d, status = 1L)), "every subject has the event")
+  expect_error(cure(Event(time, status) ~ x, d, cure = ~ .), "cure")
+  expect_error(cure(Event(time, status) ~ x, d, weights = rep(1, 2 * nrow(d))), "weights")
+  expect_error(predict(f, transform(d[1, ], z = "a"), times = 1), "z")
+  small <- cure(Event(time, status) ~ x, d, cure = ~ 1)
+  expect_equal(anova(small, f)$Chisq[2L], 2 * (f@loglik - small@loglik), tolerance = 1e-10)
+  expect_error(anova(f, cure(Event(time, status) ~ x, d, cure = ~ x)), "not nested")
+  expect_error(anova(f, cure(Event(time, status) ~ x, d, cure = ~ z, type = "nonmixture")))
+  grDevices::pdf(NULL); on.exit(grDevices::dev.off())
+  expect_silent(plot(f, cured = FALSE)); expect_error(plot(f, times = 0), "times"); expect_error(plot(f, newdata = d[1, ]), "newdata"); expect_error(plot(f, cured = 2), "cured")
+  skip_if_not_installed("ggplot2")
+  expect_length(ggplot2::autoplot(f, cured = FALSE)$layers, length(ggplot2::autoplot(f)$layers) - 1L)
+})
+
+test_that("cure() in a large sample finds the maximum that other starting values find", {
+  d <- cure_sample(6000, 8011); f <- cure(Event(time, status) ~ x, d, cure = ~ z); b <- as.numeric(coef(f))
+  for (ci in c(-6, 0)) for (cc in c(-2, 2)) {
+    g <- cure(Event(time, status) ~ x, d, cure = ~ z, init = c(b[1:3], ci, cc))
+    if (g@converged) expect_lte(g@loglik, f@loglik + 1e-6)
+  }
+})

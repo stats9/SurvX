@@ -80,10 +80,11 @@ covariates, the model of Shi, Cheng and Jeong (2013).}
 \item{df}{degrees of freedom of the spline baseline.}
 
 \item{knots}{optional list with one vector for each cause: the knots (log time, increasing, boundary knots first and last),
-for the spline baseline; a list of another length or a vector is refused.}
+for the spline baseline; a list of another length or a vector is refused. With \code{"weighted"} also one vector, the knots of the
+cause of interest.}
 
 \item{constraint}{\code{"joint"} only: keep the sum of the fitted incidences below 1 within
-follow-up (see Details).}
+follow-up (see Details). \code{TRUE} with another \code{estimation} is refused.}
 
 \item{censoring_grid}{\code{"weighted"} only: coarsen the estimated censoring distribution to at
 most this many support points (0 = exact). With the PH link the exact fit is linear in the
@@ -135,7 +136,7 @@ sec. 4). Same meaning and refusals as in \code{\link{fg}}: with delayed entry no
 \item{truncation}{\code{"weighted"} with delayed entry and \code{censoring} only: a one-sided formula for a Cox
 model of the entry time in reversed time (Vakulenko-Lagun et al. 2022), as in \code{\link{fg}}.}
 
-\item{init}{optional starting values on the estimation scale.}
+\item{init}{optional starting values on the estimation scale, one for each parameter of \code{coef(fit)}, in its order.}
 
 \item{max_iter, tol}{iteration limit and convergence tolerance.}
 }
@@ -229,7 +230,10 @@ Baseline families (\code{baseline}) and their parameters on the scale used for e
   \item{\code{"spline"}}{\eqn{\log u(t)} a restricted cubic spline in \eqn{\log t} with \code{df}
     degrees of freedom; \code{gamma0, gamma1, ...}. Royston and Parmar (2002), Mozumder et al. (2018).}
 }
-For baselines given as a CIF the baseline is the CIF at \eqn{z = 0}; centre continuous covariates.
+For baselines given as a CIF (the mixtures and \code{"logistic3"}) the baseline is the CIF at \eqn{z = 0}, and the model itself
+depends on the origin of the covariates: centre continuous covariates. A covariate far from 0 (mean above 16 standard
+deviations, such as a calendar year) gives a warning. The other families absorb a shift of the covariates: the model does not
+depend on their origin, and covariates far from 0 are centred during the fit.
 }
 \subsection{Coherence and convergence}{
 The published models do not force \eqn{\sum_k F_k \le 1}. By default the model is fitted as
@@ -294,7 +298,8 @@ observed time, cut at every jump of the weight \eqn{v_i W(t) / W(X_i-)} (Fine an
     estimate of \eqn{G} counts the events before the censorings (as without entry), whereas \code{fg()} counts
     them in the risk set of the censoring; the two coincide without such ties.}
   \item{Censoring groups and models}{\code{censoring_strata} (default: the model strata) estimates the weights
-    within groups. \code{censoring = ~ z} replaces \eqn{G} by a Cox model of the censoring time, one Breslow
+    within groups; what remains of the weight at the last observation of a group ends there.
+    \code{censoring = ~ z} replaces \eqn{G} by a Cox model of the censoring time, one Breslow
     baseline per group (Fine and Gray 1999, sec. 4; Scheike and Zhang 2011); with delayed entry every row then
     starts at 0 with the case weight \eqn{1 / H(Y_i \mid z_i)}, \eqn{H} the entry distribution, marginal or from
     \code{truncation = ~ z} (Vakulenko-Lagun et al. 2022), exactly as in \code{\link{fg}}; the nuisance fits are
@@ -381,6 +386,9 @@ the cumulative incidence of relapse (proportional odds), treatment reduced the o
   \item "no events" or "no events of cause ...": the cause of interest (or, with
     \code{estimation = "constrained"}, a competing cause) has no events in the data.
   \item "unknown baseline: ...": the family names are listed in the message.
+  \item "no events of cause ...; number the causes of the data 1, 2, ... without a gap": the joint estimator models every
+    cause up to the largest status. "weights: the events of cause ... have the weight 0": the cause has no information left.
+  \item A warning that a covariate "lies far from 0 in the data": see Baseline families; use for example \code{I(year - 2000)}.
   \item "estimation = "constrained" needs at least two causes" and "... needs a baseline with a
     plateau (not weibull or spline)": the constrained estimator models the competing causes through
     distributions with a plateau.

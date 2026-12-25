@@ -83,7 +83,7 @@ class SubdistCIFModel : public DirectCIFModel {
   // sec. 2.4.3; Zhang, Zhang & Fine 2011, eq. (5); parametric use: Lambert, Wilkes & Crowther 2017 as stated in Mozumder,
   // Rutherford & Lambert 2018). The row terms -w_r {Lambda_1(stop_r) - Lambda_1(start_r)}, Lambda_1 = -log(1 - F_1), summed
   // by parts give sum_j mu_ij log{1 - F_1(c_j)} with mu_ij = {W_g(c_j-) - W_g(c_j)} / W_g(T_i-) at the jumps c_j >= T_i and the
-  // last value of W_g at the largest observed time: the time-integrated form above, with masses that may be negative once W_g
+  // last value of W_g at the last observation of the group (without groups: the largest observed time): the time-integrated form above, with masses that may be negative once W_g
   // increases (entry). Every subject with entry e_i > 0 adds -log{1 - F_1(e_i)} (the row starts at e_i); case weights multiply
   // every term of the subject.
   //   no entry:          W = G, the Kaplan-Meier estimate of the censoring distribution (failures before censorings at ties),
@@ -424,7 +424,7 @@ class SubdistCIFModel : public DirectCIFModel {
     std::vector<Term> terms;
     D2 q[3], d;
     locals<D2>(th, 0, t, zr, dr, q, z, dz, vr);
-    if (!direct_Ff<D2>(s_.baseline[0], t, q, D2::variable(3, alpha_of(th, 0)), D2::variable(4, eta_of(th, 0, x) + offset_of(i, 0)), nullptr, &d) ||
+    if (!direct_Ff<D2>(s_.baseline[0], t, q, alpha_var(th, 0), D2::variable(4, eta_of(th, 0, x) + offset_of(i, 0)), nullptr, &d) ||
         !std::isfinite(d.v)) return false;
     out.ll += v * d.v;
     make_terms(0, x, spline ? zr : z.data(), spline ? dr : dz.data(), terms, vr);
@@ -503,6 +503,30 @@ class SubdistCIFModel : public DirectCIFModel {
     std::vector<double> adj0(T.size() * nc, 0.0), adj, E(n * nc, 0.0);
     std::vector<double> phiJ, phiT(nc), g(P), acc(nc);
     std::vector<char> active(mt, 0);
+    // Kaplan-Meier weights: the value of phi_i at the censoring time j and the point tg[a] is phi_i(c_j) for c_j <= tg[a] and phi_i(tg[a]) after.
+    // The parts of the adjoints of the masses are therefore collected per censoring time (R1, for all points from c_j on) and per point (R2, for all
+    // censoring times after it) and written into the adjoints when they are needed.
+    const std::size_t ng = cox_ || m == 0 ? 0 : mnode.size() / m;
+    std::vector<double> R1(ng * m * nq, 0.0), R2(ng * nc, 0.0), after(ng * (m + 1), 0.0);
+    std::vector<std::size_t> ja(mt, 0);                    // the first censoring time after tg[a]
+    for (std::size_t a = 0; a < mt && !cox_; ++a) while (ja[a] < m && ct_[ja[a]] <= tg[a]) ++ja[a];
+    auto used = [&](std::size_t g, std::size_t j) { return mnode[g * m + j] >= 0 && mass_of(g, j) != 0.0; };
+    for (std::size_t gr = 0; gr < ng; ++gr) for (std::size_t j = m; j-- > 0;) after[gr * (m + 1) + j] = after[gr * (m + 1) + j + 1] + (used(gr, j) ? mass_of(gr, j) : 0.0);
+    std::vector<double> sum1(nq);
+    auto flush = [&]() {
+      for (std::size_t gr = 0; gr < ng; ++gr) {
+        std::size_t a0 = 0;                                // the points are increasing
+        for (std::size_t j = 0; j < m; ++j) {
+          while (a0 < mt && ja[a0] <= j) ++a0;             // points 0 .. a0 - 1 are before c_j
+          if (!used(gr, j)) continue;
+          double* aj = &adj0[static_cast<std::size_t>(mnode[gr * m + j]) * nc];
+          for (std::size_t k = 0; k < a0 * nq; ++k) aj[k] += R2[gr * nc + k];
+          for (std::size_t a = a0; a < mt; ++a) for (std::size_t c = 0; c < nq; ++c) aj[a * nq + c] += R1[(gr * m + j) * nq + c];
+        }
+      }
+      std::fill(R1.begin(), R1.end(), 0.0);
+      std::fill(R2.begin(), R2.end(), 0.0);
+    };
     auto phi = [&](std::size_t i, double u, double* out) -> bool {
       if (nq == 1) {
         const double* x = X_ + i * s_.p;
@@ -535,13 +559,21 @@ class SubdistCIFModel : public DirectCIFModel {
       auto val = [&](std::size_t j, std::size_t a, std::size_t c) { return ct_[j] <= tg[a] ? phiJ[(j - f) * nq + c] : phiT[a * nq + c]; };
       if (!cox_) {
         std::fill(acc.begin(), acc.end(), 0.0);
-        for (std::size_t j = f; j < m; ++j) {
-          const double mj = mass_of(g0, j);
-          if (mj == 0.0 || mnode[g0 * m + j] < 0) continue;
-          double* aj = &adj0[static_cast<std::size_t>(mnode[g0 * m + j]) * nc];
-          for (std::size_t a = 0; a < mt; ++a) {
-            if (!active[a]) continue;
-            for (std::size_t c = 0; c < nq; ++c) { const double cf = v / Wd * val(j, a, c); aj[a * nq + c] += cf; acc[a * nq + c] += mj * cf; }
+        std::fill(sum1.begin(), sum1.end(), 0.0);
+        std::size_t j = f;
+        for (std::size_t a = 0; a < mt; ++a) {             // active points only: tg[a] after the event, so that c_f, the first censoring time after it, is at most c_ja
+          if (!active[a]) continue;
+          for (; j < ja[a]; ++j) if (used(g0, j)) {
+            const double mj = mass_of(g0, j);
+            for (std::size_t c = 0; c < nq; ++c) { const double cf = v / Wd * phiJ[(j - f) * nq + c]; R1[(g0 * m + j) * nq + c] += cf; sum1[c] += mj * cf; }
+            if (ct_[j] == time_[i])                        // R1 also reaches the point at the event time itself, which is not active
+              for (std::size_t e = 0; e < a; ++e) if (tg[e] == time_[i])
+                for (std::size_t c = 0; c < nq; ++c) adj0[static_cast<std::size_t>(mnode[g0 * m + j]) * nc + e * nq + c] -= v / Wd * phiJ[(j - f) * nq + c];
+          }
+          const double left = after[g0 * (m + 1) + std::max(f, ja[a])];
+          for (std::size_t c = 0; c < nq; ++c) {
+            acc[a * nq + c] = sum1[c];
+            if (left != 0.0) { const double cf = v / Wd * phiT[a * nq + c]; R2[g0 * nc + a * nq + c] += cf; acc[a * nq + c] += left * cf; }
           }
         }
         double* ad = &adj0[static_cast<std::size_t>(dnode[i]) * nc];
@@ -570,6 +602,7 @@ class SubdistCIFModel : public DirectCIFModel {
     std::size_t pos = 0;
     for (std::size_t b = 0; b < npos.size(); ++b) {
       while (pos < npos[b]) if (!seed(ord[pos++])) return false;
+      flush();
       adj = adj0;
       T.sweep(adj, nc);
       for (std::size_t k = 0; k < n; ++k) {
@@ -614,7 +647,7 @@ class SubdistCIFModel : public DirectCIFModel {
     std::vector<int> vin, gin, din, rnode, anode, Lnode;
     tape_cox(T, vin, gin, din, rnode, anode, Lnode);
     for (std::size_t g = 0; g < ng_; ++g)
-      for (std::size_t j = 0; j + 1 < m; ++j) if (Lc_[g * m + j] != 0.0) mx = std::fmax(mx, rel(Lc_[g * m + j], T.val(Lnode[g * m + j])));
+      for (std::size_t j = 0; j + 1 < m; ++j) if (Lc_[g * m + j] != 0.0 && !std::isinf(Lc_[g * m + j])) mx = std::fmax(mx, rel(Lc_[g * m + j], T.val(Lnode[g * m + j])));
     for (std::size_t i = 0; i < n_; ++i) {
       if (!(vorig_[i] > 0.0)) continue;
       mx = std::fmax(mx, rel(crisk_[i], T.val(rnode[i])));
@@ -645,7 +678,19 @@ class SubdistCIFModel : public DirectCIFModel {
     const std::size_t n = n_, NG = ng_, m = ct_.size();
     const double* time = time_;
     vin.assign(n, -1);
-    for (std::size_t i = 0; i < n; ++i) vin[i] = T.leaf(vw_of(i));
+    std::vector<double> value(n);
+    for (std::size_t i = 0; i < n; ++i) value[i] = vw_of(i);
+    if (ent_)                                            // the weights on the grid of build_weights, so that both decide alike
+      for (std::size_t g = 0; g < ncg_; ++g) {
+        std::vector<std::size_t> mb;
+        std::vector<double> w;
+        for (std::size_t i = 0; i < n; ++i) if (vw_of(i) > 0.0 && cg_[i] == g) mb.push_back(i);
+        std::sort(mb.begin(), mb.end(), [time](std::size_t a, std::size_t b) { return time[a] < time[b]; });
+        for (std::size_t i : mb) w.push_back(value[i]);
+        w = grid_weights(w);
+        for (std::size_t c = 0; c < mb.size(); ++c) value[mb[c]] = w[c];
+      }
+    for (std::size_t i = 0; i < n; ++i) vin[i] = T.leaf(value[i]);
     auto en = [&](std::size_t i) { return ent_ ? entry_[i] : 0.0; };
     mnode.assign(NG * m, -1);
     dnode.assign(n, -1);
@@ -654,6 +699,11 @@ class SubdistCIFModel : public DirectCIFModel {
       mnode[g * m + j] = mnode[g * m + j] < 0 ? node : T.add(mnode[g * m + j], node);
     };
     std::vector<int> Wend(NG, T.zero());
+    auto close_group = [&](std::size_t g, double last) {     // as build_weights
+      if (!(last < tmax_) || !(std::fabs(T.val(Wend[g])) > 1e-14)) return;
+      put(g, last, Wend[g]);
+      Wend[g] = T.zero();
+    };
     std::size_t next = ncg_;                             // next mass group of a stretch ("zhang", as build_weights)
     for (std::size_t g = 0; g < ncg_; ++g) {
       std::vector<std::size_t> mb;
@@ -677,6 +727,7 @@ class SubdistCIFModel : public DirectCIFModel {
           a = b;
         }
         Wend[g] = G;
+        close_group(g, time[mb.back()]);
         continue;
       }
       std::vector<double> ke, kt, kc, kl, kv;
@@ -713,6 +764,7 @@ class SubdistCIFModel : public DirectCIFModel {
           if (std::fabs(T.val(mu)) > 1e-14 * std::fmax(std::fabs(T.val(l)), std::fabs(T.val(r)))) put(g, c, mu);
         }
         Wend[g] = J.empty() ? Hrev[0] : Wr(J.back());
+        close_group(g, time[mb.back()]);
       } else {
         std::vector<double> J = kt;
         J.insert(J.end(), kl.begin(), kl.end());
@@ -847,7 +899,7 @@ class SubdistCIFModel : public DirectCIFModel {
                 std::vector<double>& z, std::vector<double>& dz, D2& ls, double off = 0.0, const double* vr = nullptr) const {
     D2 q[3], F;
     locals<D2>(th, 0, t, zr, dr, q, z, dz, vr);
-    if (!direct_Ff<D2>(s_.baseline[0], t, q, D2::variable(3, alpha_of(th, 0)), D2::variable(4, eta_of(th, 0, x) + off), &F, nullptr)) return false;
+    if (!direct_Ff<D2>(s_.baseline[0], t, q, alpha_var(th, 0), D2::variable(4, eta_of(th, 0, x) + off), &F, nullptr)) return false;
     const double S = 1.0 - F.v;
     if (!(S > 0.0)) return false;
     ls = chain(F, std::log1p(-F.v), -1.0 / S, -1.0 / (S * S));
@@ -887,7 +939,7 @@ class SubdistCIFModel : public DirectCIFModel {
     if (kind_[i] == 1) {
       D2 q[3];
       locals<D2>(th, 0, t, zr, dr, q, z, dz, vr);
-      if (!direct_Ff<D2>(s_.baseline[0], t, q, D2::variable(3, alpha_of(th, 0)), D2::variable(4, eta_of(th, 0, x) + off), nullptr, &d) ||
+      if (!direct_Ff<D2>(s_.baseline[0], t, q, alpha_var(th, 0), D2::variable(4, eta_of(th, 0, x) + off), nullptr, &d) ||
           !std::isfinite(d.v)) return false;
       out.ll += v * d.v;
       make_terms(0, x, spline ? zr : z.data(), spline ? dr : dz.data(), terms, vr);
@@ -958,7 +1010,7 @@ class SubdistCIFModel : public DirectCIFModel {
     D2 q[3];
     std::vector<double> z, dz;
     locals<D2>(th, 0, 1.0, nullptr, nullptr, q, z, dz);            // the baseline variables do not depend on t
-    const D2 al = D2::variable(3, alpha_of(th, 0));
+    const D2 al = alpha_var(th, 0);
     for (std::size_t j = 0; j < m; ++j) {
       D2 u;
       const int rc = base_u<D2>(s_.baseline[0], ct_[j], q, al, u, nullptr);
@@ -986,10 +1038,10 @@ class SubdistCIFModel : public DirectCIFModel {
       acc.v = c * S.v;
       for (int k = 0; k < 4; ++k) {
         acc.g[k] = c * S.g[k];
-        acc.h[k][4] = acc.h[4][k] = c * S.g[k];
-        for (int l = 0; l < 4; ++l) acc.h[k][l] = c * S.h[k][l];
+        acc.H(4, k) = c * S.g[k];
+        for (int l = 0; l <= k; ++l) acc.H(k, l) = c * S.H(k, l);
       }
-      acc.g[4] = c * S.v; acc.h[4][4] = c * S.v;
+      acc.g[4] = c * S.v; acc.H(4, 4) = c * S.v;
       return std::isfinite(acc.v);
     }
     const double a = alpha_of(th, 0);
@@ -1029,7 +1081,7 @@ class SubdistCIFModel : public DirectCIFModel {
       acc.v += c * h;
       for (int k = 0; k < nl; ++k) {
         G[k] += hu * u.g[k];
-        for (int l = 0; l <= k; ++l) Hs[k][l] += huu * u.g[k] * u.g[l] + hu * u.h[k][l];
+        for (int l = 0; l <= k; ++l) Hs[k][l] += huu * u.g[k] * u.g[l] + hu * u.H(k, l);
         Hs[4][k] += hue * u.g[k];
       }
       G[4] += c * w * hw;
@@ -1043,7 +1095,7 @@ class SubdistCIFModel : public DirectCIFModel {
     }
     for (int k = 0; k < 5; ++k) {
       acc.g[k] = G[k];
-      for (int l = 0; l <= k; ++l) acc.h[k][l] = acc.h[l][k] = Hs[k][l];
+      for (int l = 0; l <= k; ++l) acc.H(k, l) = Hs[k][l];
     }
     return std::isfinite(acc.v);
   }
@@ -1183,6 +1235,13 @@ class SubdistCIFModel : public DirectCIFModel {
     std::vector<double> Wend(NG, 0.0);
     seg_.assign(NG, {}); segend_.assign(NG, 0);
     for (std::size_t g = 0; g < NG; ++g) segend_[g] = g;
+    // W_g is unknown after the last observation of the group: the mass that remains there is placed at that time (weight 0 later, as
+    // fg_expand_ext and finegray_scan.hpp)
+    auto close_group = [&](std::size_t g, double last) {
+      if (!(last < tmax_) || !(std::fabs(Wend[g]) > 1e-14)) return;
+      pt[g].push_back(last); ms[g].push_back(Wend[g]);
+      Wend[g] = 0.0;
+    };
     for (std::size_t g = 0; g < NG; ++g) {
       std::vector<std::size_t>& mb = mem[g];
       if (mb.empty()) continue;
@@ -1206,14 +1265,18 @@ class SubdistCIFModel : public DirectCIFModel {
           a = b;
         }
         Wend[g] = G;
+        close_group(g, time[mb.back()]);
         continue;
       }
       // weighted counts over the members of the group (WCum, expand.hpp)
       std::vector<double> ke, kt, wv, kc, wc, kl, wl, kv, wvv;
-      for (std::size_t i : mb) {
-        ke.push_back(en(i)); kt.push_back(time[i]); wv.push_back(vw(i));
-        if (kind_[i] == 0) { kc.push_back(time[i]); wc.push_back(vw(i)); } else { kv.push_back(time[i]); wvv.push_back(vw(i)); }
-        if (en(i) > 0.0) { kl.push_back(en(i)); wl.push_back(vw(i)); }
+      for (std::size_t i : mb) wv.push_back(vw(i));
+      wv = grid_weights(wv);                              // exact sums and differences, as fg_expand_ext
+      for (std::size_t c = 0; c < mb.size(); ++c) {
+        const std::size_t i = mb[c];
+        ke.push_back(en(i)); kt.push_back(time[i]);
+        if (kind_[i] == 0) { kc.push_back(time[i]); wc.push_back(wv[c]); } else { kv.push_back(time[i]); wvv.push_back(wv[c]); }
+        if (en(i) > 0.0) { kl.push_back(en(i)); wl.push_back(wv[c]); }
       }
       const WCum Wse(ke, wv), Wst(kt, wv), Wct(kc, wc), Wlt(kl, wl), Wev(kv, wvv);
       if (kind == 1) {                                    // geskus: W = G(t-) H(t)
@@ -1242,6 +1305,7 @@ class SubdistCIFModel : public DirectCIFModel {
           if (std::fabs(mu) > 1e-14 * std::fmax(std::fabs(l), std::fabs(r))) { pt[g].push_back(c); ms[g].push_back(mu); }
         }
         Wend[g] = J.empty() ? Hrev[0] : Wr(J.back());
+        close_group(g, time[mb.back()]);
       } else {                                            // zhang: W = b(t) / S(t-)
         std::vector<double> J = kt;
         J.insert(J.end(), kl.begin(), kl.end());
@@ -1387,6 +1451,21 @@ class SubdistCIFModel : public DirectCIFModel {
       for (std::size_t g = 0; g < NG; ++g) for (std::size_t q = 0; q < gt.size(); ++q) gl[g * gt.size() + q] = L[g * m + ends[q]];
       J.swap(gt); L.swap(gl); m = J.size();
       grid_ = true;
+    }
+    // a group whose last observation is before the largest time ends there: Lambda = infinity from that point on (its remaining mass)
+    std::vector<double> last(NG, 0.0);
+    for (std::size_t i = 0; i < n; ++i) if (vw_of(i) > 0.0) last[grp_[i]] = std::fmax(last[grp_[i]], time[i]);
+    for (std::size_t g = 0; g < NG; ++g) {
+      if (!(last[g] < tmax_)) continue;
+      const std::size_t at = static_cast<std::size_t>(std::lower_bound(J.begin(), J.end(), last[g]) - J.begin());
+      if (at == m || J[at] != last[g]) {
+        std::vector<double> gl(NG * (m + 1));
+        for (std::size_t h = 0; h < NG; ++h)
+          for (std::size_t j = 0; j <= m; ++j) gl[h * (m + 1) + j] = j < at ? L[h * m + j] : (j > at ? L[h * m + j - 1] : (at ? L[h * m + at - 1] : 0.0));
+        J.insert(J.begin() + static_cast<std::ptrdiff_t>(at), last[g]);
+        L.swap(gl); ++m;
+      }
+      for (std::size_t j = at; j < m; ++j) L[g * m + j] = std::numeric_limits<double>::infinity();
     }
     J.push_back(tmax_);
     tail_ = true;
@@ -1551,6 +1630,7 @@ class ConstrainedCIFModel : public DirectCIFModel {
   // gradient of the CIF of cause k with respect to all parameters; returns the CIF
   double cif12_grad(const std::vector<double>& th, int k, const double* x, double t, std::vector<double>& grad) const {
     std::vector<double> g1;
+    if (!defined_row(x)) { grad.assign(P1_ + 2, std::numeric_limits<double>::quiet_NaN()); return std::numeric_limits<double>::quiet_NaN(); }
     grad.assign(P1_ + 2, 0.0);
     if (t <= 0.0) return 0.0;
     if (k == 1) {
@@ -1584,7 +1664,7 @@ class ConstrainedCIFModel : public DirectCIFModel {
       const double* x = X_ + i * s_.p;
       const double t = time_[i];
       const int c = cause_[i];
-      const D2 al = D2::variable(3, alpha_of(th, 0)), et = D2::variable(4, eta_of(th, 0, x));
+      const D2 al = alpha_var(th, 0), et = D2::variable(4, eta_of(th, 0, x));
       locals<D2>(th, 0, t, nullptr, nullptr, q, z, dz);
       make_terms(0, x, z.data(), dz.data(), t1);
       if (c == 1) {
@@ -1831,6 +1911,10 @@ class ConstrainedKModel : public DirectCIFModel {
   }
   double cifk_grad(const std::vector<double>& th, int k, const double* x, double t, std::vector<double>& grad,
                    const double* w = nullptr, const double* v = nullptr) const {
+    bool defined = defined_row(x);                       // a missing value in x, w or v: a missing incidence
+    if (w) for (std::size_t j = 0; j < cov_.nw; ++j) defined = defined && std::isfinite(w[j]);
+    if (v) for (std::size_t j = 0; j < cov_.nv; ++j) defined = defined && std::isfinite(v[j]);
+    if (!defined) { grad.assign(PA_, std::numeric_limits<double>::quiet_NaN()); return std::numeric_limits<double>::quiet_NaN(); }
     grad.assign(PA_, 0.0);
     if (t <= 0.0) return 0.0;
     std::vector<double> g1;
@@ -1896,7 +1980,7 @@ class ConstrainedKModel : public DirectCIFModel {
       const double* vi = vrow(i);
       const double t = time_[i];
       const int c = cause_[i];
-      const D2 al = D2::variable(3, alpha_of(th, 0)), et = D2::variable(4, eta_of(th, 0, x));
+      const D2 al = alpha_var(th, 0), et = D2::variable(4, eta_of(th, 0, x));
       locals<D2>(th, 0, t, nullptr, nullptr, q, z, dz);
       make_terms(0, x, z.data(), dz.data(), t1);
       auto lcoef = [&](std::size_t r) { return r == 0 ? 1.0 : x[r - 1]; };
@@ -1971,7 +2055,7 @@ class ConstrainedKModel : public DirectCIFModel {
     if (tg.size() != Kc) tg.assign(Kc, {});
     if (G.size() != Kc) G.assign(Kc, D2());
     D2 q[3], Ft, Finf;
-    const D2 al = D2::variable(3, alpha_of(th, 0)), et = D2::variable(4, eta_of(th, 0, x));
+    const D2 al = alpha_var(th, 0), et = D2::variable(4, eta_of(th, 0, x));
     locals<D2>(th, 0, t, nullptr, nullptr, q, wk.z, wk.dz);
     make_terms(0, x, wk.z.data(), wk.dz.data(), t1);
     if (!direct_Ff<D2>(s_.baseline[0], inf, q, al, et, &Finf, nullptr)) return false;
@@ -2004,7 +2088,7 @@ class ConstrainedKModel : public DirectCIFModel {
     auto H = [&](std::size_t a, std::size_t b) -> double& { return a >= b ? HS[a * P + b] : HS[b * P + a]; };
     // block 1: -H_Ft + M H_Finf
     for (const Term& e : t1) for (const Term& f : t1)
-      if (f.idx <= e.idx) H(e.idx, f.idx) += e.coef * f.coef * (-Ft.h[e.loc][f.loc] + M * Finf.h[e.loc][f.loc]);
+      if (f.idx <= e.idx) H(e.idx, f.idx) += e.coef * f.coef * (-Ft.H(e.loc, f.loc) + M * Finf.H(e.loc, f.loc));
     // dFinf as a parameter vector
     std::vector<double>& dFi = wk.dFi;
     dFi.assign(P1_, 0.0);
@@ -2016,7 +2100,7 @@ class ConstrainedKModel : public DirectCIFModel {
       // G_k block: -q pi_k H_Gk (parameters of G_k and of its covariates; lower triangle)
       for (const Term& e : tk)
         for (const Term& f : tk)
-          if (f.idx <= e.idx) H(e.idx, f.idx) += -qv * pk * Gk.h[e.loc][f.loc] * e.coef * f.coef;
+          if (f.idx <= e.idx) H(e.idx, f.idx) += -qv * pk * Gk.H(e.loc, f.loc) * e.coef * f.coef;
       // block 1 x G_k: dFinf pi_k dG_k
       for (const Term& e : tk)
         for (std::size_t j = 0; j < P1_; ++j) H(e.idx, j) += dFi[j] * pk * Gk.g[e.loc] * e.coef;

@@ -64,6 +64,17 @@ test_that("the frailty Fine-Gray fit maximises the weighted marginal likelihood 
   expect_close(sqrt(diag(f@vcov_full)), sqrt(diag(ref$var)), 5e-3)      # numerical Hessian of the reference
 })
 
+test_that("the log-likelihood without frailty does not depend on the way the model is fitted", {
+  d <- fgf_data(C = 40, m = 6, theta = 1, seed = 4); d$one <- 1; d$zero <- 0
+  f <- fg(Event(time, status) ~ x + g + frailty(id), data = d)
+  for (h in list(fg(Event(time, status) ~ x + g + frailty(id), data = d, weights = d$one), fg(Event(time, status) ~ x + g + offset(zero) + frailty(id), data = d))) {
+    expect_equal(h@loglik0, f@loglik0, tolerance = 1e-9)
+    expect_equal(h@lrt$statistic, f@lrt$statistic, tolerance = 1e-6)
+  }
+  z <- fg(Event(time, status) ~ x + strata(g) + frailty(id), data = d)      # one baseline per stratum: also finite, below the fit with frailty
+  expect_true(is.finite(z@loglik0) && z@loglik0 < z@loglik)
+})
+
 test_that("without heterogeneity the fit is the Fine-Gray model; the frailty is detected when present", {
   d0 <- fgf_data(C = 40, m = 6, theta = 0, seed = 2)
   f0 <- fg(Event(time, status) ~ x + g + frailty(id), data = d0, cause = 1)

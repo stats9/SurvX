@@ -19,7 +19,7 @@ time_effects(
   bootstrap = 0L,
   seed = NULL,
   rng = c("R", "core"),
-  max_rows = 5e+06,
+  max_rows = 5e+07,
   threads = 2L
 )
 }
@@ -66,7 +66,7 @@ and 90th percentiles of the event times (two significant digits).}
 \item{bootstrap}{number of bootstrap samples of the subjects (clusters, if the fit has them) in
 which the whole procedure (screening, choice of the forms, final fit) is repeated. \code{0}
 (default): none. 200 or more gives percentile intervals that include the choice of the forms
-and the frequency with which each form is chosen.}
+and the frequency with which each form is chosen. At most 1000000.}
 
 \item{seed}{seed of the bootstrap: a whole number, or \code{NULL} (default) to take the seed
 from the random numbers of the session (so that \code{set.seed()} before the call governs the
@@ -79,10 +79,11 @@ seeded by \code{seed} and leaves R's generator alone. The Python package uses th
 generator, so the same \code{seed} gives the same draws there. The two choices give different
 results.}
 
-\item{max_rows}{(one number, 1 or larger; \code{Inf}: no limit) largest number of rows of the data split at every event time. Beyond it, follow-up
-is split at quantiles of the event times instead, and the result says so.}
+\item{max_rows}{(one number, 1 or larger; \code{Inf}: no limit) largest number of subjects at risk, summed over the event times (the rows of the data
+split at every event time), for which the forms change at every event time. Beyond it all forms but the steps change at up to 3200 quantiles of the event times, and the
+result says so.}
 
-\item{threads}{number of threads on which the models of the forms are fitted (a whole number of at least 1, default 2);
+\item{threads}{number of threads on which the models of the forms are fitted (a whole number from 1 to 1024, default 2);
 the results do not depend on it. With many covariates and events more threads shorten the run: for a Fine-Gray model
 with 12 covariates, 1000 subjects and 424 events of the cause, 40 s on one thread, 21 s on two and 10 s on eight (one
 machine, 16 logical processors).}
@@ -104,11 +105,13 @@ Methods:
     over time and a reading \cr
   \code{summary(x)} \tab also the comparison for every screened term and the constant effects \cr
   \code{plot(x, term = NULL, cause = NULL, residuals = TRUE, scale = "ratio", interval, reference, legend, rug, col, lwd)} \tab \eqn{e^{\beta(t)}}
-    with its band, the constant fit and the scaled Schoenfeld residuals; each of these layers can be switched off; every text (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}) is the package text when not given, a string to replace it or \code{NULL} to remove it \cr
-  \code{predict(x, newdata, times, cause = 1)} \tab survival or cumulative incidence \cr
+    with its band, the constant fit and the scaled Schoenfeld residuals; the axis covers the curve over the central 95\% of the event
+    times (a form in \eqn{\log t} grows without bound near time 0; \code{ylim} sets another range); each of these layers can be switched off; every text (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}) is the package text when not given, a string to replace it or \code{NULL} to remove it \cr
+  \code{predict(x, newdata, times, cause = NULL)} \tab survival (\code{cox}) or cumulative incidence (\code{csc}: \code{cause}, by
+    default 1; \code{fg}: the cause of the fit) \cr
   \code{as.data.frame(x, what)} \tab \code{"effects"}, \code{"screening"}, \code{"forms"},
     \code{"coefficients"} or \code{"stability"} \cr
-  \code{report(x, file)} \tab a self-contained HTML report \cr
+  \code{report(x)}, \code{report(x, file)} \tab a self-contained HTML report, shown only or kept in \code{file} \cr
   \code{\link{sx_references}(x)} \tab the references of the methods \cr
 }
 }
@@ -155,15 +158,15 @@ subdistribution hazard ratio for \code{fg}) is \eqn{\beta(t) = \beta + \gamma^\t
     basis function, for example \code{forms = list("constant", "log", sqrt = function(t) sqrt(t))}.}
 }
 A factor gets one time-varying term per level (each with the same form). Every model is fitted by
-partial likelihood on the data split at every event time, as \code{cox(..., tt = )} does
+partial likelihood of the data split at every event time (which are not made), as \code{cox(..., tt = )} does
 (Therneau and Grambsch 2000, Chapter 6), so the time functions are evaluated exactly at the event
 times. For \code{fg} the same is done on the weighted counting-process data of Geskus (2011),
 which reproduce the Fine-Gray estimator, with robust standard errors clustered on the subject
 (Lin and Wei 1989). For a model fitted with \code{censoring = ~ ...} (and \code{truncation = ~ ...}) the rows
 are those of the Fine-Gray estimator with the covariate-dependent weights (Cox models for the censoring time and for
 the entry time, computed by the core); the standard errors of the final fit are the sandwich of the exact influence of every
-case weight, which includes the estimation of the two Cox models (they equal those of \code{fg()} for constant effects), when the follow-up
-is split at every event time and the model has no model strata and no censoring groups; otherwise the weights are treated as known
+case weight, which includes the estimation of the two Cox models (they equal those of \code{fg()} for constant effects), when the
+model has no model strata and no censoring groups; otherwise the weights are treated as known
 (a note says so). With a \code{truncation} model the weights \eqn{1/H} have a heavy tail and the standard errors, like those of
 \code{fg()}, are too small (see \code{\link{fg}}); \code{bootstrap} is recommended in that case.
 }
@@ -241,12 +244,15 @@ to 1.24) at 3 years. The form was chosen in 81\% of 200 bootstrap samples."}
 
 \describe{
   \item{\code{forms: give at least one form}}{\code{forms} is empty; name at least one form of the change over time.}
+  \item{\code{the Kaplan-Meier estimate falls to 0} (a note)}{with delayed entry the time scale \code{"km"} of the test may end at an
+    early time at which only one subject is at risk; later changes are then not seen by the test. Use \code{transform = "rank"},
+    or \code{screen = "all"}.}
   \item{\code{... was kept constant}}{the model with all chosen forms did not converge (often two
     flexible forms for correlated covariates); use \code{fix} or fewer forms.}
-  \item{\code{follow-up was split at ... quantiles}}{the data split at every event time would have
-    had more than \code{max_rows} rows; the forms are then evaluated at the quantiles, which is
-    an approximation. Increase \code{max_rows} if memory allows.}
-  \item{Long computing times}{each term and form is a separate fit on the split data, and the
+  \item{\code{smooth forms change at ... quantiles of the event times}}{the subjects at risk, summed over the event times, are more
+    than \code{max_rows}; each form but the steps is then constant between neighbouring quantiles, a close approximation. With
+    \code{max_rows = Inf} the forms change at every event time; that needs more time, not more memory.}
+  \item{Long computing times}{each term and form is a separate fit, and the
     bootstrap repeats everything; examine fewer \code{terms} or use fewer \code{forms}.}
 }
 }
@@ -295,9 +301,8 @@ example \code{time_effects(fit, threads = 8)}; \code{parallel::detectCores()} sh
 (leave one or two for other work). The estimates are the same for every number of threads. Further ways to shorten the run,
 which \emph{do} change what is computed: fewer forms (\code{forms = c("constant", "log")}; the step form tries several
 change points and is the most expensive one unless \code{breaks} is given), only the covariates of interest
-(\code{terms = }), and no bootstrap (\code{bootstrap = 0}, the default) until the forms have been looked at. Each thread
-holds its own copy of the data split at the event times, so with very large data the number used is lowered to keep the
-copies within about 2 GB.
+(\code{terms = }), and no bootstrap (\code{bootstrap = 0}, the default) until the forms have been looked at. The data are
+never split at the event times, so memory is no limit.
 }
 
 \section{Refused calls}{

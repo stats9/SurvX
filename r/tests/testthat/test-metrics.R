@@ -39,3 +39,14 @@ test_that("compare_models() and compare_models() score every model and agree wit
   expect_true(all(is.finite(cc@table$brier_cv)))
   with_null_device(plot(cm))
 })
+
+test_that("calibration(smoother = \"none\") gives the groups and O/E of the other smoothers and no curve", {
+  set.seed(4); n <- 400; risk <- runif(n, 0.05, 0.9); time <- rexp(n, -log1p(-risk) / 2); status <- rbinom(n, 1, 0.9); w <- rep(1:2, n / 2)
+  for (k in list(NULL, w)) {
+    a <- calibration(time, status, risk, 2, weights = k); b <- calibration(time, status, risk, 2, weights = k, smoother = "none")
+    expect_identical(as.list(a)[names(a)], as.list(b)[names(b)]); expect_identical(attr(a, "oe"), attr(b, "oe")); expect_identical(attr(a, "error"), attr(b, "error"))
+    expect_null(attr(b, "smooth")); expect_identical(attr(b, "ici"), NA_real_)
+  }
+  expect_error(calibration(time, status, risk, 2, smoother = "none", band = 50, seed = 1), "'band' is the band of the smooth calibration curve")
+  expect_error(calibration(time, status, risk, 2, smoother = "none", bandwidth = 0.1), "belongs to smoother")
+})

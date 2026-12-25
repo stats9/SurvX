@@ -181,6 +181,11 @@ test_that("power: the formulas written out, solving back, and pROC with exact co
   se <- function(a, n) sqrt((a * (1 - a) + (n - 1) * (a / (2 - a) - a^2) + (n - 1) * (2 * a^2 / (1 + a) - a^2)) / n^2)
   pw <- function(n) pnorm((0.1 - qnorm(0.975) * se(0.7, n)) / se(0.8, n))
   expect_true(pw(h@result$cases) >= 0.8 && pw(h@result$cases - 1) < 0.8)
+  # the sensitivity at a false positive rate: theta = A + B qnorm(fpr), eq. (2) and (4) with f = 1 and g = qnorm(fpr) (Table I)
+  s <- roc_power(auc = 0.75, null = 0.6, cases = 80, ratio = 2, index = "sensitivity", fpr = 0.1, b = 1.2, b_null = 0.9)
+  v <- function(sens, b) { z <- qnorm(0.1); a <- qnorm(sens) - b * z; 1 + b^2 / 2 + a^2 / 2 + z^2 * b^2 * 3 / 4 }
+  expect_equal(s@result$power, pnorm((qnorm(0.75) - qnorm(0.6) - qnorm(0.975) * sqrt(v(0.6, 0.9) / 80)) / sqrt(v(0.75, 1.2) / 80)), tolerance = 1e-9)
+  expect_equal(roc_power(null = 0.6, cases = 80, power = s@result$power, ratio = 2, index = "sensitivity", fpr = 0.1, b = 1.2, b_null = 0.9)@result$auc, 0.75, tolerance = 1e-6)
   expect_error(roc_power(auc = 0.8), "two of")
   expect_error(roc_power(auc = 0.8, null = 0.7, power = 0.8, design = "paired"), "correlation")
 })
@@ -286,4 +291,35 @@ test_that("the new results answer the generics or stop with a message", {
   expect_error(vcov(p), "roc_power")
   k <- roc_curve(d$x, outcome = d$y, smooth = "kernel", cutoff = NULL)
   expect_match(paste(k@notes, collapse = " "), "below the empirical area")
+})
+
+test_that("roc_reg does not depend on the units and the origin of a covariate", {
+  set.seed(5)
+  n <- 150
+  d <- data.frame(z = rnorm(n), y = rbinom(n, 1, 0.5), status = rbinom(n, 1, 0.7), time = rexp(n))
+  d$x <- 0.5 * d$z + d$y + rnorm(n)
+  d$big <- 1e8 * d$z; d$far <- 1e6 + d$z
+  fit <- function(f, z, way) if (way == "survival") roc_reg(f, d, time = "time", status = "status", times = 0.5, at = z, B = 0) else
+    roc_reg(f, d, outcome = "y", approach = way, at = z, B = 0)
+  for (way in c("induced", "direct", "survival")) {
+    a <- fit(x ~ z, data.frame(z = 1), way)@auc$auc
+    expect_equal(fit(x ~ big, data.frame(big = 1e8), way)@auc$auc, a, tolerance = 1e-10)
+    expect_equal(fit(x ~ far, data.frame(far = 1e6 + 1), way)@auc$auc, a, tolerance = 1e-8)
+  }
+  d$z2 <- 2 * d$z + 1
+  expect_error(roc_reg(x ~ z + z2, d, outcome = "y", B = 0), "collinear|z2")
+})
+
+test_that("a target met exactly and ties of a criterion are not decided by rounding", {
+  y <- rep(c(1, 0), each = 10)
+  r <- roc_curve(c(1:10 + 5, 1:10), outcome = y, cutoff = c("sens", "youden"), target = 0.7)
+  k <- r@cutoffs
+  expect_equal(k$sensitivity[k$criterion == "sens"], 0.7)
+  v <- r@curves$sensitivity + r@curves$specificity
+  expect_equal(k$threshold[k$criterion == "youden"], r@curves$threshold[which(v > max(v) - 1e-9)[1L]])
+})
+
+test_that("the base figure of a power analysis returns its object invisibly", {
+  grDevices::pdf(NULL); on.exit(grDevices::dev.off())
+  expect_invisible(plot(roc_power(auc = 0.8, cases = 50)))
 })

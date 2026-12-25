@@ -73,6 +73,9 @@ number expected if all groups had the same hazard, given the numbers at risk. Wi
 \eqn{U^\top V^{-} U}, where \eqn{U} sums \eqn{w(t)(O - E)} over the event times and \eqn{V} is
 its hypergeometric variance; under the null hypothesis it has a chi-square distribution with
 (number of groups - 1) degrees of freedom. Stratified: \eqn{U} and \eqn{V} are summed over strata.
+A group that is never at risk together with another group at an event time carries no information (its variance is 0):
+it is left out of the statistic and of the degrees of freedom, as in \code{survival::survdiff}. The same rule is used in
+\code{gray_test()}.
 }
 \subsection{Gray's test}{
 Compares weighted averages of the subdistribution hazards of the cause across groups (Gray 1988,
@@ -112,7 +115,7 @@ chi-square 7.9 on 1 df, p = 0.005)."}
 \section{Messages and common problems}{
 
 \describe{
-  \item{\code{at least two groups are needed}}{\code{group} has one level after removing unused levels.}
+  \item{\code{group: at least two groups are needed}}{\code{group} has one level after removing unused levels.}
   \item{\code{takes vectors, ...; for a formula use ...}}{a formula was given as \code{time}; give the three vectors, or
     let \code{\link{km}} or \code{\link{aj}} compute the test from a formula.}
   \item{\code{times must be finite and non-negative}}{a time is negative, missing or infinite; times are counted from the

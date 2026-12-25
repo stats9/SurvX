@@ -52,6 +52,7 @@
 #include <limits>
 #include <vector>
 
+#include "survcore/rounding.hpp"
 #include "survcore/compare.hpp"
 #include "survcore/cox.hpp"
 #include "survcore/finegray.hpp"
@@ -180,7 +181,7 @@ class PowerSim {
       pwexp_rmst(d_.cut, d_.m, he.data(), d_.tau, m1, s1);
       dir_ = m1 < m0 ? -1.0 : 1.0;
     }
-    zcrit_ = qnorm_p(1.0 - d_.alpha / static_cast<double>(d_.sides));
+    zcrit_ = qnorm_up(d_.alpha / static_cast<double>(d_.sides));
   }
 
   // one trial of n subjects from its seed; returns true when the test rejected; *events: observed events of the compared cause;
@@ -223,7 +224,7 @@ class PowerSim {
       const double entry = d_.accrual > 0.0 ? d_.accrual * unif(st) : 0.0;
       double x, xstd;
       if (grouped()) {
-        const bool e = std::floor((static_cast<double>(i) + 1.0) * d_.q) > std::floor(static_cast<double>(i) * d_.q);
+        const bool e = floor_near((static_cast<double>(i) + 1.0) * d_.q) > floor_near(static_cast<double>(i) * d_.q);
         x = e ? 1.0 : 0.0;
         xstd = (x - d_.q) / std::sqrt(d_.q * (1.0 - d_.q));
       } else {
@@ -391,7 +392,7 @@ inline void power_sim_at(PowerSim& ps, const PowerSimDesign& d, const std::vecto
   out[0] = p; out[1] = std::sqrt(p * (1.0 - p) / B); out[2] = sum / B;
   out[3] = quantile7_sorted(ev, 0.25); out[4] = quantile7_sorted(ev, 0.5); out[5] = quantile7_sorted(ev, 0.75);
   out[6] = fail; out[7] = static_cast<double>(n);
-  out[8] = std::isnan(d.sd_x) ? std::floor(static_cast<double>(n) * d.q) : std::numeric_limits<double>::quiet_NaN();
+  out[8] = std::isnan(d.sd_x) ? floor_near(static_cast<double>(n) * d.q) : std::numeric_limits<double>::quiet_NaN();
   out[9] = rej;
 }
 

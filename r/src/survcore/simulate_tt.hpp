@@ -78,21 +78,29 @@ struct TtRow {
     const std::size_t i = static_cast<std::size_t>(std::upper_bound(tn.begin() + lo, tn.begin() + hi + 1, u) - tn.begin());
     return tv[i - 1] + (tv[i] - tv[i - 1]) * (u - tn[i - 1]) / (tn[i] - tn[i - 1]);
   }
+  // the time-varying part of the log hazard of cause k at log time w, time u
+  double varying(double w, double u, int k) const {
+    double l = a[k] * u + b[k] * w;
+    for (std::size_t s = 0; s < sk.size(); ++s) if (sk[s] == k && u > sc[s]) l += sv[s];
+    for (std::size_t q = 0; q < tc.size(); ++q) if (tc[q] == k) l += table(q, u);
+    return l;
+  }
+  // log h_k(e^w) + w without the time-varying part
+  double log_at(double w, double u, int k) const {
+    const ParQ q = par_hazard(m->sp[k], m->th[k], x + m->xoff[k], u);
+    double l = q.logh;
+    if (p0 > 0.0)                                          // log lambda_10 + eta
+      l = std::isfinite(q.H) ? std::log(p0) + q.logh - q.H - std::log((1.0 - p0) + p0 * std::exp(-q.H)) + eta
+                             : -std::numeric_limits<double>::infinity();
+    return l + w;
+  }
   // f_k(w) = h_k(e^w) e^w for every cause into f; returns their sum
   double at(double w, double* f) const {
     const double u = std::exp(w);
     double tot = 0.0;
     for (int k = 0; k < m->K; ++k) {
-      const ParQ q = par_hazard(m->sp[k], m->th[k], x + m->xoff[k], u);
-      double l = q.logh;
-      if (p0 > 0.0)                                        // log lambda_10 + eta
-        l = std::isfinite(q.H) ? std::log(p0) + q.logh - q.H - std::log((1.0 - p0) + p0 * std::exp(-q.H)) + eta
-                               : -std::numeric_limits<double>::infinity();
-      if (l > -std::numeric_limits<double>::infinity()) {
-        l += w + a[k] * u + b[k] * w;
-        for (std::size_t s = 0; s < sk.size(); ++s) if (sk[s] == k && u > sc[s]) l += sv[s];
-        for (std::size_t q = 0; q < tc.size(); ++q) if (tc[q] == k) l += table(q, u);
-      }
+      double l = log_at(w, u, k);
+      if (l > -std::numeric_limits<double>::infinity()) l += varying(w, u, k);
       f[k] = std::exp(l);
       tot += f[k];
     }
@@ -171,10 +179,102 @@ inline bool tt_origin(const TtRow& r, double* w0, double* head, double* slope) {
   }
 }
 
+// The nodes of the panels that start at the common origin, with the part of log h_k(e^w) + w that does not depend on the subject, shared by all
+// subjects of a sample: with proportional hazards (and with a cause without covariates) log h_k0(t | x) = log h_k0(t | 0) + beta_k'x, so only the
+// linear predictor and the time-varying terms are added per subject. Panels are filled when the first subject reaches them. The rule, the panels and
+// the final iteration are those of the plain path below; only the arrangement of the evaluations differs.
+struct TtGrid {
+  const CsModel* m = nullptr;
+  const std::vector<double>* br = nullptr;
+  bool usable = false;
+  double start = 0.0;
+  std::vector<double> wa, wb, W, U, L;                     // panels; nodes: log time, time; L[node * K + k]
+  std::vector<double> lp, tot;                             // of the current subject: linear predictors, all-cause values at the nodes of a panel
+  TtRow zero;
+  std::vector<double> x0, f;
+  void set(const CsModel& mod, const std::vector<double>& breaks, double from, double p0) {
+    m = &mod; br = &breaks; start = from; usable = true;
+    std::size_t width = 1;
+    for (int k = 0; k < mod.K; ++k) {
+      const ParSpec& s = mod.sp[k];
+      if (s.anc != 0 || (s.p > 0 && (s.aft != 0 || s.link != 0 || s.dist == PD_GENGAMMA))) usable = false;
+      width = std::max(width, static_cast<std::size_t>(mod.xoff[k] + s.p + 1));
+    }
+    x0.assign(width, 0.0); f.assign(mod.K, 0.0); lp.assign(mod.K, 0.0); tot.assign(20, 0.0);
+    TtTerms none;
+    zero.p0 = p0; zero.eta = 0.0;
+    zero.set(mod, x0.data(), none, nullptr);
+  }
+  void predictors(const TtRow& r) {
+    for (int k = 0; k < m->K; ++k) {
+      double s = r.p0 > 0.0 ? r.eta : 0.0;
+      const double* x = r.x + m->xoff[k];
+      for (int j = 0; j < m->sp[k].p; ++j) s += m->th[k][1 + j] * x[j];
+      lp[k] = s;
+    }
+  }
+  // the panel q; false after the last one
+  bool panel(std::size_t q) {
+    while (wa.size() <= q) {
+      const double a = wa.empty() ? start : wb.back();
+      if (!(a < kTtHigh)) return false;
+      double b = std::min(tt_next(a, 0.5), kTtHigh);
+      const auto it = std::upper_bound(br->begin(), br->end(), a);
+      if (it != br->end() && *it < b) b = *it;
+      wa.push_back(a); wb.push_back(b);
+      const TtRule& R = tt_rule();
+      const double c = 0.5 * (a + b), h = 0.5 * (b - a);
+      for (int i = 0; i < 20; ++i) {
+        const double w = c + h * R.x[i];
+        W.push_back(w); U.push_back(std::exp(w));
+        for (int k = 0; k < m->K; ++k) L.push_back(zero.log_at(w, U.back(), k));
+      }
+    }
+    return true;
+  }
+  // all-cause hazard of a subject over the panel q; its values at the nodes are left in tot
+  double integral(const TtRow& r, std::size_t q) {
+    const TtRule& R = tt_rule();
+    const int K = m->K;
+    double s = 0.0;
+    for (int i = 0; i < 20; ++i) {
+      const std::size_t node = q * 20 + static_cast<std::size_t>(i);
+      double t = 0.0;
+      for (int k = 0; k < K; ++k) {
+        const double l = L[node * static_cast<std::size_t>(K) + static_cast<std::size_t>(k)];
+        if (l > -std::numeric_limits<double>::infinity()) t += std::exp(l + lp[k] + r.varying(W[node], U[node], k));
+      }
+      tot[i] = t; s += R.w[i] * t;
+    }
+    return s * 0.5 * (wb[q] - wa[q]);
+  }
+  // a point of the panel q near the one where the hazard accumulated over the panel is g: inverse cubic Hermite interpolation between the nodes,
+  // the start of the iteration of tt_invert
+  double near(std::size_t q, double g) const {
+    const TtRule& R = tt_rule();
+    const double c = 0.5 * (wa[q] + wb[q]), h = 0.5 * (wb[q] - wa[q]);
+    double c0 = 0.0, x0q = wa[q], d0 = 0.0;
+    for (int i = 0; i < 20; ++i) {
+      double c1 = 0.0;
+      for (int j = 0; j < 20; ++j) c1 += R.A[i][j] * tot[j];
+      c1 *= h;
+      const double x1 = c + h * R.x[i], d1 = tot[i];
+      if (c1 >= g) {
+        const double H = c1 - c0, s = H > 0.0 ? (g - c0) / H : 0.5;
+        if (i == 0 || !(d0 > 0.0) || !(d1 > 0.0)) return x0q + s * (x1 - x0q);
+        const double m0 = H / d0, m1 = H / d1, v = 1.0 - s;
+        return v * v * (1.0 + 2.0 * s) * x0q + s * v * v * m0 + s * s * (3.0 - 2.0 * s) * x1 - s * s * v * m1;
+      }
+      c0 = c1; x0q = x1; d0 = d1;
+    }
+    return 0.5 * (x0q + wb[q]);
+  }
+};
+
 // time with all-cause cumulative hazard e (infinity when it stays below e up to exp(kTtHigh)). head/slope from tt_head; when the time
 // falls below the first panel, *in_head is set and part receives the cumulative hazards of the causes there.
 inline double tt_invert(const TtRow& row, const std::vector<double>& br, double w0, double e, const double* head, const double* slope,
-                        double* part, bool* in_head) {
+                        double* part, bool* in_head, TtGrid* grid = nullptr) {
   const TtRule& R = tt_rule();
   const int K = row.m->K;
   std::vector<double> f(K);
@@ -194,13 +294,22 @@ inline double tt_invert(const TtRow& row, const std::vector<double>& br, double 
   };
   std::size_t ib = 0;
   double wa = w0;
-  while (wa < kTtHigh) {
-    while (ib < br.size() && br[ib] <= wa) ++ib;
-    double wb = std::min(tt_next(wa, 0.5), kTtHigh);
-    if (ib < br.size() && br[ib] < wb) wb = br[ib];
-    const double I = integral(wa, wb);
+  const bool shared = grid && grid->usable && w0 == grid->start;
+  if (shared) grid->predictors(row);
+  for (std::size_t panel = 0; wa < kTtHigh; ++panel) {
+    double wb;
+    if (shared) {
+      if (!grid->panel(panel)) break;
+      wb = grid->wb[panel];
+    } else {
+      while (ib < br.size() && br[ib] <= wa) ++ib;
+      wb = std::min(tt_next(wa, 0.5), kTtHigh);
+      if (ib < br.size() && br[ib] < wb) wb = br[ib];
+    }
+    const double I = shared ? grid->integral(row, panel) : integral(wa, wb);
     if (acc + I >= e) {                                    // safeguarded Newton iteration inside the panel
-      double lo = wa, hi = wb, x = 0.5 * (wa + wb);
+      double lo = wa, hi = wb, x = shared ? grid->near(panel, e - acc) : 0.5 * (wa + wb);
+      if (!(x > lo && x < hi)) x = 0.5 * (wa + wb);
       for (int it = 0; it < 100; ++it) {
         const double g = acc + integral(wa, x) - e;
         if (g < 0.0) lo = x; else hi = x;
@@ -249,6 +358,8 @@ inline long long generate_tt(std::size_t n, const CsModel& m, const double* X, s
   const int K = m.K;
   std::vector<double> head(K), slope(K), part(K);
   TtRow row;
+  TtGrid grid;
+  grid.set(m, br, start, 0.0);
   for (std::size_t i = 0; i < n; ++i) {
     std::uint64_t si = static_cast<std::uint64_t>(draw_index(s0, span)) + 1;
     row.set(m, X + i * ldx, tt, W + i * static_cast<std::size_t>(tt.nt));
@@ -256,7 +367,7 @@ inline long long generate_tt(std::size_t n, const CsModel& m, const double* X, s
     double w0 = start;
     if (!tt_origin(row, &w0, head.data(), slope.data())) return static_cast<long long>(i);
     bool in_head = false;
-    const double T = tt_invert(row, br, w0, e, head.data(), slope.data(), part.data(), &in_head);
+    const double T = tt_invert(row, br, w0, e, head.data(), slope.data(), part.data(), &in_head, &grid);
     int ck = 0;
     if (std::isfinite(T)) {                                // Beyersmann et al. (2009) eq. (2)
       if (!in_head) {
@@ -375,6 +486,8 @@ inline long long generate_sd_tt(std::size_t n, const CsModel& m, int jb, int pb,
   const double start = tt_start(br);
   TtRow row;
   row.p0 = p0;
+  TtGrid grid;
+  grid.set(g, br, start, p0);
   for (std::size_t i = 0; i < n; ++i) {
     std::uint64_t si = static_cast<std::uint64_t>(draw_index(s0, span)) + 1;
     const double* xi = X + i * ldx;
@@ -386,7 +499,7 @@ inline long long generate_sd_tt(std::size_t n, const CsModel& m, int jb, int pb,
     double w0 = start;
     if (!tt_origin(row, &w0, &head, &slope)) return static_cast<long long>(i);
     bool in_head = false;
-    double T = tt_invert(row, br, w0, e, &head, &slope, &part, &in_head);
+    double T = tt_invert(row, br, w0, e, &head, &slope, &part, &in_head, &grid);
     int ck = 1;
     if (!std::isfinite(T)) { T = par_quantile(m.sp[1], m.th[1], xi + m.xoff[1], ub); ck = 2; }
     tlat[i] = T; clat[i] = inf;

@@ -9,7 +9,7 @@
     "group": "A variable with exactly two groups.",
     "cause": "The cause whose cumulative incidence is compared; the other causes are pooled as\ncompeting events.",
     "entry": "Entry (left truncation) times, or 'NULL'. A subject is under observation from\n'entry' (exclusive) to 'time'.",
-    "t1,t2": "The interval of integration. The defaults ('NULL') are 't1 = 0' (with 'entry': the\nlarger of the two smallest entry times) and 't2' = the smaller of the two largest\nobserved times. An error is given when, in one group, nobody is under observation at\nsome point of [t_1, t_2).",
+    "t1,t2": "The interval of integration. The defaults ('NULL') are 't1 = 0' (with 'entry': the\nlarger of the two smallest entry times) and 't2' = the smaller of the two largest\nobserved times. An error is given when, in one group, nobody is under observation at\nsome point of [t_1, t_2). 't1' must be earlier than the last observed time and 't2'\nlater than 't1'.",
     "B": "Number of bootstrap replications; the p-value is (1 + #{T* >= T})/(B + 1). With 'B =\n0' only the statistic is computed.",
     "multiplier": "Distribution of the bootstrap multipliers (mean 0, variance 1): '\"poisson\"' (centred\nPoisson(1), used in the application of the paper), '\"rademacher\"', '\"normal\"'.",
     "seed,rng": "As in 'fg': 'rng = \"R\"' (default) uses R's generator, 'rng = \"core\"' the generator\nof the core and needs a whole-number 'seed'.",

@@ -88,7 +88,23 @@ external <- risk$large                 # stands for a column of risks obtained e
 assess(risk_input(external, times = 5, label = "published score"), time = d$years, status = d$death)
 ```
 
+Models of survival, riskRegression, flexsurv, randomForestSRC and other packages are given to `assess()` as they are;
 `sx_model()` and `assess_register()` do the same for a model object with its own way of predicting.
+
+## A binary outcome
+
+The same questions are asked of a predicted probability without any follow-up time, for example of cirrhosis (stage 4) at
+entry. The outcome is given as `outcome =`; no censoring is involved.
+
+```{r binary}
+d$cirrhosis <- as.integer(d$stage == 4)
+logistic <- function(data) glm(cirrhosis ~ age + log(bili) + albumin, binomial, data)
+b <- assess(logistic(d), data = d, outcome = "cirrhosis", measures = c("brier", "auc", "calibration"),
+            validation = "cv", fit = logistic, seed = 1)
+as.data.frame(b, what = "validation")
+```
+
+The columns ending in `_validated` come from the folds that a model has not seen: the AUC falls from 0.77 to 0.75.
 
 ## With a competing event
 
@@ -106,9 +122,14 @@ Instead of one risk, a **lower predictive bound** states a time that a new patie
 chosen probability (calibrated to the data, Candes, Lei and Ren 2023):
 
 ```{r bound}
-pb <- predictive_bound(cr, d, horizon = 8, alpha = 0.1, cause = 2, seed = 1)
+pb <- predictive_bound(Event(years, status) ~ age + log(bili) + albumin, d, horizon = 8, alpha = 0.1, cause = 2,
+                       split = 0.5, seed = 1)
 pb
+round(predict(pb, d[1:4, ]), 1)          # years
 ```
+
+The model is fitted to one half of the patients and the level is calibrated on the other half (`split = 0.5`); a bound calibrated on the
+patients of the fit would promise too much. The bounds are low by construction: nine of ten patients are to pass them.
 
 ## How optimistic is the apparent accuracy? A simulation with known truth
 

@@ -20,7 +20,8 @@
 #' in \code{data} (time-fixed) or, with \code{id} and \code{rtime}, the last values measured up to each landmark; the variance is clustered on the subject.
 #' @param formula \code{Event(time, status) ~ 1} or \code{Event(time, status) ~ group}, as in \code{\link{aj}}. Delayed
 #'   entry (\code{Event(time, status, entry = )}) is supported: a subject is at risk at a landmark \eqn{s} when \code{entry <= s < time}.
-#' @param data a data frame.
+#' @param data a data frame. In the supermodels \code{.} in the formula stands for its columns, and the column names \code{.lm_time}, \code{.lm_status},
+#'   \code{.lm_entry}, \code{.lm_id} and \code{.lm_s} are reserved for the stacked data.
 #' @param landmarks one or more distinct landmark times (finite, non-negative), in the unit of \code{time}.
 #' @param horizon optional length of the prediction window: follow-up is cut at \code{landmark + horizon} (later times
 #'   become censored at the horizon). \code{NULL} (default): no cut.
@@ -31,7 +32,7 @@
 #' @param cause \code{model = "fg"}: the cause of interest (default 1); \code{model = "csc"}: the cause predicted by default.
 #' @param landmark_effect \code{model = "fg"}: \code{NULL} (default, covariate effects and baseline do not depend on the landmark) or a one-sided formula in
 #'   \code{s}, the landmark time, such as \code{~ s} or \code{~ s + I(s^2)}; the right-hand side becomes \code{(covariates) * (landmark_effect)}, so the effects and the baseline vary
-#'   with the landmark (Liu et al. 2019, eq. 3).
+#'   with the landmark (Liu et al. 2019, eq. 3); \code{strata()} and \code{offset()} terms have no interaction with \code{s}.
 #' @param id,rtime \code{model = "fg"}: for covariates measured over time, the names of the columns that identify the subject and give the time of each measurement in long-format \code{data} (one row per measurement, the outcome repeated in every row of a subject). The covariates at a landmark \eqn{s} are the last values measured at or before \eqn{s}; a subject with no measurement up to \eqn{s} is left out of that landmark. Both \code{NULL} (default): the covariates are the values in \code{data}, one row per subject.
 #' @param ... \code{model = "fg"}: further arguments of \code{\link{fg}} (for example \code{variance}, default \code{"robust"}, \code{entry_weights}, \code{max_iter}) or, with \code{model = "csc"}, of \code{\link{csc}} (\code{ties}, \code{product_limit}), or, with \code{model = "binom"}, of \code{\link{cifreg_binom}} (\code{link}, \code{censoring}, \code{variance}, default \code{"analytic"}, \code{max_iter}, \code{tol}). \code{weights},
 #'   \code{censoring_strata} and \code{cluster} (and \code{baseline}, \code{cause_offset}, \code{robust} with \code{model = "csc"}) cannot be given: the censoring distribution is estimated within each landmark and the variance is clustered on the subject.
@@ -75,7 +76,7 @@
 #' \describe{
 #'   \item{\code{landmark s: no subject is under observation and event-free at this time}}{the landmark is after the end of
 #'     follow-up; choose earlier landmarks.}
-#'   \item{\code{landmark s: no event happens after this time}}{no information on the risk after \eqn{s}.}
+#'   \item{\code{landmark s: no event happens after this time}}{no information on the risk after \eqn{s} (within the horizon, when one is given).}
 #'   \item{\code{landmarks: the times must be distinct}, \code{horizon: give a single positive, finite time or NULL}}{check the
 #'     arguments.}
 #'   \item{\code{cause, landmark_effect, id, rtime and further arguments belong to model = ...}}{these arguments are for the
@@ -160,11 +161,12 @@ landmark <- function(formula, data, landmarks, horizon = NULL, level = 0.95, var
   cl <- match.call()
   model <- match.arg(model)
   if (model == "aj" && (!missing(cause) || !is.null(landmark_effect) || !is.null(id) || !is.null(rtime) || length(list(...))))
-    stop("cause, landmark_effect, id, rtime and further arguments belong to model = \"fg\"", call. = FALSE)
+    stop("cause, landmark_effect, id, rtime and further arguments belong to model = \"fg\", \"csc\" or \"binom\"", call. = FALSE)
   dots <- list(...)
   if (model != "aj" && !missing(variance)) {
     if (!is.character(variance) || length(variance) != 1L || variance %in% c("greenwood", "aalen", "ij"))
       stop("variance = \"greenwood\", \"aalen\" and \"ij\" belong to model = \"aj\"; the other models take the variance of fg() (\"robust\", \"analytic\", \"bootstrap\", \"model\"), csc() or cifreg_binom() (\"analytic\", \"robust\")", call. = FALSE)
+    if (model == "csc") stop("variance does not apply to model = \"csc\": the variance of the cause-specific Cox models is the robust variance of the stacked data", call. = FALSE)
     dots$variance <- variance
   }
   variance <- if (model == "aj") match.arg(variance) else NULL
@@ -181,15 +183,18 @@ landmark <- function(formula, data, landmarks, horizon = NULL, level = 0.95, var
   landmarks <- sort(as.double(landmarks))
   n <- length(f$time)
   fits <- list()
-  for (s in landmarks) {
+  nms <- vapply(landmarks, format, "")
+  if (anyDuplicated(nms)) nms <- vapply(landmarks, format, "", digits = 17L)     # landmarks that differ only in later digits
+  for (i in seq_along(landmarks)) {
+    s <- landmarks[i]
     r <- .C("SX_landmark_select", as.integer(n), as.integer(!is.null(f$entry)), if (is.null(f$entry)) double(1) else f$entry, f$time, f$status, as.double(s), as.double(if (is.null(horizon)) 0 else horizon),
             idx = integer(n), ot = double(n), os = integer(n), m = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "landmark")
     k <- seq_len(r$m)
     if (r$m == 0L) stop("landmark ", format(s), ": no subject is under observation and event-free at this time", call. = FALSE)
     fs <- list(time = r$ot[k], status = r$os[k], group = droplevels(f$group[r$idx[k] + 1L]), entry = NULL)
-    if (max(fs$status) < 1L) stop("landmark ", format(s), ": no event happens after this time", call. = FALSE)
-    fits[[format(s)]] <- .aj_build(fs, level, cl, K = K, variance = variance)
+    if (max(fs$status) < 1L) stop("landmark ", format(s), ": no event happens after this time", if (!is.null(horizon)) paste0(" and within the horizon ", format(horizon)), call. = FALSE)
+    fits[[nms[i]]] <- .aj_build(fs, level, cl, K = K, variance = variance)
   }
   LandmarkFit(model_call = cl, settings = .sx_settings(), landmarks = landmarks, horizon = if (is.null(horizon)) NULL else as.double(horizon),
               fits = fits, K = as.integer(K), level = level)
@@ -240,9 +245,9 @@ S7::method(plot, LandmarkFit) <- function(x, which = NULL, title = .sx_auto, xla
   .sx_check_args()
   nms <- names(x@fits)
   if (!is.null(which)) {
-    if (!is.numeric(which) || any(!(which %in% x@landmarks)))
-      stop("which: landmark times of the fit (", paste(format(x@landmarks), collapse = ", "), ")", call. = FALSE)
-    nms <- format(which)
+    if (!is.numeric(which) || !length(which) || any(!(which %in% x@landmarks)))
+      stop("which: landmark times of the fit (", paste(nms, collapse = ", "), ")", call. = FALSE)
+    nms <- nms[match(which, x@landmarks)]
   }
   for (nm in nms) cif_plot(x@fits[[nm]], title = if (inherits(title, "sx_auto")) paste("Landmark", nm) else title,
                            xlab = if (inherits(xlab, "sx_auto")) "Time since landmark" else xlab, ...)

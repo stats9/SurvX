@@ -46,7 +46,7 @@ def cox_loglik(beta, X, t, d, strata=None, entry=None, w=None, ties="efron"):
             else:
                 m = ev.sum()
                 E = r[ev].sum()
-                ll += lp[ev].sum() - sum(np.log(R - k / m * E) for k in range(m))
+                ll += (w[ev] * lp[ev]).sum() - w[ev].mean() * sum(np.log(R - k / m * E) for k in range(m))     # weights: Therneau and Grambsch (2000), section 3.3
     return ll
 
 
@@ -255,3 +255,34 @@ def contr_poly_ref(n):
             nxt = nxt - ((p[-1] ** 2).sum() / (p[-2] ** 2).sum()) * p[-2]
         p.append(nxt)
     return np.array([v / np.linalg.norm(v) for v in p[1:]]).T
+
+
+def fine_gray_loglik(beta, X, time, status, cause, entry=None, w=None, strata=None, group=None, offset=None):
+    """Log pseudo-likelihood of Fine and Gray (1999) for distinct times: subjects with a competing event at T stay at risk at t > T with weight
+    G(t-) H(t-) / (G(T-) H(T-)), G the censoring and H the entry distribution of their group (Geskus 2011), all with case weights w;
+    weight 0 after the last observation of the group (cmprsk::crr)."""
+    n = len(time)
+    entry, w = np.zeros(n) if entry is None else entry, np.ones(n) if w is None else w
+    s = np.zeros(n) if strata is None else np.asarray(strata)
+    g = s if group is None else np.asarray(group)
+    eta = X @ beta + (0 if offset is None else offset)
+
+    def GH(t, k):
+        out, own = 1.0, g == k
+        if t > time[own].max():
+            return 0.0
+        for i in np.flatnonzero(own & (status == 0) & (time < t)):
+            out *= 1 - w[i] / w[own & (entry < time[i]) & (time >= time[i])].sum()
+        for i in np.flatnonzero(own & (entry > 0) & (entry >= t)):
+            out *= 1 - w[i] / w[own & (entry <= entry[i]) & (time >= entry[i])].sum()
+        return out
+    at_own = np.array([GH(time[j], g[j]) for j in range(n)])
+    ll = 0.0
+    for i in np.flatnonzero((status == cause) & (w > 0)):
+        t = time[i]
+        now = {k: GH(t, k) for k in np.unique(g)}
+        r = np.where((time >= t) & (entry < t), 1.0, 0.0)
+        gone = (time < t) & (status != 0) & (status != cause)
+        r[gone] = [now[g[j]] / at_own[j] for j in np.flatnonzero(gone)]
+        ll += w[i] * (eta[i] - np.log((w * r * np.exp(eta) * (s == s[i])).sum()))
+    return ll

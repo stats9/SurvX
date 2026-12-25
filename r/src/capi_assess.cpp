@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <vector>
 
 #include "survcore/assess.hpp"
+#include "survcore/binary_calibration.hpp"
 #include "survcore/roc.hpp"
 #include "survcore/roc_surv.hpp"
 
@@ -64,7 +66,7 @@ int sc_assess(int n, const double* time, const int* cause, int interest, int nt,
   if (int rc = check_outcome(n, time, cause)) return rc;
   if (int rc = check_design(n, cw, cluster)) return rc;
   if (int rc = check_cens_spec(n, W, cens_type, cens_p, cens_X, cens_strata)) return rc;
-  if (nt < 1 || M < 1 || !times || !risk || !out || !ref || groups < 1 || interest < 1 || !(z > 0.0) || mask < 1 || mask > 7) return -1;
+  if (nt < 1 || M < 1 || !times || !risk || !out || !ref || groups < 1 || interest < 1 || !(z > 0.0) || (mask & 7) == 0 || mask < 1 || mask > 31) return -1;
   if (!finite_n(times, static_cast<std::size_t>(nt))) return -2;
   if (W) for (std::size_t k = 0; k < static_cast<std::size_t>(n) * nt; ++k) if (!(W[k] >= 0.0) || !std::isfinite(W[k])) return -2;
   assess_models(static_cast<std::size_t>(n), time, cause, interest, static_cast<std::size_t>(nt), times,
@@ -97,6 +99,7 @@ int sc_concordance(int n, const double* time, const int* cause, int interest, co
   if (!finite_n(risk, static_cast<std::size_t>(n)) || std::isnan(tau)) return -2;
   if (gown) for (int i = 0; i < n; ++i) if (!(gown[i] >= 0.0 && gown[i] <= 1.0)) return -2;
   if (uno < 0 || uno > 3) return -1;
+  if (dfbeta) std::fill(dfbeta, dfbeta + n, kMissing);   // no comparable pair: the index and the influences are missing
   const bool exclude_tied = (uno & 2) != 0;
   if (exclude_tied && (uno & 1) && gown) return -1;   // eq. (3.4) needs G(T_i | x_j) of the control, not available from gown
   const ConcordanceResult r = concordance_index(static_cast<std::size_t>(n), time, cause, interest, risk, tau, (uno & 1) != 0, dfbeta, gown,
@@ -181,16 +184,27 @@ int sc_roc_cd(int n, const double* time, const int* cause, int interest, int M, 
   const std::vector<double>* cwp = cw ? &cwv : nullptr;
   const CensIF ci_obj(cens_type, tv, cv, cwp, static_cast<std::size_t>(cens_p), cens_X, cens_strata);
   const CensIF* ci = cens_type > 0 ? &ci_obj : nullptr;
+  // the orders of the times and of each predictor serve every time point; a predictor that changes with the time is ordered again
+  const bool ipcw = estimator == 0;
+  std::vector<std::size_t> by_time;
+  if (ipcw && !W) { by_time.resize(N); std::iota(by_time.begin(), by_time.end(), std::size_t(0)); stable_order(by_time, tv); }
+  std::vector<std::vector<std::size_t>> by_pred(ipcw ? K : 0);
   for (std::size_t j = 0; j < T; ++j) {
     std::vector<double> wj;
     if (W) wj.assign(W + j * N, W + (j + 1) * N);
-    const std::vector<double>* wp = W ? &wj : nullptr;
+    else if (ipcw) wj = ipcw_weights(tv, cv, times[j], cwp, &by_time);
+    const std::vector<double>* wp = ipcw ? &wj : nullptr;
     std::vector<std::vector<double>> IF(K);
     for (std::size_t r = 0; r < K; ++r) {
       const std::size_t slot = r * T + j, off = slot * (N + 1);
       const double* x = pred + slot * N;
       CdRocCurve c;
-      if (estimator == 0) c = roc_cd_ipcw(tv, cv, interest, x, times[j], controls == 1, wp, cwp);
+      if (ipcw) {
+        if (j == 0 || !std::equal(x, x + N, x - N)) {
+          by_pred[r].resize(N); std::iota(by_pred[r].begin(), by_pred[r].end(), std::size_t(0)); stable_order(by_pred[r], x);
+        }
+        c = roc_cd_ipcw(tv, cv, interest, x, times[j], controls == 1, wp, cwp, &by_pred[r]);
+      }
       else if (estimator < 3) c = roc_cd_surv(tv, cv, interest, x, times[j], estimator, span, cwp);
       else if (estimator == 3) c = roc_cd_recursive(N, time, cause, interest, x, times[j], cw);
       else if (estimator == 5) c = roc_cd_weighted(N, time, cause, interest, x, times[j], span, cw);
@@ -208,7 +222,7 @@ int sc_roc_cd(int n, const double* time, const int* cause, int interest, int M, 
         std::vector<double> if_brier;
         double a_if = 0.0, b_if = 0.0;
         const std::vector<double> pr(x, x + N);
-        score_influence(tv, cv, interest, pr, times[j], IF[r], if_brier, a_if, b_if, wp, cwp, ci, controls == 1);
+        score_influence(tv, cv, interest, pr, times[j], IF[r], if_brier, a_if, b_if, wp, cwp, ci, controls == 1, 2, &by_pred[r]);
       }
     }
     roc_if_cov(IF, cluster, cov + j * K * K);
@@ -259,6 +273,29 @@ int sc_smooth_calibration(int n, const double* time, const int* cause, int inter
   out[0] = s.ici; out[1] = s.e50; out[2] = s.e90;
   if (observed) for (int i = 0; i < n; ++i) observed[i] = s.ok ? obs[static_cast<std::size_t>(i)] : kMissing;
   return s.ok ? 0 : 1;
+} catch (...) { return -9; }
+
+int sc_binary_calibration(int n, const int* y, const double* pred, double z, const double* cw, const int* cluster, double* observed, double* out,
+                          int ngrid, const double* grid, double* grid_obs) try {
+  if (n < 1 || !y || !pred || !out || ngrid < 0) return -1;
+  if (int rc = check_design(n, cw, cluster)) return rc;
+  if (!finite_n(pred, static_cast<std::size_t>(n)) || !std::isfinite(z)) return -2;
+  if (ngrid > 0 && (!grid || !grid_obs || !finite_n(grid, static_cast<std::size_t>(ngrid)))) return -2;
+  bool has[2] = {false, false};
+  for (int i = 0; i < n; ++i) {
+    if ((y[i] != 0 && y[i] != 1) || pred[i] < 0.0 || pred[i] > 1.0) return -2;
+    if (!cw || cw[i] > 0.0) has[y[i]] = true;
+  }
+  if (!has[0] || !has[1]) return -3;
+  std::vector<double> obs, gv, go;
+  if (ngrid > 0) gv.assign(grid, grid + ngrid);
+  const BinaryCalibration s = binary_calibration(static_cast<std::size_t>(n), y, pred, cw, cluster, &obs, ngrid > 0 ? &gv : nullptr, ngrid > 0 ? &go : nullptr);
+  for (int g = 0; g < ngrid; ++g) grid_obs[g] = go[static_cast<std::size_t>(g)];
+  if (observed) std::copy(obs.begin(), obs.end(), observed);
+  const double v[11] = {s.ici, s.e50, s.e90, s.slope, s.slope_se, s.slope - z * s.slope_se, s.slope + z * s.slope_se,
+                        s.large, s.large_se, s.large - z * s.large_se, s.large + z * s.large_se};
+  std::copy(v, v + 11, out);
+  return s.curve ? 0 : 1;
 } catch (...) { return -9; }
 
 int sc_pseudo_calibration(int n, const double* time, const int* cause, int interest, const double* pred, double t, double bandwidth,
@@ -332,7 +369,14 @@ int sc_ipcw_weights(int n, const double* time, const int* cause, int type, int p
   if (int rc = sc_coxph_ext(n, p, nullptr, time, cens.data(), strata, X, cw, nullptr, 0, 100, 1e-10, beta.data(), var.data(), &info)) return rc;
   if (!info.converged || info.flags != 0) return -5;
   std::vector<double> bt(N), bh(N); std::vector<int> bs(N); int m = 0;
-  if (int rc = sc_coxph_ext_baseline(n, p, nullptr, time, cens.data(), strata, X, cw, nullptr, 0, beta.data(), nullptr, bt.data(), bh.data(), bs.data(), &m)) return rc;
+  // baseline at the means of the covariates: at 0 it can under- or overflow when the values are far from 0 (for example calendar years)
+  std::vector<double> mean(static_cast<std::size_t>(p), 0.0);
+  for (int j = 0; j < p; ++j) {
+    long double s = 0.0L;
+    for (std::size_t i = 0; i < N; ++i) s += X[i * static_cast<std::size_t>(p) + static_cast<std::size_t>(j)];
+    mean[static_cast<std::size_t>(j)] = static_cast<double>(s / static_cast<long double>(N));
+  }
+  if (int rc = sc_coxph_ext_baseline(n, p, nullptr, time, cens.data(), strata, X, cw, nullptr, 0, beta.data(), mean.data(), bt.data(), bh.data(), bs.data(), &m)) return rc;
   int S = 1;
   if (strata) for (int i = 0; i < n; ++i) S = std::max(S, strata[i] + 1);
   std::vector<std::vector<double>> st(S), sh(S);
@@ -346,7 +390,7 @@ int sc_ipcw_weights(int n, const double* time, const int* cause, int type, int p
   for (int i = 0; i < n; ++i) {
     const int s = strata ? strata[i] : 0;
     double lp = 0.0;
-    for (int j = 0; j < p; ++j) lp += X[static_cast<std::size_t>(i) * p + j] * beta[j];
+    for (int j = 0; j < p; ++j) lp += (X[static_cast<std::size_t>(i) * p + j] - mean[static_cast<std::size_t>(j)]) * beta[j];
     const double e = std::exp(lp);
     gown[i] = std::exp(-H(s, time[i], true) * e);
     for (int j = 0; j < nt; ++j) {

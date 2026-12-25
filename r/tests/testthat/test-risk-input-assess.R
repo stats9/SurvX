@@ -221,7 +221,7 @@ test_that("stability: times beyond follow-up are computed with an explicit warni
   expect_true(any(grepl("were left out", dd@notes)) && !any(grepl("UNRELIABLE|contaminated", dd@notes)))
   expect_true(!is.null(dd@integrated) && all(is.finite(dd@integrated$ibs)))
   expect_error(assess(risk_input(matrix(0.2, n, 1), times = 50), time = d$time, status = d$status, data = d, beyond = "drop"), "every time is beyond")
-  expect_error(assess(rk, time = d$time, status = d$status, data = d, beyond = "x"), "should be one of")
+  expect_error(assess(rk, time = d$time, status = d$status, data = d, beyond = "x"), "must be one of")
   # a constant risk is reported
   r <- assess(risk_input(matrix(0.2, n, 2), times = c(1, 2)), time = d$time, status = d$status, data = d)
   expect_true(any(grepl("same predicted risk", r@notes)))

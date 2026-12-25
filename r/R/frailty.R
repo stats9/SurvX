@@ -329,7 +329,7 @@ NULL
   FrailtyFit(model_call = cl, settings = .sx_settings(), terms = f$terms, xlevels = f$xlevels, contrasts = f$contrasts,
              coefficients = est, vcov = Vb, loglik = ll, n = n, nevent = as.integer(b0$nevent),
              iterations = as.integer(r$info_i[1L]), converged = conv,
-             flags = as.integer(r$info_i[3L]), time = f$time, status = f$status, X = f$X,
+             flags = as.integer(r$info_i[3L]), time = f$time, status = f$status, X = f$X, weights = base@weights,
              kind = "parametric", base = base, theta = theta, theta_se = tse, vcov_full = V, boundary = boundary,
              loglik0 = ll0, lrt = .frailty_lrt(ll, ll0, boundary), cluster = levels(g), cluster_index = as.integer(g),
              cluster_var = .frailty_var_name(f$frailty_var), shape = r$shape, rate = r$rate, basehaz = NULL,
@@ -409,7 +409,8 @@ NULL
   if (!is.null(x@fg_cause)) out <- c(out, paste0("     weighted pseudo-likelihood of the subdistribution hazard; Breslow baseline; standard errors of the coefficients from ", if (is.null(x@vcov_boot)) "the profile pseudo-likelihood" else paste0("a bootstrap of the clusters (", attr(x@vcov_boot, "B"), " samples)")))
   else if (x@kind == "cox") out <- c(out, "     ties: Breslow; standard errors from the profile likelihood (theta estimated)")
   else out <- c(out, "     standard errors from the observed information (theta estimated)")
-  if (detail && x@kind == "parametric") out <- c(out, "", "Baseline (given frailty 1):", .table_lines(.natural_baseline(x@base, level)))
+  if (detail && x@kind == "parametric") out <- c(out, "", "Baseline (given frailty 1):", 
+                              .table_lines(stats::setNames(.natural_baseline(x@base, level), c("", "estimate", paste(.pct(level), "CI")))))
   if (detail) {
     fr <- .frailty_frame(x, level)
     o <- order(fr$frailty)
@@ -424,7 +425,8 @@ NULL
 .frailty_frame <- function(x, level = 0.95) {
   C <- length(x@cluster)
   w <- if (x@kind == "parametric") x@base@weights else NULL       # case weights: the weighted events of every cluster
-  r <- .C("SX_frailty_clusters", as.integer(x@n), as.integer(x@status), as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w),
+  ev <- if (is.null(x@fg_cause)) x@status else x@status == x@fg_cause        # fg(): the events of its cause
+  r <- .C("SX_frailty_clusters", as.integer(x@n), as.integer(ev), as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w),
           as.integer(x@cluster_index) - 1L, as.integer(C),
           as.double(rep_len(x@shape, C)), as.double(rep_len(x@rate, C)), as.integer(isTRUE(x@boundary)), as.double(level),
           size = double(C), events = double(C), mean = double(C), lower = double(C), upper = double(C), rc = integer(1),
@@ -480,6 +482,8 @@ S7::method(as.data.frame, FrailtyFit) <- function(x, row.names = NULL, optional 
       out[i, ] <- one(bh[bh$stratum == k, , drop = FALSE], X[i, , drop = FALSE], if (is.null(offset)) NULL else offset[i])
     }
   }
+  if (any(is.nan(out) & !is.na(rowSums(X))))                       # rows of newdata with a missing value stay missing
+    stop("the prediction cannot be computed: the covariates are far from 0, where the baseline hazard is below the smallest number; measure them from a central value (I(year - 2000), say) and fit again", call. = FALSE)
   dimnames(out) <- list(NULL, paste0("t=", times))
   out
 }
@@ -533,6 +537,7 @@ S7::method(predict, FrailtyFit) <- function(object, newdata = NULL, times, type 
     s1 <- if (is.null(x@strata)) NULL else if (is.null(nd)) 0L else .sx_newstrata(x, nd)[1L]      # without newdata: the first stratum
     H <- .frailty_cumhaz(x, X[1L, , drop = FALSE], tg, if (is.null(nd)) NULL else .sx_newoffset(x, nd)[1L], s1)
   }
+  .known_curves(matrix(H, 1L), "plot()")                # the first row of newdata is drawn
   fs <- function(mode) {                             # conditional (1) or marginal (0) survival, C++ core
     r <- .C("SX_frailty_survival", 1L, ncol(H), as.double(H[1L, ]), as.double(x@theta), as.integer(mode), double(1), double(1),
             out = double(ncol(H)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
@@ -552,6 +557,7 @@ S7::method(plot, FrailtyFit) <- function(x, which = c("frailty", "survival"), ne
   .sx_check_args()
   .sx_method_cause(list(...), x, "plot()")
   which <- match.arg(which)
+  if (which == "frailty" && !is.null(newdata)) stop("newdata is used only with which = \"survival\"", call. = FALSE)
   lbl <- function(sub0, xlab0, ylab0, leg = NULL) {
     lb <- .sx_text_set(list(title = NULL, sub = sub0, xlab = xlab0, ylab = ylab0), title, subtitle, xlab, ylab, caption)
     op <- .sx_base_margins(lb, leg, 0.85); list(lb = lb, op = op)

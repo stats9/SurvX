@@ -51,6 +51,8 @@
   } else if (!is.data.frame(data) || !nrow(data)) stop("a hazard function of the covariates needs 'data' or 'covariates'", call. = FALSE)
   if (is.null(n)) n <- nrow(data)
   if (n != nrow(data)) stop("'n' differs from the number of rows of 'data'", call. = FALSE)
+  .sim_check_names(data)
+  if (truth) truth_at <- .sim_truth_levels(truth_at, data)
   n <- as.integer(n)
   spec$n <- n
   if (!is.numeric(tau) || length(tau) != 1L || is.na(tau) || tau <= 0) stop("'tau' must be one positive number", call. = FALSE)
@@ -75,8 +77,7 @@
   late <- .sx_cmp("gt", o$time, tau)
   o$cause[late] <- 0L
   o$time <- .sx_ew("pmin", o$time, rep(tau, n))
-  d <- data
-  d$time <- o$time; d$status <- o$cause
+  d <- cbind(data.frame(time = o$time, status = o$cause), data)
   tr <- list(times = NULL, at = NULL, cif = NULL, survival = NULL, rmst = NULL, tau_rmst = NULL)
   if (isTRUE(truth)) {
     at <- truth_at
@@ -106,7 +107,7 @@
     tr <- list(times = times, at = at, cif = cifa, survival = t(matrix(t0$surv, m, nx)), rmst = t0$rmst, tau_rmst = end)
   }
   SurvXSim(model_call = cl, data = d, truth = c(tr, list(latent = data.frame(event = o$tlat, censoring = o$clat))),
-           settings = list(causes = lab, K = K, n = n, censoring = has_cens, mechanisms = kinds, tau = tau, seed = seed, rng = rng,
+           settings = list(causes = lab, K = K, n = n, covariates = names(covariates), censoring = has_cens, mechanisms = kinds, tau = tau, seed = seed, rng = rng,
                            baselines = rep("user", K), subdistribution = FALSE, plateau = NA_real_,
                            origin = paste0("hazards that are functions of time and covariates, constant on the ", J, " intervals of a grid up to ", format(last)),
                            grid = grid, spec = c(spec, list(seed = seed, rng = rng, rng_kind = if (rng == "R") RNGkind(),

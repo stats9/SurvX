@@ -73,7 +73,7 @@ The tree is drawn from left to right. Each internal node shows the covariate of 
 the condition that a row must satisfy is written on each branch, and the width of the line grows with the share of
 the rows that take the branch. Terminal nodes stand in one column. Each is a box that holds the estimate of the node
 over time (survival and competing-risks forests; a dotted line marks the time of the estimate), with a colour strip
-that gives the estimate at that time, and is labelled with the estimate, the rows and the events. One colour key
+that gives the estimate at that time (regression and classification: the whole box is coloured), and is labelled with the estimate, the rows and the events. One colour key
 applies to all terminal nodes and does not change with \code{max_depth}. Arguments of \code{plot()} and
 \code{autoplot()}: \code{max_depth} (draw down to this depth; deeper subtrees are replaced by an empty box that
 names the number of terminal nodes it stands for, and the subtitle says so; default all); \code{time} (one of the

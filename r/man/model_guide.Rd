@@ -38,7 +38,7 @@ subjects), \code{"extrapolation"} (survival beyond the follow-up) or \code{"desc
 \item{times}{the time points (positive, finite) at which the fitted families are compared (default: the quartiles of the event times).}
 
 \item{horizon}{the time to which the model is to be used (default: the 90th percentile of the event times). A horizon beyond
-the follow-up is an extrapolation and is stated as such.}
+the follow-up is an extrapolation whatever the \code{goal}: the route, the models and the calls are then those of an extrapolation.}
 
 \item{alpha}{the level at which the test of proportional hazards counts as evidence against proportionality (default 0.05).
 No source fixes it: it is your choice, and the p-value is always shown.}
@@ -48,16 +48,18 @@ standard family and the best Royston-Parmar fit (the data decide for prediction 
 
 \item{scan}{\code{TRUE} also runs \code{\link{model_scan}} (cross-validated ranking of many candidate models); default \code{FALSE}.}
 
-\item{folds, seed, rng}{for \code{compare = TRUE} and \code{scan = TRUE}, as in \code{\link{model_scan}}.}
+\item{folds, seed, rng}{for \code{compare = TRUE} and \code{scan = TRUE}, as in \code{\link{compare_models}} and \code{\link{model_scan}} (\code{folds = 0}:
+\code{compare} without cross-validation; the scan needs at least 2).}
 
 \item{depth, families}{for \code{scan = TRUE} only: how many and which models the scan tries, as in \code{\link{model_scan}}
 (\code{depth = "full"}: every form of model that can be ranked).}
 }
 \value{
-An object of class \code{SurvXModelGuide}. \code{print} (the route and the models to use), \code{summary} (every row with
+An object of class \code{SurvXModelGuide}. \code{print} (the answer in short, the kind of model with the evidence, and the models to use with their calls), \code{summary} (every row with
   its reason), \code{plot} and \code{ggplot2::autoplot} (the figures below),
   \code{as.data.frame(x, what = )} with \code{"models"}, \code{"route"}, \code{"profile"}, \code{"families"}, \code{"nested"}, \code{"checks"} or
-  \code{"directcif"}. \code{coef}, \code{vcov}, \code{predict} and the like stop with a message.
+  \code{"directcif"}, \code{\link{report}(x, file)} (one HTML file with the summary, the figures, the tables, the methods in words, the settings,
+  the call and the references). \code{coef}, \code{vcov}, \code{predict} and the like stop with a message.
 }
 \description{
 For a stated question (the aim and, with competing events, the estimand), \code{model_guide()} gives the \emph{route}
@@ -75,7 +77,7 @@ when one term of a model is to be judged (\code{\link{term_value}}).
 \details{
 \strong{Route.} The rules, each with its source: G1, a horizon beyond the follow-up or smooth absolute curves need a parametric
 model (a semiparametric model has no baseline beyond the last event); G2, inside the follow-up with the effect of covariates
-the aim and proportional hazards supported, a semiparametric model; G3, proportional hazards not supported (the test at level
+the aim and proportional hazards supported, a semiparametric model; G3, proportional hazards not supported (the Holm-adjusted test at level
 \code{alpha}): stratify, allow a time-varying effect, or use a measure without proportionality; G4, a Royston-Parmar fit
 clearly better than the Weibull (AIC more than 2 lower) means that a standard family may not describe the observed hazard; G5,
 competing events: the estimand decides; G6, interval-censored data and a plateau; G7, prediction inside the follow-up: the
@@ -83,7 +85,9 @@ data decide, by cross-validation. See Latimer (2011, sec. 5-6), Rutherford et al
 and Fine (2017).
 
 \strong{Features of the data.} A model that does not accept a feature of the formula (delayed entry, interval censoring,
-\code{cluster()}, \code{strata()}, \code{offset()}, \code{frailty()}) is listed as \dQuote{not for this data} with the reason. What
+\code{cluster()}, \code{strata()}, \code{offset()}, \code{frailty()}) is listed as \dQuote{not for this data} with the reason, as are
+the regression models when the formula has no covariates. For interval-censored times \code{\link{parsurv}} is the regression model and
+\code{\link{turnbull}} gives curves by group. What
 each function accepts was found by fitting it with each feature, and the test of the package repeats it.
 
 \strong{Data profile.} Subjects, events of every cause, censoring, number of coefficients, events per coefficient, follow-up,
@@ -109,11 +113,16 @@ adding up to at most 1 (Jeong and Fine 2006, 2007; Shi, Cheng and Jeong 2013). W
 The difference of AIC is taken inside each estimation and form. AIC and BIC (the BIC counts the events of all
 causes) compare them as for the families, with the same reading of the difference of AIC. The table gives the cumulative incidence
 of the cause of interest at the horizon for a typical subject and the sum of the incidences of all causes there: a sum above 1
-means that the fit is not a possible distribution at that horizon, and the guide says so. Baselines with a plateau and baselines
+means that the fit is not a possible distribution at that horizon, and the guide says so. Baselines with a plateau and those
 without one agree inside the follow-up and part beyond it: the data cannot choose between them.
 
 \strong{Checks.} The test of proportional hazards of the model that answers the question: \code{\link{cox}} (one event type),
-\code{\link{csc}} for the rate, \code{\link{fg}} for the risk, both for \code{"both"} (Latouche et al. 2013).
+\code{\link{csc}} for the rate, \code{\link{fg}} for the risk, both for \code{"both"} (Latouche et al. 2013). The table has the
+p-value of every covariate and the one adjusted by the method of Holm (1979) over all of them; the route uses the smallest
+adjusted p-value, so that many covariates do not make the verdict doubtful by chance alone. Where proportionality is not
+supported for a covariate, the calls to run take it into account: \code{cox()} with \code{tt(x)} and the logarithm of time for a numeric
+covariate (\code{goal = "effect"}), \code{strata()} for a categorical one, and \code{\link{parsurv}} with the covariate in the shape of the
+hazard (\code{anc = }). Interactions and transformed covariates are left as they are, and the text says what can be done.
 
 \strong{What the guide does not do.} The fit to the observed data (internal validity) says nothing about the plausibility of the
 extrapolated part; with much censoring that plausibility, judged from external data, expert opinion and background mortality,
@@ -151,7 +160,7 @@ curves and the Weibull line), \code{followup} (the end of follow-up and the hori
 \code{reference} (the line at 1) switch a layer off, \code{legend} the legend; \code{families} names the fitted families to draw
 (default those within 2 of the smallest AIC, \code{"all"} for all); \code{col}, \code{lty} and \code{lwd} give colours, line types and
 the line width. The default palette is colour-blind safe and lines also differ by type. The hazard and survival of the fitted curves are
-those of a typical subject (mean of numeric covariates, first level of factors); the Kaplan-Meier and observed hazard curves are of all subjects, so the
+those of a typical subject (mean of numeric covariates, first level of factors and text, \code{FALSE}); the Kaplan-Meier and observed hazard curves are of all subjects, so the
 two agree when the covariates have little effect.
 }
 
@@ -176,5 +185,5 @@ plot(g, what = "loglog")
 All references: \code{sx_references("model_guide")}.
 }
 \seealso{
-\code{\link{model_scan}}, \code{\link{compare_models}}, \code{\link{term_value}}, \code{\link{parsurv}}, \code{\link{ph_test}}
+\code{\link{model_scan}}, \code{\link{report}}, \code{\link{compare_models}}, \code{\link{term_value}}, \code{\link{parsurv}}, \code{\link{ph_test}}
 }

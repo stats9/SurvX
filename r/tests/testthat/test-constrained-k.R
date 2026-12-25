@@ -35,7 +35,7 @@ test_that("one distribution per competing cause, and K = 2 is the two-cause mode
   f2 <- directcif(Event(time, status) ~ x, d, estimation = "constrained", cause = 1, cond = c("weibull", "lognormal"))
   expect_equal(names(coef(f2))[6:7], c("3:mu", "3:log_sigma"))
   expect_error(directcif(Event(time, status) ~ x, d, estimation = "constrained", cond = c("weibull", "weibull", "weibull")),
-               "length 1 or 2")
+               "one name for all competing causes or one per competing cause (2 here)", fixed = TRUE)
   d2 <- d; d2$status[d2$status == 3L] <- 0L
   a <- directcif(Event(time, status) ~ x, d2, estimation = "constrained", cond = "weibull")
   expect_equal(length(coef(a)), 5L)

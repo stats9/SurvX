@@ -130,3 +130,61 @@ test_that("the Event class does not clash with other packages (timereg)", {
   expect_identical(f@n, nrow(d) - 3L)
   expect_s3_class(Event(1:3, c(1, 0, 1))[1:2], "SurvXEvent")
 })
+
+test_that("dist_plot(): the estimate by hand, delayed entry, groups without a curve and refused calls", {
+  set.seed(6); n <- 90L
+  d <- data.frame(time = round(stats::rexp(n), 2) + 0.01, status = rep_len(c(1L, 2L, 0L), n), g = rep_len(c("a", "a", "b"), n), x = stats::rnorm(n)); d$entry <- d$time * stats::runif(n, 0.1, 0.6)
+  d$any <- as.integer(d$status > 0L); d$none <- 0L; d$few <- ifelse(d$g == "a", d$any, 0L)
+  with_null_device({
+    for (engine in c("base", "ggplot2")) expect_no_error(dist_plot(Event(time, status, entry = entry) ~ g, d, cause = 1, engine = engine))
+    p <- dist_plot(Event(time, any, entry = entry) ~ 1, d)
+    at <- sort(unique(d$time[d$any == 1L])); H <- cumsum(vapply(at, function(t) sum(d$time == t & d$any == 1L) / sum(d$time >= t & d$entry < t), 0))
+    expect_equal(p$time, at); expect_equal(p$H, H, tolerance = 1e-12); expect_equal(p$S, exp(-H), tolerance = 1e-12)
+    m <- csc(Event(time, status) ~ x, d); r <- residuals(m, type = "coxsnell")[[2L]]
+    expect_equal(dist_plot(m, cause = 2)$residual, sort(unique(r[d$status == 2L])), tolerance = 1e-12)
+    # two subjects with the same covariate, an event and a later censoring before the next event: the same residual but for rounding
+    e <- data.frame(time = c(1, 2, 3, 3.5, 5, 6, 7, 8), status = c(1L, 1L, 1L, 0L, 1L, 1L, 0L, 1L), x = c(0.3, 1.1, 0.7, 0.7, 0.1, -0.4, 0.2, 0.9))
+    r <- residuals(cox(Event(time, status) ~ x, e), type = "coxsnell"); expect_equal(r[3L], r[4L], tolerance = 1e-12)
+    p <- dist_plot(cox(Event(time, status) ~ x, e)); u <- signif(r, 10)
+    expect_equal(p$cumhaz, cumsum(vapply(sort(unique(u[e$status == 1L])), function(t) sum(u == t & e$status == 1L) / sum(u >= t), 0)), tolerance = 1e-12)
+    expect_warning(q <- dist_plot(Event(time, few) ~ g, d), "left out: b"); expect_equal(unique(q$group), "a")
+    cx <- cox(Event(time, any) ~ x, d)
+    for (engine in c("base", "ggplot2")) {
+      expect_error(dist_plot(Event(time, none) ~ 1, d, engine = engine), "no events"); expect_error(dist_plot(Event(time, status) ~ 1, d, cause = 5, engine = engine), "no event of cause 5")
+      expect_error(dist_plot(Event(time, any) ~ x, d, engine = engine), "continuous variable"); expect_error(dist_plot(m, cause = 3, engine = engine), "one of 1 to 2")
+      expect_error(dist_plot(cx, cause = 2, engine = engine), "cause must be 1"); expect_error(dist_plot(cx, d, engine = engine), "with a formula only")
+      expect_error(dist_plot(Event(no_such_time, any) ~ 1, engine = engine), "data is not given")
+    }
+  })
+})
+
+test_that("ph_test(): invariance, entry with strata against survival, and data that allow no test", {
+  set.seed(5); n <- 300
+  d <- data.frame(x = rnorm(n), g = rbinom(n, 1, 0.5), s = sample(3, n, TRUE), time = rexp(n), status = sample(0:2, n, TRUE))
+  d$e <- d$time * runif(n, 0, 0.8)
+  p <- function(f) ph_test(f)@table$p
+  f1 <- Event(time, status == 1) ~ x + g; f2 <- Event(time, status) ~ x + g
+  for (D in list(transform(d, x = x + 1e8), transform(d, x = x * 1e8), transform(d, time = time * 1e9))) {
+    expect_equal(p(cox(f1, D)), p(cox(f1, d)), tolerance = 1e-6)
+    expect_equal(p(csc(f2, D)), p(csc(f2, d)), tolerance = 1e-6)
+    expect_equal(p(fg(f2, D)), p(fg(f2, d)), tolerance = 1e-5)
+  }
+  for (tr in c("km", "rank", "identity", "log")) {
+    z <- survival::cox.zph(survival::coxph(survival::Surv(e, time, status == 1) ~ x + g + strata(s), d), transform = tr)$table
+    expect_equal(ph_test(cox(Event(time, status == 1, entry = e) ~ x + g + strata(s), d), tr)@table$chisq, unname(z[, 1]), tolerance = 1e-7)
+  }
+  one <- transform(d, time = ifelse(status == 1, 0.5, time))
+  expect_error(ph_test(cox(f1, one)), "all events are at one time")
+  expect_error(ph_test(fg(f2, one)), "all events are at one time")
+  expect_warning(r <- ph_test(csc(f2, one)), "cause 1 cannot be tested: all events are at one time")
+  expect_true(all(is.na(r@tests[[1]]$table$p))); expect_true(all(is.finite(r@tests[[2]]$table$p)))
+  expect_output(print(r), "Not tested: all events are at one time")
+  pdf(NULL); on.exit(dev.off())
+  expect_error(plot(r, cause = 1), "cause 1 was not tested"); expect_error(plot(r, cause = 5), "one of the tested causes \\(1, 2\\)")
+  expect_silent(plot(r, cause = 2))
+  expect_error(plot(r, cause = 2, var = "zz"), "var must name covariates of the model: x, g")
+  expect_error(ph_test(suppressWarnings(cox(f1, d, max_iter = 1))), "did not converge")
+  sep <- transform(d, status = ifelse(g == 1 & status == 1, 0L, status))
+  expect_warning(ph_test(suppressWarnings(fg(f2, sep))), "diverg")
+  expect_warning(ph_test(suppressWarnings(cox(f1, sep))), "diverg")
+})

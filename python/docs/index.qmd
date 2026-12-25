@@ -1,0 +1,38 @@
+---
+title: "survx: survival and competing-risks analysis"
+toc: false
+---
+
+One way to write the data, one set of methods for the results, and one C++ library that computes all of it, shared with the R package SurvX.
+
+```{python}
+import pandas as pd
+import survx
+
+d = pd.read_csv("data/mgus2.csv")
+progressed = d["pstat"] == 1
+d["years"] = d["ptime"].where(progressed, d["futime"]) / 12
+d["status"] = progressed.where(progressed, 2 * d["death"]).astype(int)   # 1 malignancy, 2 death before it
+fit = survx.aj("Event(years, status) ~ sex", d[d["years"] > 0])
+fit.plot(xlab="Years");
+```
+
+**Start** with [what the package does](guides/overview.qmd), or with the question:
+
+| Question | Guide |
+|---|---|
+| Does a group or treatment change survival? | [1](guides/group-effect.qmd) |
+| What is the absolute risk when events compete? | [2](guides/absolute-risk.qmd), [3](guides/directcif.qmd) |
+| What is the adjusted effect of a treatment? | [4](guides/adjusted-effect.qmd) |
+| How good is a prediction, how accurate a marker? | [5](guides/prediction.qmd), [6](guides/marker-accuracy.qmd) |
+| Delayed entry, intervals, clusters; extrapolation | [7](guides/incomplete-data.qmd), [8](guides/beyond-follow-up.qmd) |
+| Many covariates; scikit-learn pipelines | [9](guides/many-covariates.qmd), [17](guides/scikit-learn.qmd) |
+| Designing and monitoring a trial | [10](guides/trial-design.qmd), [15](guides/monitoring.qmd) |
+| Data with known truth, simulation studies | [11](guides/known-truth.qmd), [12](guides/simulation-studies.qmd) |
+| Which model, and does an effect change over time? | [13](guides/model-choice.qmd), [14](guides/changing-effect.qmd) |
+| Coming from lifelines, scikit-survival or R | [16](guides/other-packages.qmd) |
+| Can the numbers be trusted? | [18](guides/validation.qmd) |
+
+```sh
+pip install "git+https://github.com/stats9/SurvX.git#subdirectory=python"
+```

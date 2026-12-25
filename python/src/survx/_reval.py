@@ -1,7 +1,7 @@
 """Evaluation of the variables of a formula on the data.
 
 Variables are read from ``data`` only (there is no formula environment in Python). The functions that R would
-look up are a fixed list: I, factor, as.factor, as.numeric, log, log2, log10, log1p, exp, sqrt, abs, c, ns /
+look up are a fixed list: I, factor, as.factor, as.numeric, as.integer, log, log2, log10, log1p, exp, sqrt, abs, c, ns /
 splines::ns, round, floor, ceiling, pmin, pmax, ifelse, cut, scale, poly, interaction, droplevels (_rfunctions.py),
 Event, Interval, and, where the caller allows them, strata, cluster, frailty and tt.
 """
@@ -16,7 +16,7 @@ from ._lib import lib
 from ._rlang import FormulaError, Lit, Num, Str, Sym, call_name, deparse, qualified_name
 from ._rargs import (_MISSING, _REQ, _flag, _is_scalar, _logical_from_float, _math_arg, _num_operand, _real, _same_length, _vector,
                      _whole, bind)
-from ._rvalues import (Char, Factor, Matrix, as_column, as_factor, as_numeric, describe, factor_fn, interaction,
+from ._rvalues import (Char, Factor, Matrix, as_column, as_factor, as_numeric, column_names, describe, factor_fn, interaction,
                        level_text)
 from ._rfunctions import FUNCS as _BASE_FUNCS, NAMES as _BASE_NAMES
 from .event import Event, Interval
@@ -31,12 +31,12 @@ class Env:
         if data is None:
             raise InvalidInputError("data is required: the variables of the formula are read from data only")
         try:
-            self.names = [str(k) for k in data.keys()]
+            self.names = [str(k) for k in column_names(data)]
             self._get = lambda k: data[k]
         except AttributeError:
             raise InvalidTypeError("data must be a pandas DataFrame or a dict of columns, not "
                                    f"{type(data).__name__}") from None
-        self._raw = {str(k): k for k in data.keys()}
+        self._raw = {str(k): k for k in column_names(data)}
         self.specials, self.train = specials, train
         self.top = None            # the expression of the variable being evaluated: only a call that IS the variable stores or uses state
         self.state = {} if state is None else state
@@ -181,6 +181,14 @@ def _as_numeric(env, node, args, names):
     return as_numeric(bind(node, args, names, [("x", _REQ)])["x"], deparse(node))
 
 
+def _as_integer(env, node, args, names):
+    """R's as.integer(): the number without its decimals, towards zero."""
+    x = as_numeric(bind(node, args, names, [("x", _REQ)])["x"], deparse(node))
+    if np.isinf(x).any() or (np.abs(np.nan_to_num(x)) >= 2 ** 31).any():
+        raise FormulaError(f"{deparse(node)}: as.integer() takes numbers below 2^31")
+    return np.where(x < 0, _ew.ew(_ew.CEILING, x), _ew.ew(_ew.FLOOR, x))
+
+
 def _ns(env, node, args, names):
     """splines::ns(x, df, knots, intercept, Boundary.knots), the basis computed by the core (sc_ns_basis).
 
@@ -263,6 +271,10 @@ def _interval(env, node, args, names):
     return Interval(_time_vector(b["left"], "left"), _time_vector(b["right"], "right"), cause)
 
 
+def _offset(env, node, args, names):
+    return bind(node, args, names, [("object", _REQ)])["object"]
+
+
 def _strata(env, node, args, names):
     sep, parts = ", ", []
     for a, n in zip(args, names):
@@ -288,7 +300,7 @@ def _tt(env, node, args, names):
     raise FormulaError("tt() needs a numeric covariate; for a factor, create 0/1 indicator variables")
 
 
-_FUNCS = {"I": _identity, "as.factor": _as_factor, "factor": _factor, "as.numeric": _as_numeric,
+_FUNCS = {"I": _identity, "offset": _offset, "as.factor": _as_factor, "factor": _factor, "as.numeric": _as_numeric, "as.integer": _as_integer,
           "as.double": _as_numeric, "log": _log, "log2": _unary_math(_ew.LOG2), "log10": _unary_math(_ew.LOG10),
           "log1p": _unary_math(_ew.LOG1P), "exp": _unary_math(_ew.EXP, warn=False), "sqrt": _unary_math(_ew.SQRT),
           "abs": _unary_math(_ew.ABS, warn=False), "ns": _ns, "splines::ns": _ns, "Event": _event, "Interval": _interval}
@@ -297,7 +309,7 @@ _SPECIALS = {"strata": _strata, "cluster": _cluster, "frailty": _cluster, "tt": 
 
 
 def supported_functions(specials):
-    names = ["I", "factor", "as.factor", "as.numeric", "log", "log2", "log10", "log1p", "exp", "sqrt", "abs", "c",
+    names = ["I", "factor", "as.factor", "as.numeric", "as.integer", "log", "log2", "log10", "log1p", "exp", "sqrt", "abs", "c",
              "ns (or splines::ns)", *_BASE_NAMES, "Event", "Interval"]
     return names + (["strata", "cluster", "frailty", "tt"] if specials else [])
 

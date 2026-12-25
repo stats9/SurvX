@@ -8,47 +8,86 @@
 
 namespace survcore {
 
-struct D2 {
-  static constexpr int N = 5;
+template <int Size>
+struct Dual2 {
+  static constexpr int N = Size, M = N * (N + 1) / 2;
   double v = 0.0;
-  double g[N] = {0, 0, 0, 0, 0};
-  double h[N][N] = {{0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}};
-  D2() = default;
-  explicit D2(double c) : v(c) {}
-  static D2 variable(int i, double x) { D2 r(x); r.g[i] = 1.0; return r; }
+  double g[N] = {};
+  double h[M] = {};                                                // lower triangle by rows: h(i, j) = h[i (i + 1) / 2 + j], j <= i
+  Dual2() = default;
+  explicit Dual2(double c) : v(c) {}
+  static Dual2 variable(int i, double x) { Dual2 r(x); r.g[i] = 1.0; return r; }
+  double& H(int i, int j) { return i >= j ? h[i * (i + 1) / 2 + j] : h[j * (j + 1) / 2 + i]; }
+  double H(int i, int j) const { return i >= j ? h[i * (i + 1) / 2 + j] : h[j * (j + 1) / 2 + i]; }
 };
+using D2 = Dual2<5>;
 
-inline D2 operator+(const D2& a, const D2& b) {
-  D2 r(a.v + b.v);
-  for (int i = 0; i < D2::N; ++i) { r.g[i] = a.g[i] + b.g[i]; for (int j = 0; j < D2::N; ++j) r.h[i][j] = a.h[i][j] + b.h[i][j]; }
+template <int N>
+inline Dual2<N> operator+(const Dual2<N>& a, const Dual2<N>& b) {
+  Dual2<N> r(a.v + b.v);
+  for (int i = 0; i < N; ++i) r.g[i] = a.g[i] + b.g[i];
+  for (int k = 0; k < Dual2<N>::M; ++k) r.h[k] = a.h[k] + b.h[k];
   return r;
 }
-inline D2 operator-(const D2& a, const D2& b) {
-  D2 r(a.v - b.v);
-  for (int i = 0; i < D2::N; ++i) { r.g[i] = a.g[i] - b.g[i]; for (int j = 0; j < D2::N; ++j) r.h[i][j] = a.h[i][j] - b.h[i][j]; }
+template <int N>
+inline Dual2<N> operator-(const Dual2<N>& a, const Dual2<N>& b) {
+  Dual2<N> r(a.v - b.v);
+  for (int i = 0; i < N; ++i) r.g[i] = a.g[i] - b.g[i];
+  for (int k = 0; k < Dual2<N>::M; ++k) r.h[k] = a.h[k] - b.h[k];
   return r;
 }
-inline D2 operator*(const D2& a, const D2& b) {
-  D2 r(a.v * b.v);
-  for (int i = 0; i < D2::N; ++i) {
+template <int N>
+inline Dual2<N> operator*(const Dual2<N>& a, const Dual2<N>& b) {
+  Dual2<N> r(a.v * b.v);
+  for (int i = 0, k = 0; i < N; ++i) {
     r.g[i] = a.g[i] * b.v + a.v * b.g[i];
-    for (int j = 0; j < D2::N; ++j) r.h[i][j] = a.h[i][j] * b.v + a.g[i] * b.g[j] + a.g[j] * b.g[i] + a.v * b.h[i][j];
+    for (int j = 0; j <= i; ++j, ++k) r.h[k] = a.h[k] * b.v + a.g[i] * b.g[j] + a.g[j] * b.g[i] + a.v * b.h[k];
   }
   return r;
 }
-inline D2 operator*(double c, const D2& a) {
-  D2 r(c * a.v);
-  for (int i = 0; i < D2::N; ++i) { r.g[i] = c * a.g[i]; for (int j = 0; j < D2::N; ++j) r.h[i][j] = c * a.h[i][j]; }
+template <int N>
+inline Dual2<N> operator*(double c, const Dual2<N>& a) {
+  Dual2<N> r(c * a.v);
+  for (int i = 0; i < N; ++i) r.g[i] = c * a.g[i];
+  for (int k = 0; k < Dual2<N>::M; ++k) r.h[k] = c * a.h[k];
   return r;
 }
-inline D2 operator+(const D2& a, double c) { D2 r = a; r.v += c; return r; }
+template <int N>
+inline Dual2<N> operator+(const Dual2<N>& a, double c) { Dual2<N> r = a; r.v += c; return r; }
 // Chain rule for a scalar function with value f, first derivative f1 and second derivative f2 at a.v.
-inline D2 chain(const D2& a, double f, double f1, double f2) {
-  D2 r(f);
-  for (int i = 0; i < D2::N; ++i) { r.g[i] = f1 * a.g[i]; for (int j = 0; j < D2::N; ++j) r.h[i][j] = f1 * a.h[i][j] + f2 * a.g[i] * a.g[j]; }
+template <int N>
+inline Dual2<N> chain(const Dual2<N>& a, double f, double f1, double f2) {
+  Dual2<N> r(f);
+  for (int i = 0, k = 0; i < N; ++i) {
+    r.g[i] = f1 * a.g[i];
+    for (int j = 0; j <= i; ++j, ++k) r.h[k] = f1 * a.h[k] + f2 * a.g[i] * a.g[j];
+  }
   return r;
 }
-inline D2 exp(const D2& a) { const double e = std::exp(a.v); return chain(a, e, e, e); }
+// the number 0 without derivatives (a parameter that is fixed at 0)
+inline bool fixed_zero(double a) { return a == 0.0; }
+template <int N>
+inline bool fixed_zero(const Dual2<N>& a) {
+  if (a.v != 0.0) return false;
+  for (int i = 0; i < N; ++i) if (a.g[i] != 0.0) return false;
+  return true;
+}
+template <int N>
+inline Dual2<N> exp(const Dual2<N>& a) { const double e = std::exp(a.v); return chain(a, e, e, e); }
+
+// e^eta u for a variable eta, the last one, on which u does not depend
+inline double exp_times(double eta, double u) { return std::exp(eta) * u; }
+template <int N>
+inline Dual2<N> exp_times(const Dual2<N>& eta, const Dual2<N>& u) {
+  if (eta.g[N - 1] != 1.0 || u.g[N - 1] != 0.0) return exp(eta) * u;
+  const double e = std::exp(eta.v);
+  Dual2<N> r(e * u.v);
+  const int m = N - 1, last = m * (m + 1) / 2;
+  for (int i = 0; i < m; ++i) r.g[i] = r.h[last + i] = e * u.g[i];
+  for (int k = 0; k < last; ++k) r.h[k] = e * u.h[k];
+  r.g[m] = r.h[last + m] = e * u.v;
+  return r;
+}
 
 // phi(w) = (e^w - 1)/w with phi(0) = 1, and its first two derivatives. Power series
 // for |w| < 1 (no cancellation), closed forms otherwise.
@@ -65,7 +104,10 @@ inline void phi_fun(double w, double& f, double& f1, double& f2) {
       if (n > 0) c /= (n + 1);
       f += c * pw[n];
       if (n >= 1) f1 += n * c * pw[n - 1];
-      if (n >= 2) f2 += n * (n - 1) * c * pw[n - 2];
+      if (n < 2) continue;
+      const double last = n * (n - 1) * c * pw[n - 2];
+      f2 += last;
+      if (std::fabs(last) < 1e-18) break;                // the largest of the three terms and all later ones are below half a unit in the last place
     }
   } else {
     const double e = std::exp(w);
@@ -78,6 +120,7 @@ inline void phi_fun(double w, double& f, double& f1, double& f2) {
 inline void psi_fun(double v, double& f, double& f1, double& f2) {
   if (std::fabs(v) < 0.1) {
     // psi = sum (-v)^n/(n+1), psi' = sum_{n>=1} (-1)^n n v^(n-1)/(n+1), psi'' = sum_{n>=2} (-1)^n n(n-1) v^(n-2)/(n+1)
+    if (v == 0.0) { f = 1.0; f1 = -0.5; f2 = 2.0 / 3.0; return; }
     double pw[40];
     pw[0] = 1.0;
     for (int n = 1; n < 40; ++n) pw[n] = pw[n - 1] * v;
@@ -86,7 +129,11 @@ inline void psi_fun(double v, double& f, double& f1, double& f2) {
     for (int n = 0; n < 40; ++n) {
       f += sgn * pw[n] / (n + 1);
       if (n >= 1) f1 += sgn * n * pw[n - 1] / (n + 1);
-      if (n >= 2) f2 += sgn * n * (n - 1) * pw[n - 2] / (n + 1);
+      if (n >= 2) {
+        const double last = sgn * n * (n - 1) * pw[n - 2] / (n + 1);
+        f2 += last;
+        if (std::fabs(last) < 1e-18) break;              // as in phi_fun()
+      }
       sgn = -sgn;
     }
   } else {
@@ -99,12 +146,12 @@ inline void psi_fun(double v, double& f, double& f1, double& f2) {
 
 // ---- one set of formulas for plain values (double) and for derivatives (D2) ----
 inline double val(double a) { return a; }
-inline double val(const D2& a) { return a.v; }
+template <int N> double val(const Dual2<N>& a) { return a.v; }
 inline double unary(double, double f, double, double) { return f; }
-inline D2 unary(const D2& a, double f, double f1, double f2) { return chain(a, f, f1, f2); }
+template <int N> Dual2<N> unary(const Dual2<N>& a, double f, double f1, double f2) { return chain(a, f, f1, f2); }
 template <class T> struct MakeVar;
 template <> struct MakeVar<double> { static double make(int, double x) { return x; } };
-template <> struct MakeVar<D2> { static D2 make(int i, double x) { return D2::variable(i, x); } };
+template <int N> struct MakeVar<Dual2<N>> { static Dual2<N> make(int i, double x) { return Dual2<N>::variable(i, x); } };
 
 template <class T> T t_exp(const T& a) { const double e = std::exp(val(a)); return unary(a, e, e, e); }
 template <class T> T t_log(const T& a) { const double x = val(a); return unary(a, std::log(x), 1.0 / x, -1.0 / (x * x)); }

@@ -19,7 +19,9 @@ adjusted_risk(
   reference = NULL,
   censoring = NULL,
   augment = TRUE,
-  threads = 2L
+  threads = 2L,
+  estimand = c("ATE", "ATT", "ATC", "overlap", "matching"),
+  focal = NULL
 )
 }
 \arguments{
@@ -55,9 +57,12 @@ Default: the treatment on all other terms of the outcome model (main effects); f
 model, the terms of the latency formula and of the formula of the cured fraction.}
 
 \item{trim}{truncation of the weights at the \code{trim} and \code{1 - trim} quantiles (for example
-0.01) when some weights are extreme; 0 (default) for none.}
+0.01) when some weights are extreme; 0 (default) for none. Without a treatment model (\code{method = "gformula"}) \code{trim} and
+\code{ps_formula} have no effect.
+Only for \code{estimand = "ATE"}, \code{"ATT"} and \code{"ATC"}: overlap and matching weights have no extreme values.}
 
-\item{B}{number of bootstrap samples; 0 for point estimates only.}
+\item{B}{number of bootstrap samples; 0: no bootstrap, with intervals from the influence function for the weighting
+methods and none for the g-formula.}
 
 \item{seed}{seed of the bootstrap: a whole number, or \code{NULL} (default) to take the seed
 from the random numbers of the session (so that \code{set.seed()} before the call governs the
@@ -88,20 +93,32 @@ hazards numerically for every subject and take almost all the time of the bootst
 depend on it. On a computer with more processors give more, for example \code{threads = 8}
 (\code{parallel::detectCores()} shows how many logical processors there are). With another outcome model the
 argument has no effect and a warning says so.}
+
+\item{estimand}{the target population, the subjects whose risks are compared: \code{"ATE"} (default) all subjects;
+\code{"ATT"} the subjects who received the treatment \code{focal}; \code{"ATC"} those with the \code{reference} value;
+\code{"overlap"} the subjects who could have received any of the treatments, weighted by how open the choice was
+(overlap weights); \code{"matching"} the subjects whom one-to-one matching on the propensity score would keep
+(matching weights). Every \code{method} takes every \code{estimand}.}
+
+\item{focal}{\code{estimand = "ATT"} only: the treatment value whose subjects are the target population. Default with two
+values: the one that is not the reference; required with more.}
 }
 \value{
 An S7 object of class \code{AdjustedRisk} with \code{x@risk} (method, level, time, risk, se, lower,
 upper), \code{x@contrast} (method, level, reference, time, difference, se, lower, upper, ratio,
 ratio_lower, ratio_upper, p), \code{x@curve} (the risks on a grid over follow-up) and \code{x@ps}
-(propensity score ranges, weights and balance for IPW).
+(propensity score ranges, weights and balance of the treatment model), \code{x@estimand} and \code{x@focal}.
 
 Methods:
 \tabular{ll}{
   \code{print(x)} \tab risks, contrasts and a reading \cr
   \code{summary(x)} \tab also the balance of every covariate \cr
+  \code{plot(x, which = "propensity")} \tab mirrored histograms of the propensity scores before (lines) and after weighting (filled); one panel per treatment value when there are more than two \cr
+  \code{plot(x, which = "balance")} \tab absolute standardised mean difference of every covariate before and after weighting; \code{reference = FALSE} omits the line at 0.1 \cr
+  \code{weights(x)} \tab the weight of every row of the data (\code{NA}: not used), without the case weights \cr
   \code{plot(x, method = NULL, interval = TRUE, reference = TRUE, legend = TRUE, col, lwd, title, subtitle, xlab, ylab, caption)} \tab adjusted risk curves with their bands (\code{interval = FALSE} omits them, \code{reference = FALSE} omits the dotted lines at the evaluation times); every text is the package text when not given, a string to replace it or \code{NULL} to remove it \cr
-  \code{as.data.frame(x, what)} \tab \code{"risk"}, \code{"contrast"}, \code{"curve"} or \code{"balance"} \cr
-  \code{report(x, file)} \tab a self-contained HTML report \cr
+  \code{as.data.frame(x, what)} \tab \code{"risk"}, \code{"contrast"}, \code{"curve"}, \code{"balance"} or \code{"weights"} (row, treatment, propensity scores and weight of every subject) \cr
+  \code{report(x)}, \code{report(x, file)} \tab a self-contained HTML report, shown only or kept in \code{file} \cr
   \code{\link{sx_references}(x)} \tab the references of the methods \cr
 }
 }
@@ -112,7 +129,9 @@ value, and the differences and ratios between treatments, at chosen times and as
 follow-up. Three methods are available and can be compared: standardisation of a fitted outcome
 model (the g-formula), inverse probability of treatment weighting, and the augmented estimator
 (AIPTW) that combines both and stays valid if one of the two models is wrong. Intervals come from
-a bootstrap in which the models are refitted (for AIPTW also from the influence function).
+a bootstrap in which the models are refitted, or, for the two weighting methods, from the influence function.
+The population can be all subjects, the treated, the controls, or the subjects for whom the choice of treatment was
+open (overlap and matching weights), which remains stable where some subjects could hardly receive one of the treatments.
 
 \strong{Use it when} the question is "how much would the risk change if everyone were treated
 rather than not", in an observational study or to turn the hazard ratios of a trial into absolute
@@ -165,13 +184,45 @@ survival jumps only at censoring times); when the memory needed exceeds
 no survival matrices. Delayed entry is not available with AIPTW: no augmented estimator for left-truncated
 data is derived in the literature cited here; \code{method = "gformula"} and \code{"ipw"} use the entry of the outcome model.
 }
+\subsection{Target population (estimand)}{
+The weights of the subjects are \eqn{h(z)/e_A(z)}, and the estimates refer to the population in which a subject with
+covariates \eqn{z} counts \eqn{h(z)} times (Li, Morgan and Zaslavsky 2018; Li and Li 2019, for more than two treatments):
+\tabular{lll}{
+  \code{estimand} \tab \eqn{h(z)} \tab weight with two values \cr
+  \code{"ATE"} \tab 1 \tab \eqn{1/e} and \eqn{1/(1-e)}, stabilised \cr
+  \code{"ATT"}, \code{"ATC"} \tab \eqn{e_f(z)} \tab 1 in the group \eqn{f}, \eqn{e_f/e_A} in the others \cr
+  \code{"overlap"} \tab \eqn{\{\sum_k 1/e_k(z)\}^{-1}} \tab the probability of the other treatment \cr
+  \code{"matching"} \tab \eqn{\min_k e_k(z)} \tab \eqn{\min(e, 1-e)/e_A} \cr
+}
+With two treatments, overlap weights from the logistic model balance the means of its covariates exactly and give the smallest variance
+among all \eqn{h} when the outcome varies equally in both groups (Li, Morgan and Zaslavsky 2018); matching weights are the weighting analogue of
+one-to-one matching (Li and Greene 2013; Yoshida et al. 2017, for more treatments). For survival curves see Cheng et al. (2022).
+The g-formula averages the predictions over the same population: over the subjects of the group, or with the weights
+\eqn{h(z_i)}, for which the treatment model is fitted too. The augmented estimator corrects that average by the weighted
+residuals (Mao, Li and Greene 2019; Zeng et al. 2023; for a treatment group Chernozhukov et al. 2018). It is consistent for \code{"ATT"} and
+\code{"ATC"} if the outcome model or the treatment model is right (with the censoring model). For \code{"overlap"} and \code{"matching"} the treatment model
+defines the population and must be right; the outcome model then only makes the estimate more precise.
+
+\code{weights(x)} gives the weights for other models, for example \code{cox(..., weights = weights(x))} with
+\code{cluster(id)} for robust standard errors: a marginal hazard ratio in the same population. SurvX does not match
+subjects. After matching with another package its weights and matched sets go into the model in the same way (see the examples; Ho et al. 2011).
+}
+\subsection{Standard errors without bootstrap}{
+With \code{B = 0} the standard errors of \code{"ipw"} are those of the influence function of the weighted Kaplan-Meier or
+Aalen-Johansen estimate, with the estimation of the treatment model, clusters, delayed entry and case weights taken into account: the exact
+infinitesimal jackknife. Without censoring they are the sandwich standard errors of Li, Morgan and Zaslavsky (2018) and Mao, Li and Greene (2019);
+for censored data with competing risks or entry, and with truncated weights (\code{trim}), they are an extension of them, validated by numerical derivatives, the bootstrap
+and simulation. For \code{"aiptw"} the models are treated as known with \code{estimand = "ATE"}; otherwise the estimation of the treatment
+model is included and the outcome and censoring models are treated as known. These standard errors need a right treatment
+model: use \code{B > 0} in doubt. The g-formula has intervals only from the bootstrap.
+}
 \subsection{Case weights}{
 The case weights of the outcome model (\code{weights} of \code{cox()}, \code{fg()} or \code{parsurv()}) weight every estimate: the
 standardisation average, the treatment model and the stabilised weights, the weighted Kaplan-Meier or
 Aalen-Johansen estimate of the IPW, the censoring model, and the AIPTW estimate with its standard error are those
 of the data in which each subject is repeated as many times as its weight (whole-number weights give identical
 numbers; checked against repeated rows and by a Monte Carlo with informative sampling). The
-standard errors of AIPTW are those of frequency weights, not a survey-design variance: use \code{B > 0} for
+standard errors without bootstrap are those of frequency weights, not a survey-design variance: use \code{B > 0} for
 sampling weights. With \code{trim > 0} the quantiles are those of the stabilised weights of the subjects.
 }
 \subsection{Contrasts and intervals}{
@@ -187,6 +238,9 @@ treatment value is missing or a model fails are skipped and counted.
 \describe{
   \item{Risk by treatment}{the risk that would have been observed by time \eqn{t} had everyone
     received that treatment, in a population with the covariate distribution of the data.}
+  \item{Target population}{with another \code{estimand} the risks are those of that population, not of all subjects. The
+    effect in the treated answers "what did the treatment do to those who received it", the effect in the controls "what would it do to those who
+    did not", and overlap weights "what does it do where the choice is open". They differ when the effect depends on the covariates.}
   \item{Risk difference}{in percentage points: the change in absolute risk from treating everyone
     with one value rather than the reference. Its inverse is a number needed to treat.}
   \item{Competing risks}{the contrast is a total effect on the cumulative incidence, which includes
@@ -207,10 +261,12 @@ difference of -6.7 percentage points (95\% bootstrap CI -10.9 to -2.5)."}
   \item{No unmeasured confounding}{every common cause of treatment and outcome is among the
     covariates. This cannot be checked from the data.}
   \item{Positivity}{every subject could have received every treatment: look at the range of the
-    propensity scores and the largest weights (\code{method = "ipw"} or \code{"both"}).}
+    propensity scores, \code{plot(x, which = "propensity")} and the largest weights (\code{method = "ipw"} or \code{"both"}). The
+    effect in one group needs only that its subjects could have received the other treatments; overlap and matching weights
+    turn to the subjects who could have received every treatment.}
   \item{Correct models}{the outcome model for the g-formula (check it with \code{\link{ph_test}},
     \code{\link{time_effects}} and \code{\link{model_scan}}), the treatment model for IPW
-    (balance after weighting).}
+    (balance after weighting: \code{plot(x, which = "balance")}).}
   \item{Baseline covariates}{one row per subject; the g-formula with covariates that change over
     follow-up needs methods not provided here.}
 }
@@ -224,6 +280,12 @@ difference of -6.7 percentage points (95\% bootstrap CI -10.9 to -2.5)."}
   \item{\code{the model call has no 'data' argument}}{fit the model with \code{data = } so that it
     can be refitted in bootstrap samples, or use \code{B = 0}.}
   \item{\code{the incidences of the causes together passed 1 for some subjects at late times of the plotted curve}}{the curve is computed on a grid up to the last event of the cause, and where very few subjects are at risk the predicted incidences of all causes can add up to more than 1 and are limited to 1. The warning is given once and states whether the requested \code{times} are touched (then those estimates are not reliable) or only the end of the curve; use earlier \code{times} or a model with fewer extreme covariate values.}
+  \item{\code{the covariates ... separate the treatment values completely}}{the treatment model gives every subject probability 1 of the
+    treatment received: no weights can balance the groups. Leave out the covariate that determines the treatment; if it is a
+    confounder, the effect cannot be estimated from these data.}
+  \item{\code{some propensity scores are near 0 or 1}}{a few subjects carry very large weights. \code{trim = 0.01} truncates them, which
+    introduces some bias; \code{estimand = "overlap"} avoids them by changing the population, which must then be named in the report.}
+  \item{\code{needs focal}}{with more than two treatment values name the treated group, for example \code{focal = "B"}.}
   \item{Long computing times}{the model is refitted \code{B} times; check with \code{B = 0} first.}
 }
 }
@@ -231,10 +293,11 @@ difference of -6.7 percentage points (95\% bootstrap CI -10.9 to -2.5)."}
 \section{Works with}{
 
 \describe{
-  \item{Generics}{\code{print}, \code{summary}, \code{as.data.frame}, \code{plot}, \code{report} (an HTML
+  \item{Generics}{\code{print}, \code{summary}, \code{as.data.frame}, \code{plot} (\code{col}, \code{lty}, \code{lwd}, \code{interval}, \code{reference}, \code{legend}, \code{which} and the texts), \code{weights}, \code{report} (an HTML
     report with the tables, figures, methods and references), \code{\link{sx_references}(x)}.}
   \item{Input}{the outcome model is a fit of \code{\link{cox}}, \code{\link{fg}}, \code{\link{csc}}, \code{\link{directcif}},
     \code{\link{parsurv}}, \code{\link{cure}} (also with \code{frailty()}) or the refitted model of \code{\link{time_effects}}.}
+  \item{Output used by}{\code{\link{cox}}, \code{\link{fg}} and \code{\link{parsurv}} through \code{weights = weights(x)}; rows that the model did not use have a missing weight and are left out there.}
   \item{Refused, with a message}{\code{coef}, \code{vcov}, \code{predict}, \code{residuals} and the prediction measures
     (\code{\link{assess}}): the result is a population-average risk under each treatment, not a model or a prediction for
     each subject; evaluate the outcome model itself.}
@@ -250,6 +313,15 @@ estimator against the weighted estimates of \pkg{survival} and the multinomial m
 \code{riskRegression::ate(estimator = "AIPTW")} to 3e-13 (one event type) and to 1.5e-11 for
 competing risks once its censoring survival and its standard error convention are given to the
 core (\code{validation/aiptw/}).
+
+For the five values of \code{estimand} and without censoring, estimates and standard errors with two treatments equal those of \pkg{PSweight} to 1.5e-12 and
+4e-11 in absolute value; with three they differ by up to 6e-5, because its multinomial model stops before convergence (the score of
+the fit is 3e-4 there and 1e-14 here). The weights equal those of \pkg{WeightIt} (relative difference 9e-8), weighted Kaplan-Meier
+estimates those of \pkg{survival} (2e-15) and \pkg{PSsurvival} (2e-6). The standard error of \code{PSsurvival::weightedKM} is that of Greenwood's formula with
+the weights as numbers of subjects and is up to 2.5 times too large or too small; the one given here agrees with the bootstrap. In a simulation of 320 data
+sets of 600 subjects with competing risks the 95\% intervals of the risk difference covered the true value in 92\% to 98\% of the
+data sets with a right treatment model, and in 87\% for the effect in the treated with a wrong one
+(\code{validation/aiptw/}).
 }
 
 \section{Editing the figure and drawing it yourself}{
@@ -274,6 +346,22 @@ fit <- cox(Event(time, status) ~ trt + age, data = d)
 ar <- adjusted_risk(fit, d, "trt", times = c(2, 5), method = "both", B = 0)
 ar
 plot(ar)
+
+## the patients for whom the choice of treatment was open: overlap weights
+ov <- adjusted_risk(fit, d, "trt", times = c(2, 5), method = "ipw", B = 0, estimand = "overlap")
+ov
+plot(ov, which = "propensity")
+plot(ov, which = "balance")
+
+## the marginal hazard ratio in the same population
+d$w <- weights(ov); d$id <- seq_len(n)
+cox(Event(time, status) ~ trt + cluster(id), data = d, weights = d$w)
+
+## matching by another package: its weights and matched sets go into the model
+if (requireNamespace("MatchIt", quietly = TRUE)) {
+  m <- MatchIt::match.data(MatchIt::matchit(trt ~ age, data = d, caliper = 0.1))
+  print(cox(Event(time, status) ~ trt + cluster(subclass), data = m, weights = m$weights))
+}
 
 \donttest{
 ## with bootstrap intervals
@@ -318,6 +406,29 @@ Biomed 129:63-70.
 Austin PC, Stuart EA (2015) Moving towards best practice when using inverse probability of
 treatment weighting (IPTW) using the propensity score to estimate causal treatment effects in
 observational studies. Stat Med 34:3661-3679.
+
+\emph{Target populations}
+
+Li F, Morgan KL, Zaslavsky AM (2018) Balancing covariates via propensity score weighting. J Am Stat Assoc 113:390-400.
+
+Li F, Li F (2019) Propensity score weighting for causal inference with multiple treatments. Ann Appl Stat 13:2389-2415.
+
+Li L, Greene T (2013) A weighting analogue to pair matching in propensity score analysis. Int J Biostat 9:215-234.
+
+Yoshida K, Hernandez-Diaz S, Solomon DH, et al. (2017) Matching weights to simultaneously compare three treatment groups:
+comparison to three-way matching. Epidemiology 28:387-395.
+
+Mao H, Li L, Greene T (2019) Propensity score weighting analysis and treatment effect discovery. Stat Methods Med Res 28:2439-2454.
+
+Cheng C, Li F, Thomas LE, Li F (2022) Addressing extreme propensity scores in estimating counterfactual survival functions via the
+overlap weights. Am J Epidemiol 191:1140-1151.
+
+Zeng S, Li F, Hu L, Li F (2023) Propensity score weighting analysis of survival outcomes using pseudo-observations. Stat Sin 33:2161-2184.
+
+Chernozhukov V, Chetverikov D, Demirer M, et al. (2018) Double/debiased machine learning for treatment and structural parameters.
+Econom J 21:C1-C68.
+
+Ho DE, Imai K, King G, Stuart EA (2011) MatchIt: nonparametric preprocessing for parametric causal inference. J Stat Softw 42(8):1-28.
 
 \emph{Bootstrap}
 

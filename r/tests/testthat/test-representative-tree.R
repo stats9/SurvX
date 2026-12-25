@@ -90,7 +90,7 @@ test_that("messages name the reason", {
   f <- rforest(Event(time, status) ~ x1 + x2, d, ntree = 4, seed = 1, rng = "core", nodesize = 8)
   one <- rforest(Event(time, status) ~ x1 + x2, d, ntree = 1, seed = 1, rng = "core")
   expect_error(representative_tree(one), "at least 2 trees")
-  expect_error(representative_tree(f, "zz"), "should be one of")
+  expect_error(representative_tree(f, "zz"), "must be one of")
   expect_error(representative_tree(f, cause = 2), "one event type")
   expect_error(representative_tree(f, "d2", times = -1), "non-negative")
   expect_error(representative_tree(f, matrix = NA), "matrix must be TRUE or FALSE")

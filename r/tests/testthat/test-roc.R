@@ -414,7 +414,7 @@ test_that("landmark = keeps the subjects at risk; validated AUC is that of asses
     expect_equal(r@validation$time, times)
     expect_equal(r@validation$auc_validated, v@validation$table$auc_validated[match(times, v@validation$table$time)], tolerance = 1e-12)
   }
-  expect_error(roc_curve(fit, data = d, validation = "cv"), "fit = function")
+  expect_error(roc_curve(d$x, d$time, d$status, data = d, validation = "cv", seed = 1), "fit = function")
   expect_error(roc_curve(fit, data = d, fit = f), "validation")
   expect_error(roc_curve(fit, data = d, fit = f, validation = "cv", controls = "event_free"), "default")
   expect_error(roc_curve(d$x, time = d$time, status = d$status, definition = "incident", landmark = 1), "cumulative")
@@ -686,4 +686,40 @@ test_that("predictive values of the weighting estimator lie in [0, 1] and follow
   ok <- !is.na(cv$ppv) & !is.na(cv$npv)
   expect_equal(cv$ppv[ok], (cv$sensitivity * p / (cv$sensitivity * p + (1 - cv$specificity) * (1 - p)))[ok], tolerance = 1e-6)
   expect_equal(cv$npv[ok], (cv$specificity * (1 - p) / ((1 - cv$sensitivity) * p + cv$specificity * (1 - p)))[ok], tolerance = 1e-6)
+})
+
+test_that("landmark with models of the whole follow-up, delayed entry and missing covariates agree with assess()", {
+  set.seed(11); n <- 300
+  d <- data.frame(x = rnorm(n), z = rnorm(n))
+  a <- rexp(n, 0.2 * exp(0.7 * d$x)); b <- rexp(n, 0.15 * exp(0.6 * d$z)); e <- runif(n, 0, 9)
+  d$time <- pmin(a, b, e); d$status <- ifelse(e <= pmin(a, b), 0L, ifelse(a < b, 1L, 2L))
+  fits <- list(csc = csc(Event(time, status) ~ x + z, d), fg = fg(Event(time, status) ~ x + z, d))
+  r <- roc_curve(fits, data = d, landmark = 1, times = c(1, 2))
+  s <- assess(fits, data = d, landmark = 1, times = c(1, 2), measures = "auc")
+  expect_equal(r@auc$auc, s@table$auc, tolerance = 1e-12)
+  expect_equal(r@auc$se, s@table$auc_se, tolerance = 1e-10)
+  expect_match(r@notes, "made coherent", all = FALSE)
+  expect_equal(roc_curve(fits, "time", "status", d, landmark = 1, times = c(1, 2))@auc, r@auc)
+  expect_error(roc_curve(fits, "time", data = d, landmark = 1), "give time and status")
+  expect_warning(q <- roc_curve(fits["csc"], data = d, landmark = 1, times = c(1, 50)), "UNRELIABLE")
+  expect_match(q@notes, "landmark 1:", all = FALSE)
+  d$start <- d$time * 0.3
+  late <- cox(Event(time, status > 0, start) ~ x, d)
+  expect_error(roc_curve(late, data = d), "delayed entry")
+  expect_equal(roc_curve(late, data = d, landmark = 1, times = 1)@n, sum(d$time > 1 & d$start <= 1))
+  d$z[1:4] <- NA
+  expect_match(roc_curve(cox(Event(time, status > 0) ~ x + z, d), data = d, times = 2)@notes, "4 subjects with a missing value", all = FALSE)
+  expect_error(confint(r, "nobody"), "there is no row 'nobody'")
+  expect_warning(roc_compare(roc_curve("x", "time", "status", d, times = 2), roc_curve(d$x^2, d$time, d$status, times = 2)), "same number of subjects")
+  expect_match(roc_curve("x", "time", as.integer(d$status > 0), d, definition = "incident", tau = 1e-9)@notes, "no concordance index", all = FALSE)
+})
+
+test_that("validation without fit refits the models from their calls, as assess()", {
+  set.seed(5); n <- 200
+  d <- data.frame(x = rnorm(n), z = rnorm(n)); d$time <- rexp(n, exp(0.6 * d$x)); d$status <- rbinom(n, 1, 0.8)
+  f <- cox(Event(time, status) ~ x + z, data = d)
+  a <- suppressWarnings(assess(list(cox = f), data = d, times = c(0.5, 1), validation = "cv", folds = 5, seed = 3, rng = "core"))
+  r <- suppressWarnings(roc_curve(list(cox = f), data = d, times = c(0.5, 1), validation = "cv", folds = 5, seed = 3, rng = "core"))
+  expect_equal(as.data.frame(r, what = "validation")$auc_validated, as.data.frame(a, what = "validation")$auc_validated, tolerance = 1e-12)
+  expect_error(roc_curve("x", time = "time", status = "status", data = d, times = 1, validation = "cv", seed = 1), "needs fit = function")
 })

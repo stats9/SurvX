@@ -1,8 +1,287 @@
 # survx (Python) NEWS
 
 Project rules: a change of numerical results needs an explicit "numerical change" line here and in `r/NEWS.md`.
-The Python package is a complete port of the R package (ADR-009) and is paused until plan step R9; entries below record what
+The Python package is a complete port of the R package (ADR-009); entries below record what
 changed in the shared core and in the Python formula layer, and what the port must still follow from R.
+
+## Guides in the package (2026-12-26)
+
+* `guide()` lists the 19 guides, opens one in the browser, or copies it with its data into a folder as a Jupyter notebook. The notebooks, with their results, are part of the installed package (the
+  counterpart of the vignettes of R); `docs/build_notebooks.py` makes them from `docs/guides/*.qmd`.
+* `help(survx)` describes the package: a first analysis and a table from questions to functions.
+* README: installation, quick start, guides, all functions, and comparison tables with other Python packages (`validation/python_oracles/features.py`, `validation/readme_tables.py`).
+
+## Speed of large data, temporary reports (2026-12-25)
+
+* **Numerical change** `ph_test()` with covariates that are nearly the same (two columns that differ by less than about 1e-3 of their size): the global test and the tests of terms with several columns lost digits, down to a wrong
+  value (difference 1e-6: 3.49 instead of 4.06 for a Fine-Gray model, 22% wrong for a Cox model). They are now computed in orthogonal covariates with the same span and are right to about 1e-9. Other data: nothing changes.
+* `parsurv()`: a fit whose data hold no information (for example interval-censored times whose intervals are all very wide) is marked as not reliable; before, the log-normal model could end as converged with
+  standard errors above 1e5. The estimates are the same.
+* Documentation in `docs/`: 19 executable guides (the vignettes of the R package for Python; new are the correspondence with lifelines, scikit-survival and R, survival models in scikit-learn pipelines, and the
+  validation against other Python packages) and a reference page for every public name, built with Quarto; `tests/test_guides.py` runs all cells of the guides.
+* Figures in notebooks: saved with `bbox_inches="tight"`, the default of Jupyter, a figure lost its title and caption and the legend moved over the axis title. Corrected.
+* `roc_curve(definition="incident", estimator="local")` takes much less time for large data (8000 subjects: 7 s instead of 6 minutes); the results are the same up to the accuracy of the iteration.
+* `assess()`: when the predictions of a model have the wrong shape, the message says that `predict=` takes the function that computes them.
+* `aj(test="ks")` names the printed column `95% band of the difference` (before: `95% band`) and explains it in one line. The numbers are the same.
+* `report(x)` without `file` writes the report to a temporary file and tells its name; an interactive session shows it at once (R: viewer or browser; Python: browser), and it is deleted when the session
+  ends. A report is kept only where `file` names a place; before, a call without `file` stopped.
+* `calibration(smoother="none")`: groups, observed/expected and their intervals without the smooth curve, for large data (50000 subjects: about 3 ms instead of 90 ms); ICI, E50 and E90 are missing.
+* Faster, with the same results up to rounding: `assess()` with competing risks (time order and null risk computed once), `adjusted_risk(method="ipw")` (one sort for the weighted estimate; the standard errors without clusters no longer depend on the number of times), the curves of the
+  pairs of `roc_multiclass()`, `calibration()`, and the ordering of large data in all functions.
+* `km()` takes less than half of the time for large data (200000 subjects: 18 ms instead of 50 ms); the estimates are the same, the limits up to rounding (4e-16).
+* `aj()` takes less than half of the time for large data (200000 subjects: 33 ms instead of 75 ms); the estimates are the same, the limits up to rounding (6e-15).
+* `assess()`, `compare_models()` and `term_value()` no longer warn of predictions in the wrong direction when a model predicts the same for everybody (AUC 0.5 up to rounding).
+* **Numerical change** `time_effects()` of an `fg()` fit, and `fg()` with `frailty()` together with `strata()`, `offset()`, `weights` or `censoring_strata`, when times are tied and there is no delayed entry: the
+  weights of the subjects with a competing event are now those of Fine and Gray (1999), as in `fg()` itself and in `cmprsk::crr()`; before, the form for delayed entry was used, which differs when times are tied. In the
+  MGUS data (times in months) the coefficients change by up to 4e-4 and the chi-square of the screening from 21.14 to 21.16, the value of `ph_test()`. Without ties, and with delayed entry, nothing changes.
+* **Numerical change** `turnbull()`: subjects with equal intervals are counted once with their number, which makes the fit and above all the bootstrap much faster (50000 subjects with ties, `B=200`: about 0.2 s
+  instead of more than a minute). The iterations add in another order and may stop one or two steps earlier or later; estimates change by less than 1e-8, the tolerance of the convergence criterion.
+
+## Invalid input (2026-12-25)
+
+* Invalid input (every argument of about 150 calls replaced by 27 values without a meaning, `validation/suite/invalid_inputs.R` and `.py`, the same cases in both languages): values that were accepted are refused, and the
+  messages name the argument and what is allowed.
+* Accepted before and refused now: `cindex(times=0)`; `csc(scale="zzz")` with Cox baselines; `decision_curve()` of models with only one of `time` and `status`; `directcif(constraint=True)` without joint
+  estimation; empty `knots` and `cuts`; a `score` of the wrong length in `assess()` when no measure asked for reads it; `fg(max_iter=0)`; `model_guide(cause=0)`; `mark_times` of True and False.
+* Messages: a wrong choice is refused as `ties must be one of "efron", "breslow"`; a name that is no column as `time = 'zzz' is not a column of data`; limits of whole numbers (`threads` 1024,
+  `df` 10000, `n` 1e8, others 2147483647) are stated instead of an overflow, a lack of memory or a crash; the messages of the group-sequential and adaptive designs, of `gray_test()`, `logrank_test()`,
+  `area_test()`, `rmtl_test()` and `report()` name the argument.
+
+## report() of assess(), compare_models() and model_guide() (2026-12-25)
+
+* `report()` takes the results of `assess()`, `compare_models()` and `model_guide()`: one HTML file with the summary, every figure that the result has, the tables, the methods in words, the
+  settings, the call and the references.
+* `methods_used()` of `compare_models()` records a model as its call (`sx_model('csc', baseline='weibull')`), not only its name.
+* `model_call` of `assess()`, `compare_models()` and `model_guide()` holds every argument that differs from its default; it left out most of them.
+
+## Readable output of model_scan() and model_guide() (2026-12-25)
+
+* `model_scan()` prints a ranking that explains itself: the rows are in the order of the score (a model with a worse score could stand above a better one), `near best` marks the models within one standard error, IPA is in
+  percent as in `assess()`, models near the best that predict no better than no covariates are named, the columns are explained, the reason is given for every model that could not be fitted, and `goal="effect"` prints the
+  effects. With a horizon or a time after the last observed time the reading says NOT RELIABLE and names no best model. The numbers of `to_frame()` are the same.
+* `model_guide()` starts with the answer in short. Where proportional hazards are not supported for a covariate, the calls to run take it into account (`tt()`, `strata()`, `anc=`); before, the call was the model whose
+  assumption had just been rejected. Corrected: interval-censored times with a left limit of 0 stopped with a message about `times`; `parsurv()` is the recommended regression model for interval-censored times; `cure()` was
+  both an alternative and "not for this question" with a plateau; `cox()`, `csc()`, `fg()` and `rforest()` were recommended for a formula without covariates, which they refuse; the survival of the families was missing there.
+* `assess()` with the data of a model takes about half the time for large data (choice of the columns for the test of the censoring).
+
+## A binary outcome in assess() (2026-12-25)
+
+* `assess(p, outcome=y)`: predicted probabilities of a binary outcome are evaluated without times and without censoring, as in R: Brier score and IPA, AUC with the variance and tests of DeLong, calibration (logistic
+  models: smooth curve, ICI, slope and calibration in the large), decision curve, ROC curve and the values at cutoffs, with weights, clusters, bootstrap band and validation by refitting. Sources: vectors, classifiers with
+  `predict_proba()`, logistic and binomial models of statsmodels, and any class with `predict=`.
+* **Numerical change** (shared core) decision curves and the values at cutoffs: a predicted risk that equals a threshold up to rounding is at the threshold (`decision_curve()`, `assess()`, `compare_models()`,
+  `roc_curve(cutoff=)`); risks rounded to two decimals were left out at 0.35, 0.41 and 0.47, which the default grid holds with a rounding error; predictions with all their digits do not change.
+* `assess()`: the test whether censoring depends on the columns of `data` was left out without a word when two columns were collinear; it now uses the linearly independent ones.
+
+## Evaluators on every model and on models of other packages (2026-12-25)
+
+* `assess()` takes any object with a method `predict(newdata, times, cause)` that gives the risk, as `compare_models()` did, and `AalenAdditiveFitter` of lifelines, whose curves have their own times.
+* `assess()` and `compare_models()` name three mistakes that gave wrong numbers without a word: survival probabilities given as risks, a status coded 1 = censored and 2 = event, and a model of one type of event on an
+  outcome with competing events.
+* `pseudo_glm(type="survival")`: with competing events it is refused where the risk of a cause is evaluated (its complement is the risk of any event); with one type of event `cindex()`, `decision_curve()` and
+  `compare_models()` accept it as `assess()` does.
+* `assess()` with `time` and `status` leaves out subjects with missing covariates; numbers written as text are refused; a transposed matrix and a model function with one argument are named.
+
+## Review of the computational core (2026-12-25)
+
+* **numerical change** shared with R, as in `r/NEWS.md` 1.0.1: standard errors of `fg(censoring=)` with one dominating subject or a stratum without events; rows of weight 0 in `cox()`, `ph_test()`, `assess()` and
+  `roc_curve()`; standard errors of the predictions of `parsurv()`, `cure()` and parametric `csc()` for covariates far from 0; weights at risk at the last times; small tail probabilities of the study design functions
+  and the exact bound of `adaptive_inference()` with Fisher's test; cuts of forests between neighbouring numbers.
+* **numerical change** shared with R, second pass of the review: `cox()` with a dominating late entrant; the median of `km()` and `turnbull()` when the curve reaches exactly 0.5; `logrank_test()` and `gray_test()` with a
+  group without information; frailty with weights that are not whole numbers; the area of `roc_reg()` with the logistic link; case weights with a small sum in `parsurv()`, `adjusted_risk()` and `assess()`.
+* Faster: gamma frailty with many events per cluster (6.1 s to 0.13 s for 16000 subjects in 50 clusters), robust standard errors of large data.
+* `adjusted_risk(method="ipw")` with delayed entry stopped with an error of ctypes.
+* Faster: predictions of parametric `csc()` models with proportional hazards for many subjects, `roc_curve(estimator="local")`.
+* `fg(censoring=)` names the censoring (or entry) model when it cannot be estimated.
+* The print of a diverging estimate begins with a note; errors in parallel computations are reported as exceptions.
+
+## Target populations of `adjusted_risk()` (2026-12-24)
+
+* New, as in R: `adjusted_risk(estimand=)` with "ATE", "ATT" (`focal`), "ATC", "overlap" and "matching" for the three estimators; the method `weights()` and `to_frame("weights")`; the figures `plot(which="propensity")` and
+  `plot(which="balance")`.
+* **numerical change** shared with R: `method="ipw"` with `B=0` has intervals from the influence function, and the standard errors of `method="aiptw"` with `B=0` take the clusters of the outcome model into account, as
+  in `r/NEWS.md` 1.0.1.
+
+## Port, stage P8 (2026-12-24)
+
+* New: `sim_surv()` as in R: survival and competing-risks data with a known truth, with the covariates `sim_normal()`, `sim_binary()`, `sim_uniform()`, `sim_categorical()` and `sim_fixed()`, the censoring
+  mechanisms `cens_exponential()`, `cens_weibull()`, `cens_uniform()`, `cens_administrative()`, `cens_dependent()` and `cens_informative()`, trial layouts by `sim_trial()` and `sim_look()`, and `sim_describe()`,
+  which writes the algorithm of a result. The data for a whole-number `rng` are those of R with `rng = "core"`, and every function takes the result as `data`.
+* New: `sim_study()` and `expand_scenarios()` as in R: performance of methods over simulated data sets with Monte Carlo errors and four figures; the replicates are kept in a JSON file and can run in several processes.
+* New: the method `simulate()` of `cox()`, `parsurv()`, `cure()`, `csc()` and `directcif()` models.
+* **numerical change** shared with R: quantiles of the normal distribution by algorithm AS 241 (last digits), times of piecewise exponential baselines solved exactly (about 1e-14), and the first of equally good
+  cut points in forests, as in `r/NEWS.md` 1.0.1.
+* With this stage every function of the R package has its counterpart.
+
+## Port, stage P7 (2026-12-24)
+
+* New: `sample_size_surv()` and `power_surv()` as in R: numbers of events and subjects and the power for the log-rank test, the Cox model, competing risks and restricted means, by formulas, the model of Lakatos
+  and simulation, with the figure of the power.
+* New: `gs_design()`, `cond_power()`, `curtail_bounds()`, `gs_monitor()`, `gs_rci()`, `gs_derived()` and `monitor_plot()` as in R: group-sequential designs, their monitoring and intervals, with their figures.
+* New: `adaptive_design()`, `cond_error()`, `adaptive_crp()`, `adaptive_analysis()`, `cp_futility()`, `adaptive_inference()`, `adaptive_logrank()` and `adaptive_plot()` as in R: adaptive designs with
+  combination tests, the re-assessment of the second stage and the final inference.
+* **numerical change** shared with R: arguments that are not given to `power_surv(design=)` and `sample_size_surv(design=)` are those of the design, and the limits of the stage-wise inference are found by
+  a faster search (differences below 3e-10), as in `r/NEWS.md` 1.0.1.
+
+## Port, stage P6 (2026-12-24)
+
+* New: `rforest()` as in R: random forests for survival, competing risks, regression, classes, ordered classes, several responses, pseudo-values and without a response, with `importance()`, `min_depth()`,
+  `partial_dependence()`, `proximity()` and fourteen figures. The forests are those of R with `rng = "core"` and the same seed.
+* New: `forest_tree()` and `representative_tree()` as in R: one tree as a table and a figure, and the tree closest to all others by five distances.
+* New: `causal_forest()` and `average_effect()` as in R: effects of a treatment that differ between subjects, for numbers, 0/1 responses and censored times, with five figures.
+* **numerical change** shared with R: the refits of `importance()` keep the weights of the causes, and a row without an out-of-bag effect in a causal forest has a missing standard error, as in
+  `r/NEWS.md` 1.0.1.
+* `sx_model()`, `compare_models()`, `model_scan()`, `assess()`, `cindex()`, `roc_curve()`, `adjusted_risk()`, `cif_coherent()`, `predictive_bound()` and `model_guide()` take forests, as in R.
+* **numerical change** shared with R: the size of the bootstrap sample of `rforest()`, the threshold of `min_depth()`, the cut points of `splitmethod="extratrees"`, the independence of the unit of the data, as in `r/NEWS.md` 1.0.1.
+* `survx.sklearn.ForestSurvival`: random survival and competing-risks forests as a scikit-learn estimator, with `feature_importances_`.
+
+## Port, stage P5 (2026-12-24)
+
+* New: `model_guide()` as in R: for a stated aim and estimand, the route with its reasons, every model of the package with the call to run, the comparison of parametric families, the tests of
+  proportional hazards and five figures. `rforest()` and `causal_forest()` are listed as not available until they are ported.
+* **numerical change** shared with R: the changes of `model_guide()` listed in `r/NEWS.md` 1.0.1.
+* New: `term_value()` as in R: the value of every term of a fitted model (likelihood-ratio test, AIC and BIC, cross-validated prediction, change of the coefficients, bootstrap), for one model or
+  several, with a figure.
+* **numerical change** shared with R: `update()` of a model fitted with a dot in its formula keeps the covariates of the dot, and the changes of `term_value()` listed in `r/NEWS.md` 1.0.1.
+* New: `separable_effects()` as in R: separable direct and indirect effects of a treatment with competing events by the parametric g-formula and two weighted estimators, for baseline and time-varying
+  covariates, with a sensitivity function, bootstrap intervals, a figure and `report()`.
+* **numerical change** shared with R: `separable_effects()` refuses `offset()` in every formula and an arm without an event of interest for `method="ipw_y"`, and takes times equal to an end point up to
+  rounding as that end point, as in `r/NEWS.md` 1.0.1.
+* New: `adjusted_risk()` as in R: absolute risks and cumulative incidences under each value of a treatment, their differences and ratios, by standardisation, inverse probability weighting and the
+  augmented estimator, for every model of the package, with bootstrap intervals, weights and balance, a figure and `report()`.
+* **numerical change** shared with R: the treatment model does not depend on the units of the covariates any more, and `cindex()` of an `fg()` model with `frailty()` keeps the competing events, as in
+  `r/NEWS.md` 1.0.1.
+* Corrected: data frames of polars were refused by every function (they have no `keys()`). They now give the result of the same pandas data frame, and the categories of a polars `Enum` are the levels of
+  the variable in their order.
+* New: `time_effects()` as in R: which effects of a Cox, cause-specific Cox or Fine-Gray model change with time, in which form, and the model with these forms, with predictions, figures, a bootstrap of the
+  whole procedure and `report()`.
+* **numerical change** shared with R: `ph_test()` with delayed entry and `transform="km"` warns when the Kaplan-Meier estimate falls to 0 early, and gives a missing value in place of rounding errors, as in
+  `r/NEWS.md` 1.0.1.
+
+## Port, stage P4 (2026-12-24)
+
+* New module `survx.sklearn` for scikit-learn (1.6 or later, optional: `pip install "survx[sklearn]"`): `CoxSurvival`, `ParametricSurvival`, `FineGraySurvival`, `PenalizedFineGray`,
+  `CauseSpecificSurvival` and `DirectCIFSurvival` for pipelines, cross-validation and grid search, with the parameters and defaults of the functions; `make_outcome()`, `cumulative_incidence()`
+  and scorers for concordance, Brier score, integrated Brier score and AUC. It computes nothing of its own and has no counterpart in R.
+* New: `predictive_bound()` as in R: lower predictive bounds of the time of an event of a cause, calibrated on data that were not used for the fit, with its figure.
+* **numerical change** shared with R: `predictive_bound()` with a formula with a dot, and at a level where the estimating function is 0 up to rounding, as in `r/NEWS.md` 1.0.1.
+* Formulas know `as.integer()`.
+* Corrected: `assess()`, `cindex(newdata=)` and other functions that evaluate a model on data stopped for a column whose name needs backticks, such as `body mass`; a covariate named `x-y` was
+  taken for `x` and `y` when the rows with missing values were looked for.
+* New: `roc_curve()` as in R: ROC curves, AUC and thresholds of markers, risks and models for survival, competing risks and binary outcomes (cumulative, incident and static definitions, seven
+  estimators, partial areas, smoothed curves, bands, bootstrap, validation by refitting, two figures); `roc_compare()`, `roc_multiclass()`, `roc_reg()` (ROC curves with covariates) and `roc_power()`.
+* **numerical change** of the shared core: `roc_power(index="sensitivity")`, ties of a cut-off criterion that differ by rounding, and `roc_curve(landmark=)` with competing events, as in `r/NEWS.md`
+  1.0.1. Covariates with large values are no longer refused by `roc_reg()`.
+* New: `compare_models()` and `sx_model()` as in R: cross-validated comparison of any models of the package, or of models of the user and of other packages given as functions, with paired
+  tests, likelihood-ratio tests of nested models, clusters, delayed entry with a landmark, and a figure. `model_scan()`: every suitable model fitted and ranked in one call, with four figures
+  and an HTML report by `report()`. The random forest of R is not available in Python yet and is refused by name.
+* **numerical change** of the shared core: the paired difference of two models with the same predictions is 0 and has no p-value, as in `r/NEWS.md` 1.0.1.
+* New: `assess()` as in R: one call evaluates models or risks by the Brier score, AUC, calibration, ROC curve, net benefit, concordance, D and values at cutoffs, with comparisons, weights, clusters,
+  censoring models, landmark times and validation by refitting, and six figures. Models of lifelines and scikit-survival are asked for their risks directly.
+* New: `landmark()` as in R: landmark Aalen-Johansen estimates and the three landmark supermodels, with covariates measured over time.
+* **numerical change** of the shared core: `fg()`, `fg_path()` and `ph_test()` with delayed entry without expanded data, much faster and exact also with very large risks, as in `r/NEWS.md` 1.0.1.
+* **numerical change** of the shared core: R2_D of `measures="d"` was too large (a factor pi/8 was missing), as in `r/NEWS.md` 1.0.1.
+* **numerical change** of the shared core: the ends of a weighted ROC curve are exact, as in `r/NEWS.md` 1.0.1.
+* New: `cindex()` and `decision_curve()` as in R: the concordance index of Harrell and Uno, also with competing risks, with standard error, weights and clusters; net benefit of one or
+  several models or risks, with its figure. Both take a score or risks as numbers, or any fitted model that predicts risks.
+* New: `risk_input()`, predicted risks of any other package with their table and histograms, and `assess_register()`, `assess_registered()`, `assess_unregister()`, the register of prediction
+  functions of `assess()`, which follows.
+* `brier_score()`, `auc_t()` and `calibration()` refuse a `cause` that is no whole number, as in R.
+* Shared core: the net benefit is computed 5 to 8 times faster and the concordance index about a third faster, with the same values; without a comparable pair the influences of `cindex()` are missing.
+
+## Port, stage P3 (2026-12-23)
+
+* New: `ph_test()`, `link_test()` and `cum_resid_test()` as in R, with their figures: tests of proportional hazards (Cox, cause-specific, Fine-Gray), of the link of `directcif()`, and of
+  its effects, functional form and link by cumulative residuals.
+* **numerical change** of the shared core: `cum_resid_test(type="time")` uses the efficient score and no longer depends on the origin of a covariate; the simulation is 2 to 11 times faster
+  with other draws for small grids; `ph_test()`, `link_test()` and `cum_resid_test()` with covariates far from 0, as in `r/NEWS.md` 1.0.1.
+* New: `pseudo_glm()`, `cif_coherent()` and `fg_path()` as in R, with their classes, methods and figures: regression on pseudo-observations; cumulative incidences of models fitted one cause
+  at a time made coherent, with intervals; penalised Fine-Gray regression (LASSO, ridge, elastic net, SCAD, MCP) with cross-validation and BIC.
+* **numerical change** of the shared core: `pseudo_glm()` with covariates far from 0 or on extreme scales, and pseudo-observations in linear time, as in `r/NEWS.md` 1.0.1.
+* `pseudo_glm()` of the shared core takes Newton steps near the solution, so that few events or an extreme covariate value no longer stop the fit at `max_iter`.
+* **numerical change** of the shared core: `fg_path()` is 7 to 10 times faster without delayed entry and censoring model, and SCAD and MCP converge in more cases, as in `r/NEWS.md` 1.0.1.
+* Formulas with hundreds of terms are read in linear time (200 terms: 13 ms instead of 63 ms); a formula with more terms than can be written out is refused with a message that
+  names `response ~ .` (before: `RecursionError`).
+* `pseudo_glm()` and `cifreg_binom()` without covariates print where the estimates are found.
+* New: `cifreg_binom()` as in R: direct binomial regression of the cumulative incidence at one time, with both links, censoring models, groups, weights, offsets and clusters, every
+  method, and the forest plot of the effects.
+* **numerical change** of the shared core: `cifreg_binom()` with covariates far from 0 or nearly collinear, and about 40% less time for large data, as in `r/NEWS.md` 1.0.1.
+* New: `cif_plot()` as in R: the curves of `cif_data()` as a figure, one model or several, in panels, in one panel or stacked, with the Aalen-Johansen estimate, the numbers at risk and the
+  band of `aj()`. Without `rng` a figure with a Fine-Gray or cause-specific Cox model has no intervals.
+* Figures: the values written at `mark_times` are computed at these times (they were read from the grid of the drawn curve, an error of up to about 0.005 for parametric models).
+* Figures: a stacked figure tells from what time the incidences add up to more than 1, and names the rest "No event of these causes" when only some are drawn; names of causes must
+  differ; long titles and notes stay on the page at every resolution.
+* New: `cif_data()` as in R, for `fg()`, `csc()`, `directcif()` and `aj()`, one model or several: curves at covariate values, averaged and unadjusted, with bootstrap or analytic limits.
+* **numerical change** of the shared core: predictions, curves and residuals of `cox()`, `csc()` and `fg()` do not depend on the origin of a covariate, covariates of the censoring
+  models may lie far from 0, and a row far outside the data has the limit of its incidence, as in `r/NEWS.md` 1.0.1. The curves of `csc()` for many rows are about 6 times faster.
+* The figures refuse `newdata` with a missing covariate, as `cif_data()` does; `predict()` returns a missing value for such a row.
+* New: `hazard_np()` as in R, with `summary()`, `to_frame()` and `plot()`; the choice of the bandwidth is linear in the number of events (shared core, see `r/NEWS.md` 1.0.1).
+* New: `directcif()` as in R: the joint, weighted and constrained estimators with all baselines, links, options and methods, and the figure of the cumulative incidences.
+* A missing covariate in `newdata` gives a missing prediction of `directcif()`; `newdata` without rows is refused by every model.
+* **numerical change** of the shared core: `directcif()` with covariates far from 0 or nearly collinear, and the unit of time of its constrained estimator, as in `r/NEWS.md` 1.0.1;
+  the fits are 1.5 to 3.5 times faster with the same results.
+* `update()` of a copied or stored `fg()` fit keeps the default rule for the variance.
+* New: `cure()` as in R: mixture and non-mixture cure models with all latency distributions, delayed entry, case weights, clusters, every method and the figure.
+* **numerical change** of the shared core: hazards at time 0 and at infinity are limits (`cure()`, generalised gamma of `parsurv()`); `cure()` with covariates far from 0 or
+  nearly collinear and with a Gompertz latency in any unit of time, as in `r/NEWS.md` 1.0.1. The fits of `cure()` are 2 to 7 times faster with the same maxima.
+* Generalised gamma fits of `parsurv()`, `csc()` and `cure()` are 3 to 10 times faster from about 500 subjects on, with the same estimates; as in `r/NEWS.md` 1.0.1.
+* `weights` longer than the data are refused by `parsurv()`, `cure()` and `directcif()`.
+* New: `dist_plot()` as in R: four panels for choosing a distribution (formula), and the Cox-Snell residual plot of `cox()`, `parsurv()` and `csc()`.
+* Residuals of `cox()` and `csc()` are about twice as fast for large data, with the same results.
+* New: `hazard_plot()` as in R for the fits of `parsurv()` and of `csc()` with a parametric baseline, one or several.
+
+## Stability of the fits (2026-12-23)
+
+* **numerical change:** `Event(timefix=True)` compares two times with each other and not with the mean time, as in `r/NEWS.md` 1.0.1: the result does not depend on the unit of time.
+* Every argument of every function and method refuses values without a meaning with an error of the package that names the argument
+  (`python/tests/test_arguments.py`). New: the range of `level` and `cause` in the methods of a fit, `labels`, `cause_names`, `conf_int`, `init`, `newdata` (type, infinite values).
+* **numerical change:** the corrections of the shared core listed in `r/NEWS.md` 1.0.1: nearly collinear covariates, covariates far from 0, the unit of time of the Gompertz
+  model, wide intervals of interval-censored times, and the report of a diverging shape parameter. Numbers of 1e7 or more are printed in scientific notation.
+* `validation/python_oracles/stability.py` compares SurvX with the published Python packages on hard data.
+
+## Port, stage P0 (2026-12-23)
+
+* **numerical change:** the default standard error of `brier_score(se = True)` and `auc_t(se = True)` is that of R 1.0.1, `se_type = "estimated"` (the
+  estimated censoring distribution is accounted for); the former values are those of `se_type = "conservative"`.
+* `brier_score()` and `auc_t()` gain `weights`, `cluster` and `se_type`; `calibration()` gains `weights`, `cluster`, `band` with `rng`, `smoother` and `bandwidth`.
+* New: `methods_used()`, `estimates()` (for the regression models to come), `sx_references()` as in R, with its printed form (`short` is removed), and `show_versions()`.
+* Every public function checks its arguments as R does and names the argument in the message; choices may be abbreviated.
+* The results of tests print as a short report (R class `SurvXTest`); a generic without a meaning for an object stops with what to use instead.
+* The formula layer follows R 1.0.1: `frailty()` with `strata()`, and the messages for new data with missing variables, new levels or other types.
+* A shared layer for figures (matplotlib, optional); the figures come with the models.
+* The interface is compared with R by `tests/test_contract.py`; results, prints and messages by golden files of R 1.0.1.
+
+## Port, stage P1 (started 2026-12-23)
+
+* New: `km()` and `aj()` as in R, with `summary()`, `predict()`, `to_frame()` and `plot()`; `area_test()`, `pepe_mori_test()` and
+  `fixed_time_test()`; `rmtl()` and `rmtl_test()`; `turnbull()` for interval-censored times. Random numbers need `rng`;
+  a number up to 2**31 - 1 gives the draws of R with `rng = "core"`.
+* The figures draw every curve up to the last observed time of its group, mark the censored times and give the numbers at risk below the panels;
+  the intervals of the figure of `aj()` have the level of the fit.
+* The figure of `rmtl()` sets the groups side by side at every horizon, so that their intervals can be told apart. `vcov()` returns a `NamedMatrix`.
+* Warnings point at the line of the user.
+* `style={"font.size": ...}` of a figure scales all its texts.
+
+## Port, stage P2 (started 2026-12-23)
+
+* New: `cox()` as in R, with strata, delayed entry, case weights, clusters (robust variance), `offset()`, time-varying coefficients `tt()` and a shared gamma
+  `frailty()`, and `tt_effect()`. The fits have `summary()`, `coef()`, `vcov()`, `confint()`, `logLik()`, `AIC()`, `BIC()`, `predict()`, `residuals()`, `anova()`,
+  `update()`, `model_matrix()`, `to_frame()` and `plot()`. The variance matrix as an attribute is `vcov_matrix`, since `vcov()` is the method.
+* New: `fg()` as in R, with strata, delayed entry (`entry_weights`), case weights, clusters, `offset()`, censoring groups, Cox models for the censoring and entry times,
+  the four kinds of variance (the bootstrap needs `rng`) and a shared gamma `frailty()`, in every combination. `predict(se=True)` gives analytic standard errors of the incidence, and
+  `plot()` draws the predicted incidence with pointwise intervals.
+* `simulate()` of a fitted `cox()` model waits for the simulator and stops with a message until then.
+* Formulas: `offset()` is evaluated by the functions that support it and refused by the others.
+* The functions of time in `tt` receive all times as one array: use `numpy.log`, not `math.log`.
+
+## Port, stage P3 (started 2026-12-23)
+
+* New: `parsurv()` as in R: eight distributions on the PH and AFT scales, delayed entry, interval-censored times, strata, case weights, clusters (robust variance), `offset()`,
+  covariates of the shape parameters (`anc`, a dict of formulas) and a shared gamma `frailty()`. `plot()` draws the fitted survival curves with the non-parametric curve; `simulate()` waits for the simulator.
+* New: `csc()` as in R, with Cox baselines (`CSCFit`) and parametric baselines (`ParCSCFit`): strata, delayed entry, clusters, `offset()` and `cause_offset` (a dict of cause number and formula),
+  cumulative incidences with intervals, residuals, `anova()`, and figures of the profile, marginal and unadjusted curves; the bootstrap of the Cox baselines needs `rng`. `simulate()` waits for the simulator.
+* `anova()` checks that the distributions, scales, knots and shape covariates of parametric models are nested.
+* Printed tables are wrapped before a line reaches 80 characters, as in R.
 
 ## R side, to follow in the port (2026-12-22)
 
@@ -10,6 +289,25 @@ changed in the shared core and in the Python formula layer, and what the port mu
 
 ## Core (2026-12-23)
 
+* numerical change: the generalized gamma likelihood is differentiated analytically; standard errors of difficult fits change and no longer depend on the floating-point setting of the process.
+* numerical change: generalized gamma models with |Q| above about 10: the survival function far in the lower tail is no longer rounded to 1.
+* numerical change: spline models with delayed entry: parameters for which the cumulative hazard falls between entry and exit are refused during the fit.
+* **numerical change:** `parsurv()` and `csc()` with log-normal or generalized gamma baselines and interval- or left-censored times: early intervals no longer lose their
+  digits (see `r/NEWS.md`).
+* Faster `km()`, `aj()`, `logrank_test()`, `gray_test()` and `rmst()` for large data; identical results.
+* `calibration()` takes about half the time (unused measures are no longer computed, the smooth curve is fitted once); identical results.
+* The functions of the port are compared with lifelines, scikit-survival, statsmodels, comprisk and pycmprsk in `validation/python_oracles/`.
+* `cox()`, `fg()` and `csc()` refuse a covariate that does not vary within the strata, with an error that names it.
+* An incidence that is 1 up to rounding has no interval.
+* numerical change: `fg(censoring_strata=)` with groups that are not the model strata: after the last observation of a group its subjects with a competing event leave the risk set.
+* numerical change: the same rule with a Cox model of the censoring time, and in the weighted direct model.
+* The standard errors of `fg().predict(se=True)` are computed only at the requested times (0.06 s instead of 18 s for 20000 subjects and 100 profiles), with the same values.
+* numerical change: weighted Fine-Gray and weighted direct models with delayed entry, case weights that are not whole numbers and such groups: the end of a group is decided on exact sums.
+* numerical change: Fine-Gray model with `frailty()` and an offset, weights, strata, censoring groups or a censoring model: the test of the frailty has its log-likelihood without frailty (it was missing).
+* A stratum without events of the cause gives an incidence of zero with standard error zero in the coherent incidences.
+* numerical change: `calibration(smoother = "pseudo")`: the automatic bandwidth always counts the largest predicted risk, so that R and Python agree with tied predictions;
+  a given bandwidth that is a whole share of the subjects holds that share exactly. Simulated trials with allocations such as 0.6 have the stated number of subjects
+  in the experimental group. New header `rounding.hpp`: whole numbers from products such as level * B do not depend on the last bit.
 * Parametric AFT fits with exact times keep the logarithms of the times during a fit and are faster; results unchanged, bit for bit.
 
 ## Core (2026-12-21)

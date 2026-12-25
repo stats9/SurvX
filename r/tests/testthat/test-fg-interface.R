@@ -91,3 +91,27 @@ test_that("the default variance is analytic with delayed entry and robust withou
   d$entry <- NULL
   expect_identical(fg(Event(time, status) ~ x + z, d)@variance, "robust")
 })
+
+test_that("censoring groups end with their last observation, as in cmprsk::crr(cengroup =)", {
+  set.seed(11); n <- 200
+  d <- data.frame(x = rnorm(n), z = rbinom(n, 1, 0.5), site = rep(1:3, length.out = n), zero = 0)
+  t1 <- rexp(n, 0.12 * exp(0.6 * d$x)); t2 <- rexp(n, 0.1); cs <- runif(n, 1, c(8, 12, 16)[d$site])
+  d$time <- pmin(t1, t2, cs); d$status <- ifelse(d$time == cs, 0L, ifelse(t1 < t2, 1L, 2L))
+  d <- d[!(d$site == 1 & d$time > max(d$time[d$site == 1 & d$status > 0])), ]        # the last observation of site 1 is an event
+  expect_gt(max(d$time[d$status == 1]), max(d$time[d$site == 1]))
+  f <- fg(Event(time, status) ~ x + z, d, censoring_strata = ~ site)
+  g <- fg(Event(time, status, entry = zero) ~ x + z, d, censoring_strata = ~ site)
+  expect_equal(coef(f), coef(g), tolerance = 1e-9); expect_equal(f@loglik, g@loglik, tolerance = 1e-11)
+  skip_if_not_installed("cmprsk")
+  r <- cmprsk::crr(d$time, d$status, as.matrix(d[c("x", "z")]), cengroup = d$site, gtol = 1e-10, maxiter = 30)
+  expect_equal(unname(coef(f)), unname(r$coef), tolerance = 1e-7)
+  expect_equal(sqrt(diag(unname(vcov(f)))), sqrt(diag(r$var)), tolerance = 5e-3)      # crrvv is not the derivative in the weights with several groups
+  # weights that are not whole numbers: twice the weights is the same fit, and a change of 1e-6 in one weight does not make it jump
+  v <- 0.5 + (seq_len(nrow(d)) %% 7) / 9
+  for (k in c("zhang", "geskus")) {
+    h <- lapply(list(v, v / 3, replace(v, 5L, v[5L] + 1e-6)), function(u) fg(Event(time, status, entry = zero) ~ x + z, d, censoring_strata = ~ site, weights = u, entry_weights = k))
+    p <- fg(Event(time, status) ~ x + z, d, censoring_strata = ~ site, weights = v)
+    expect_equal(coef(h[[1L]]), coef(p), tolerance = 1e-9); expect_equal(coef(h[[2L]]), coef(p), tolerance = 1e-9)
+    expect_equal(coef(h[[3L]]), coef(p), tolerance = 1e-6)
+  }
+})

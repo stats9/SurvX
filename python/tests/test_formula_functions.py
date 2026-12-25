@@ -188,6 +188,14 @@ def test_ifelse_numeric_test_and_factor_codes():
     assert np.array_equal(got2, np.where(D["flag"].to_numpy(), codes, 0.0))
 
 
+def test_as_integer_cuts_the_decimals_towards_zero():
+    d = pd.DataFrame({"time": [1.0] * 4, "status": [1] * 4, "x": [-1.7, 0.2, 2.9, np.nan]})
+    np.testing.assert_array_equal(ev("as.integer(x)", d), [-1, 0, 2, np.nan])
+    assert ev("as.integer(x > 0)", d)[:3].tolist() == [0, 1, 1]
+    with pytest.raises(SurvXError, match="below 2\\^31"):
+        ev("as.integer(x * 1e10)", d)
+
+
 def test_ifelse_refuses_a_factor_test():
     with pytest.raises(SurvXError, match="the test must be logical or numeric"):
         frame("ifelse(sex, 1, 0) + w")

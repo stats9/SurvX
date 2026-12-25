@@ -23,10 +23,12 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <vector>
 #include "dual2.hpp"
 #include "linalg.hpp"
 #include "newton.hpp"
+#include "special.hpp"
 
 namespace survcore {
 
@@ -97,11 +99,18 @@ namespace par_detail {
 
 constexpr double kLogSqrt2Pi = 0.91893853320467274178;
 
-// log of the standard normal upper tail Phi(-w) and the inverse Mills ratio m(w) = phi(w)/Phi(-w)
+// log(1 - e^x) for x < 0 without loss of digits at either end (Maechler 2012, "Accurately computing log(1 - exp(-|a|))", eq. 7)
+inline double log1mexp(double x) {
+  if (!(x < 0.0)) return -INFINITY;
+  return x < -0.69314718055994530942 ? std::log1p(-std::exp(x)) : std::log(-std::expm1(x));
+}
+
+// log of the standard normal upper tail Phi(-w) and the inverse Mills ratio m(w) = phi(w)/Phi(-w). For w < 0 the logarithm is taken from
+// the lower tail: log S is then close to 0, and differences of two such values (interval censoring, entry) need its leading digits
 inline void normal_upper(double w, double& logS, double& m) {
   if (w < 25.0) {
     const double S = 0.5 * std::erfc(w / std::sqrt(2.0));
-    logS = std::log(S);
+    logS = w < 0.0 ? std::log1p(-0.5 * std::erfc(-w / std::sqrt(2.0))) : std::log(S);
     m = std::exp(-0.5 * w * w - kLogSqrt2Pi) / S;
   } else {                                     // asymptotic expansion of the Mills ratio (that of erfc, NIST DLMF eq. 7.12.1)
     const double w2 = w * w;
@@ -168,8 +177,11 @@ inline void ph_loghaz(int dist, double t, double s, double& L, double& Ls, doubl
 }  // namespace par_detail
 
 // Values of an AFT model that do not change between subjects or between iterations, kept so that they are computed once: the logarithms
-// of the times (by subject) and, for a shape parameter common to all subjects, sigma = exp(s) and log(sigma).
-struct AftKeep { const double* log_time = nullptr; const double* log_entry = nullptr; bool common = false; double sigma = 1.0, log_sigma = 0.0; };
+// of the times (by subject) and, for a shape parameter common to all subjects, sigma = exp(s) and log(sigma). For the proportional hazards
+// Weibull model sigma is the shape k = exp(s).
+// tails: the integrals of the generalised gamma tails for the common shape Q (GGTails below).
+namespace par_detail { class GGTails; }
+struct AftKeep { const par_detail::GGTails* tails = nullptr; const double* log_time = nullptr; const double* log_entry = nullptr; bool common = false; double sigma = 1.0, log_sigma = 0.0; };
 
 // contribution of one subject; entry <= 0 means no truncation; keep (null: compute here), i: the kept values and the row of the subject
 inline Loc par_local(const ParSpec& sp, double entry, double t, int d, double u, double s, const AftKeep* keep = nullptr, int i = 0) {
@@ -178,12 +190,17 @@ inline Loc par_local(const ParSpec& sp, double entry, double t, int d, double u,
   if (sp.aft == 0) {
     const double E = std::exp(u);
     double A, As, Ass, Ae = 0, Aes = 0, Aess = 0;
-    ph_cumhaz(sp.dist, t, s, A, As, Ass);
-    if (entry > 0.0) ph_cumhaz(sp.dist, entry, s, Ae, Aes, Aess);
+    const bool kept = keep && sp.dist == PD_WEIBULL;
+    const double k = kept ? (keep->common ? keep->sigma : std::exp(s)) : 0.0;
+    auto power = [k](double y, double& a, double& a1, double& a2) { const double ky = k * y; a = std::exp(ky); a1 = ky * a; a2 = ky * a * (1.0 + ky); };   // as ph_cumhaz
+    if (kept) power(keep->log_time[i], A, As, Ass); else ph_cumhaz(sp.dist, t, s, A, As, Ass);
+    if (entry > 0.0) { if (kept) power(keep->log_entry[i], Ae, Aes, Aess); else ph_cumhaz(sp.dist, entry, s, Ae, Aes, Aess); }
     const double dA = A - Ae, dAs = As - Aes, dAss = Ass - Aess;
     o.l = -E * dA; o.lu = -E * dA; o.luu = -E * dA; o.lus = -E * dAs; o.ls = -E * dAs; o.lss = -E * dAss;
     if (d) {
-      double L, Ls, Lss; ph_loghaz(sp.dist, t, s, L, Ls, Lss);
+      double L, Ls, Lss;
+      if (kept) { const double y = keep->log_time[i]; L = s + (k - 1.0) * y; Ls = 1.0 + k * y; Lss = k * y; }
+      else ph_loghaz(sp.dist, t, s, L, Ls, Lss);
       o.l += u + L; o.lu += 1.0; o.ls += Ls; o.lss += Lss;
     }
     if (!sp.has_shape()) { o.ls = o.lus = o.lss = 0.0; }
@@ -261,9 +278,9 @@ namespace par_detail {
 
 // Stirling remainder R(g) = lgamma(g) - [(g - 1/2) log g - g + log(2 pi)/2], accurate for every g > 0
 inline double stirling_rem(double g) {
-  if (g < 10.0) return std::lgamma(g) - ((g - 0.5) * std::log(g) - g + kLogSqrt2Pi);
+  if (g < 10.0) return lgamma_mt(g) - ((g - 0.5) * std::log(g) - g + kLogSqrt2Pi);
   const double r = 1.0 / g, r2 = r * r;
-  return r * (1.0 / 12.0 - r2 * (1.0 / 360.0 - r2 * (1.0 / 1260.0 - r2 / 1680.0)));
+  return r * (1.0 / 12.0 - r2 * (1.0 / 360.0 - r2 * (1.0 / 1260.0 - r2 * (1.0 / 1680.0 - r2 * (1.0 / 1188.0 - r2 * 691.0 / 360360.0)))));
 }
 
 // (e^z - 1 - z) / z^2, series for small |z|
@@ -283,15 +300,15 @@ inline double gg_logf(double v, double Q) {
 
 // log of the regularised incomplete gamma functions P(a, x) (lower) and Q(a, x) (upper): series for P
 // when x < a + 1, Lentz continued fraction for Q otherwise, the other one as log1p(-exp(.))
-// (formulas: Press et al. 2007, Numerical Recipes, 3rd ed., Section 6.2); used for a <= 1e4.
-inline void log_gamma_pq(double a, double x, double& lp, double& lq) {
+// (formulas: Press et al. 2007, Numerical Recipes, 3rd ed., Section 6.2); used for a <= 1e4. lpre = log{x^a e^(-x) / Gamma(a)}.
+inline void log_gamma_pq(double a, double x, double lpre, double& lp, double& lq) {
   if (!(x > 0.0)) { lp = -INFINITY; lq = 0.0; return; }
-  const double lpre = -x + a * std::log(x) - std::lgamma(a);
+  if (x > 1e300) { lp = 0.0; lq = -INFINITY; return; }              // the continued fraction has no limit at infinity
   if (x < a + 1.0) {
     double ap = a, sum = 1.0 / a, del = sum;
     for (int n = 0; n < 20000; ++n) { ap += 1.0; del *= x / ap; sum += del; if (std::fabs(del) < std::fabs(sum) * 1e-17) break; }
     lp = lpre + std::log(sum);
-    lq = lp < -1e-300 ? std::log(-std::expm1(lp)) : -INFINITY;
+    lq = log1mexp(lp);
   } else {
     const double tiny = 1e-300;
     double b = x + 1.0 - a, c = 1.0 / tiny, d = 1.0 / b, h = d;
@@ -303,10 +320,10 @@ inline void log_gamma_pq(double a, double x, double& lp, double& lq) {
       d = 1.0 / d;
       const double del = d * c;
       h *= del;
-      if (std::fabs(del - 1.0) < 1e-17) break;
+      if (std::fabs(del - 1.0) < 3e-16) break;                // one unit of the last place: del need not reach 1 exactly
     }
     lq = lpre + std::log(h);
-    lp = lq < -1e-300 ? std::log(-std::expm1(lq)) : -INFINITY;
+    lp = log1mexp(lq);
   }
 }
 
@@ -338,23 +355,184 @@ inline double gg_logS(double w, double Q) {
   if (Q == 0.0) { double lS, m; normal_upper(w, lS, m); return lS; }
   if (std::fabs(Q) >= 0.01) {
     const double a = 1.0 / (Q * Q);
+    const double lx = Q * w + std::log(a);
+    if (lx < -40.0) {                                          // P(a, x) = x^a / Gamma(a + 1) {1 + O(x)} (NIST DLMF, eq. 8.7.1) on the log scale: x itself may underflow
+      const double lp = a * lx - lgamma_mt(a + 1.0);
+      return Q > 0.0 ? log1mexp(lp) : lp;
+    }
     const double x = a * std::exp(Q * w);
-    double lp, lq; log_gamma_pq(a, x, lp, lq);
+    // for a large a the three terms of log{x^a e^(-x) / Gamma(a)} cancel; gg_logf is the same quantity plus log|Q|, without cancellation
+    const double lpre = a > 1.0 ? gg_logf(w, Q) - std::log(std::fabs(Q)) : a * lx - x - lgamma_mt(a);
+    double lp, lq; log_gamma_pq(a, x, lpre, lp, lq);
     return Q > 0.0 ? lq : lp;
   }
   // |Q| < 0.01: the incomplete gamma function with shape above 1e4 is slow and inaccurate in double
   // precision; integrate the (near-normal) density instead
   if (w > 0.0) return gg_logf(w, Q) + gg_tail_scaled(w, Q, 1);
   const double lF = gg_logf(w, Q) + gg_tail_scaled(w, Q, -1);
-  return std::log(-std::expm1(lF));
+  return log1mexp(lF);
 }
 
-// contribution of one subject in (mu, log sigma, Q)
-inline double gg_local_value(double entry, double t, int d, double u, double s, double Q) {
-  const double sigma = std::exp(s), y = std::log(t), w = (y - u) / sigma;
-  double l = d ? gg_logf(w, Q) - s - y : gg_logS(w, Q);
-  if (entry > 0.0) l -= gg_logS((std::log(entry) - u) / sigma, Q);
-  return l;
+// p[0..2] = phi2(z), phi2'(z), phi2''(z) with phi2(z) = sum z^k / (k + 2)!. For |z| < 1/2 the derivatives come from their power series and phi2 from
+// 2 phi2 = e^z - 4 z phi2' - z^2 phi2'', the second derivative of z^2 phi2 = e^z - 1 - z; nothing cancels.
+// e = e^z.
+inline void phi2_all(double z, double e, double* p) {
+  if (std::fabs(z) < 0.5) {
+    struct Tab {
+      double a[12], b[12];                                       // (k + 1) / (k + 3)! and (k + 1)(k + 2) / (k + 4)!
+      Tab() { double f = 6.0; for (int k = 0; k < 12; ++k) { a[k] = (k + 1) / f; f *= k + 4; b[k] = (k + 1.0) * (k + 2) / f; } }
+    };
+    static const Tab tab;
+    double d1 = tab.a[11], d2 = tab.b[11];
+    for (int k = 10; k >= 0; --k) { d1 = d1 * z + tab.a[k]; d2 = d2 * z + tab.b[k]; }
+    p[0] = 0.5 * (e - z * (4.0 * d1 + z * d2)); p[1] = d1; p[2] = d2;
+    return;
+  }
+  const double iz = 1.0 / z, m = e - 1.0;
+  p[0] = (m - z) * iz * iz;
+  p[1] = (m * iz - 2.0 * p[0]) * iz;
+  p[2] = (e - 4.0 * z * p[1] - 2.0 * p[0]) * iz * iz;
+}
+
+// first and second derivative in Q of the Stirling remainder R(1/Q^2)
+inline void stirling_rem_dq(double Q, double& d1, double& d2) {
+  const double q2 = Q * Q;
+  if (q2 <= 0.1) {                                               // the series of stirling_rem in r = Q^2
+    const double r2 = q2 * q2;
+    const double a = 1.0 / 12.0 - r2 * (3.0 / 360.0 - r2 * (5.0 / 1260.0 - r2 * (7.0 / 1680.0 - r2 * (9.0 / 1188.0 - r2 * 7601.0 / 360360.0))));    // dR/dr
+    const double b = -q2 * (6.0 / 360.0 - r2 * (20.0 / 1260.0 - r2 * (42.0 / 1680.0 - r2 * (72.0 / 1188.0 - r2 * 76010.0 / 360360.0))));    // d2R/dr2
+    d1 = 2.0 * Q * a; d2 = 2.0 * a + 4.0 * q2 * b;
+    return;
+  }
+  const double g = 1.0 / q2, R1 = sx_digamma(g) - std::log(g) + 0.5 / g, R2 = sx_trigamma(g) - 1.0 / g - 0.5 / (g * g);
+  const double g1 = -2.0 * g / Q, g2 = 6.0 * g * g;
+  d1 = R1 * g1; d2 = R2 * g1 * g1 + R1 * g2;
+}
+
+// Derivatives of F = log f (dens) or F = log S of the standardised error W in (w, Q): D = {F_w, F_Q, F_ww, F_wQ, F_QQ}; value is F(w, Q).
+// The density of Prentice (1974) in the form of gg_logf is differentiated term by term. For the survival function S_w = -f, and with T the smaller of the two
+// tail probabilities (the mode of W is 0), T_Q / T and T_QQ / T are the means of (log f)_Q and (log f)_QQ + (log f)_Q^2 over the tail, by 20-point
+// Gauss-Legendre on panels that follow the decay of the log-concave density. No numerical differentiation, so rounding is not enlarged.
+inline double gg_slope(double v, double Q) { const double z = Q * v; return std::fabs(z) < 1e-8 ? -v : -std::expm1(z) / Q; }      // (log f)_w
+
+// integrals over the tail beyond w (sgn = 1: upper, -1: lower) of f / f(w), (log f)_Q f / f(w) and {(log f)_QQ + (log f)_Q^2} f / f(w); at = w^2 phi2(Q w)
+struct GGMoments { double I = 0.0, m1 = 0.0, m2 = 0.0; };
+inline GGMoments gg_tail_moments(double w, double Q, int sgn, double at, double r1, double r2) {
+  const double* gx = gl20_nodes(); const double* gw = gl20_weights();
+  auto slope = [Q](double v) { return gg_slope(v, Q); };
+  double I = 0.0, m1 = 0.0, m2 = 0.0, v = w, last = 0.0, gone = 0.0;
+  // far out the two exponents are huge and their difference is lost; with x = w + d it is d (log f)_w - d^2 e^{Q w} phi2(Q d), without cancellation
+  const bool far = at > 30.0;
+  const double fw = slope(w), ew = std::exp(Q * w);
+  for (int panel = 0; panel < 400; ++panel) {
+    const double z = Q * v, ez = std::exp(z);
+    // a drop of about 8 of the log density per panel, and a bounded step of Q v, where the density changes its form
+    double width = std::fmin(8.0 / (std::fabs(slope(v)) + std::sqrt(ez)), sgn * Q > 0.0 ? 1.0 / std::fabs(Q) : Q == 0.0 ? 8.0 : (3.0 + std::fabs(z)) / std::fabs(Q));
+    const double c = v + 0.5 * sgn * width, h = 0.5 * width;
+    double s0 = 0.0, s1 = 0.0, s2 = 0.0;
+    const double ec = std::exp(Q * c);
+    const bool wide = std::fabs(Q) * h > 300.0;                  // e^{Q h} may overflow while e^{Q c} underflows: every node has its own exponential
+    for (int i = 0; i < 10; ++i) {
+      const double eh = std::exp(Q * h * gx[i]), dx = h * gx[i];
+      for (int sg = -1; sg <= 1; sg += 2) {
+        const double x = c + sg * dx, x2 = x * x;
+        double q[3]; phi2_all(Q * x, wide ? std::exp(Q * x) : sg > 0 ? ec * eh : ec / eh, q);
+        double fall = at - x2 * q[0];
+        if (far) { const double d = sgn * (gone + 0.5 * width) + sg * dx; double qd[3]; phi2_all(Q * d, std::exp(Q * d), qd); fall = d * fw - d * d * ew * qd[0]; }
+        const double e = gw[i] * std::exp(fall), a = -x2 * x * q[1] - r1, b = -x2 * x2 * q[2] - r2;
+        if (!(e > 0.0)) continue;
+        s0 += e; s1 += e * a; s2 += e * (a * a + b);
+      }
+    }
+    I += h * s0; m1 += h * s1; m2 += h * s2;
+    // the density is log-concave: the panels to come fall at least as fast as the last one did
+    const double now = h * (s0 + std::fabs(s2)), ratio = last > 0.0 ? now / last : 1.0;
+    if (panel && ratio < 0.5 && now * ratio / (1.0 - ratio) < 1e-15 * I) break;
+    if (!(now > 0.0)) break;
+    last = now;
+    gone += width;
+    v = w + sgn * gone;
+  }
+  return {I, m1, m2};
+}
+
+// The same integrals for many w and one Q (a shape common to all subjects): they are computed once at a set of knots, from the outermost knot inwards, and a tail is
+// the short piece from w to the next knot plus the tail beyond that knot. All terms are positive multiples of the density, nothing cancels. Between two knots the log
+// density falls by at most about 1/4 and Q v changes by at most 1/4, where the 5-point Gauss-Legendre rule is exact to rounding.
+class GGTails {
+ public:
+  GGTails(double Q, double lowest, double highest, int most_knots = 600) : Q_(Q), most_(most_knots) {
+    stirling_rem_dq(Q, r1_, r2_); rem_ = Q == 0.0 ? 0.0 : stirling_rem(1.0 / (Q * Q));
+    build(1, highest, up_); build(-1, -lowest, down_);
+  }
+  double Q() const { return Q_; }
+  double r1() const { return r1_; }
+  double r2() const { return r2_; }
+  double rem() const { return rem_; }
+  GGMoments at(double w, double aw) const {                          // aw = w^2 phi2(Q w)
+    const int sgn = w > 0.0 ? 1 : -1;
+    const Side& s = sgn > 0 ? up_ : down_;
+    const double x = std::fabs(w);
+    if (s.x.empty() || !(x < s.x.back())) return gg_tail_moments(w, Q_, sgn, aw, r1_, r2_);
+    const std::size_t j = static_cast<std::size_t>(std::upper_bound(s.x.begin(), s.x.end(), x) - s.x.begin());
+    return join(w, aw, sgn * s.x[j], s.a[j], s.m[j]);
+  }
+
+ private:
+  struct Side { std::vector<double> x, a; std::vector<GGMoments> m; };      // |knot|, v^2 phi2(Q v) and the tail beyond the knot
+  double level(double v) const { double p[3]; phi2_all(Q_ * v, std::exp(Q_ * v), p); return v * v * p[0]; }
+  GGMoments join(double w, double aw, double v, double av, const GGMoments& beyond) const {
+    static const double nx[2] = {0.53846931010568309104, 0.90617984593866399280}, nw[3] = {0.56888888888888888889, 0.47862867049936646804, 0.23692688505618908751};
+    const double c = 0.5 * (w + v), h = 0.5 * std::fabs(v - w), ec = std::exp(Q_ * c);
+    GGMoments o;
+    auto node = [&](double x, double e, double weight) {
+      double q[3]; phi2_all(Q_ * x, e, q);
+      const double x2 = x * x, f = weight * std::exp(aw - x2 * q[0]), a = -x2 * x * q[1] - r1_, b = -x2 * x2 * q[2] - r2_;
+      o.I += f; o.m1 += f * a; o.m2 += f * (a * a + b);
+    };
+    node(c, ec, nw[0]);
+    for (int i = 0; i < 2; ++i) { const double d = h * nx[i], e = std::exp(Q_ * d); node(c + d, ec * e, nw[1 + i]); node(c - d, ec / e, nw[1 + i]); }
+    const double r = std::exp(aw - av);                              // f(v) / f(w)
+    o.I = h * o.I + r * beyond.I; o.m1 = h * o.m1 + r * beyond.m1; o.m2 = h * o.m2 + r * beyond.m2;
+    return o;
+  }
+  void build(int sgn, double far, Side& s) const {
+    if (!(far > 0.0) || !std::isfinite(far)) return;
+    const double most = Q_ == 0.0 ? 0.25 : std::fmin(0.25, 0.25 / std::fabs(Q_));
+    double x = 0.0;
+    for (int k = 0; k < most_; ++k) {                                  // beyond the last knot every tail is integrated by itself
+      s.x.push_back(x); s.a.push_back(level(sgn * x));
+      if (x > far || !(s.a.back() < 1e4)) break;
+      x += std::fmin(most, 0.25 / (std::fabs(gg_slope(sgn * x, Q_)) + std::exp(0.5 * Q_ * sgn * x)));
+    }
+    s.m.resize(s.x.size());
+    std::size_t j = s.x.size() - 1;
+    s.m[j] = gg_tail_moments(sgn * s.x[j], Q_, sgn, s.a[j], r1_, r2_);
+    while (j-- > 0) s.m[j] = join(sgn * s.x[j], s.a[j], sgn * s.x[j + 1], s.a[j + 1], s.m[j + 1]);
+  }
+  double Q_, r1_ = 0.0, r2_ = 0.0, rem_ = 0.0;
+  int most_;
+  Side up_, down_;
+};
+
+// value: log f or log S. With tails (kept integrals for this Q) it is computed here, otherwise it is given.
+inline void gg_derivatives(double w, double Q, bool dens, double& value, double* D, const GGTails* tails = nullptr) {
+  double p[3], r1, r2;
+  const double ew = std::exp(Q * w);
+  phi2_all(Q * w, ew, p);
+  if (tails) { r1 = tails->r1(); r2 = tails->r2(); } else stirling_rem_dq(Q, r1, r2);
+  const double w2 = w * w, fw = gg_slope(w, Q), fQ = -w2 * w * p[1] - r1, at = w2 * p[0];
+  const double logf = tails ? -kLogSqrt2Pi - at - tails->rem() : dens ? value : gg_logf(w, Q);
+  if (dens) { value = logf; D[0] = fw; D[1] = fQ; D[2] = -ew; D[3] = -w2 * (p[0] + Q * w * p[1]); D[4] = -w2 * w2 * p[2] - r2; return; }
+  const int sgn = w > 0.0 ? 1 : -1;
+  const GGMoments t = tails ? tails->at(w, at) : gg_tail_moments(w, Q, sgn, at, r1, r2);
+  const double I = t.I, m1 = t.m1 / I, m2 = t.m2 / I;
+  if (tails) { const double lt = logf + std::log(I); value = sgn > 0 ? lt : log1mexp(lt); }
+  const double hz = tails && sgn > 0 ? 1.0 / I : std::exp(logf - value);     // f / S
+  D[0] = -hz; D[2] = -hz * (fw + hz);
+  const double k = sgn > 0 ? 1.0 : -hz * I;                      // T / S with the sign of dS / dT
+  D[1] = k * m1; D[4] = k * m2 - D[1] * D[1];
+  D[3] = -hz * (fQ - D[1]);
 }
 
 }  // namespace par_detail
@@ -428,6 +606,7 @@ inline void par_local_all(const ParSpec& sp, double entry, double t, int d, doub
       Ee = std::exp(se);
     }
     if (d && !(sd > 0.0)) { l = -INFINITY; return; }
+    if (Ee > E) { l = -INFINITY; return; }                       // the spline falls between entry and exit: no cumulative hazard, and exp(Ee - E) would have no bound
     l = -E + Ee + (d ? s + std::log(sd) - std::log(t) : 0.0);
     g[0] = (d ? 1.0 : 0.0) - E + Ee;
     H[0] = -E + Ee;
@@ -461,27 +640,26 @@ inline void par_local_all(const ParSpec& sp, double entry, double t, int d, doub
     return;
   }
   if (sp.dist == PD_GENGAMMA) {
-    // first and second derivatives in (mu, log sigma, Q) by central differences of the exact value
-    const double x0[3] = {u, sh[0], sh[1]};
-    const double hs[3] = {1e-4 * std::exp(sh[0]), 1e-4, 1e-4};
-    auto f = [&](double a, double b, double c) { return par_detail::gg_local_value(entry, t, d, a, b, c); };
-    auto at = [&](int i, double di, int j, double dj) {
-      double x[3] = {x0[0], x0[1], x0[2]};
-      x[i] += di; x[j] += dj;
-      return f(x[0], x[1], x[2]);
-    };
-    l = f(x0[0], x0[1], x0[2]);
-    if (!std::isfinite(l)) return;
-    for (int i = 0; i < 3; ++i) {
-      const double up = at(i, hs[i], i, 0.0), dn = at(i, -hs[i], i, 0.0);
-      g[i] = (up - dn) / (2.0 * hs[i]);
-      H[i * 3 + i] = (up - 2.0 * l + dn) / (hs[i] * hs[i]);
-      for (int j = 0; j < i; ++j) {
-        const double v = (at(i, hs[i], j, hs[j]) - at(i, hs[i], j, -hs[j]) - at(i, -hs[i], j, hs[j]) + at(i, -hs[i], j, -hs[j]))
-                         / (4.0 * hs[i] * hs[j]);
-        H[i * 3 + j] = H[j * 3 + i] = v;
-      }
+    // chain rule from w = (log t - u) / sigma: w_u = -1/sigma, w_s = -w, w_us = 1/sigma, w_ss = w for s = log sigma
+    const double s = sh[0], Q = sh[1], si = std::exp(-s), y = keep && keep->log_time ? keep->log_time[i] : std::log(t);
+    const par_detail::GGTails* tails = keep ? keep->tails : nullptr;
+    l = 0.0;
+    for (int a = 0; a < 3; ++a) g[a] = 0.0;
+    for (int a = 0; a < 9; ++a) H[a] = 0.0;
+    for (int part = 0; part < (entry > 0.0 ? 2 : 1); ++part) {
+      const double w = ((!part ? y : keep && keep->log_entry ? keep->log_entry[i] : std::log(entry)) - u) * si, sg = part ? -1.0 : 1.0;
+      const bool dens = !part && d;
+      double D[5], F = 0.0;
+      if (!tails) F = dens ? par_detail::gg_logf(w, Q) : par_detail::gg_logS(w, Q);
+      if (tails) par_detail::gg_derivatives(w, Q, dens, F, D, tails);
+      l += sg * F - (dens ? s + y : 0.0);
+      if (!std::isfinite(l)) return;
+      if (!tails) par_detail::gg_derivatives(w, Q, dens, F, D);
+      g[0] -= sg * D[0] * si; g[1] -= sg * D[0] * w + (dens ? 1.0 : 0.0); g[2] += sg * D[1];
+      H[0] += sg * D[2] * si * si; H[3] += sg * (D[2] * w + D[0]) * si; H[4] += sg * (D[2] * w + D[0]) * w;
+      H[6] -= sg * D[3] * si; H[7] -= sg * D[3] * w; H[8] += sg * D[4];
     }
+    H[1] = H[3]; H[2] = H[6]; H[5] = H[7];
     return;
   }
   const Loc o = par_local(sp, entry, t, d, u, ns ? sh[0] : 0.0, keep, i);
@@ -493,15 +671,20 @@ inline void par_local_all(const ParSpec& sp, double entry, double t, int d, doub
 // 17:219-238), L = 0 meaning left censoring (S(0) = 1). With a = log S(L), b = log S(R) and r = e^(b - a):
 //   l = a + log(1 - r),  dl = (da - r db)/(1 - r),
 //   d2l = [(d2a + da da') - r (d2b + db db')]/(1 - r) - dl dl',
-// exact from the derivatives of log S at the two end points, so every family keeps its analytic (or,
-// for the generalized gamma, its numerical) derivatives.
-inline void par_local_ic(const ParSpec& sp, double L, double R, double u, const double* sh, double& l, double* g, double* H) {
+// exact from the derivatives of log S at the two end points, so every family keeps its analytic
+// derivatives.
+inline void par_local_ic(const ParSpec& sp, double L, double R, double u, const double* sh, double& l, double* g, double* H, const AftKeep* keep = nullptr) {
   const int q = 1 + sp.nshape();
   SmallBuf<8> ga(q), gb(q);
   SmallBuf<64> Ha(static_cast<std::size_t>(q) * q), Hb(static_cast<std::size_t>(q) * q);
   double a = 0.0, b = 0.0;
-  if (L > 0.0) par_local_all(sp, 0.0, L, 0, u, sh, a, ga.data(), Ha.data());
-  par_local_all(sp, 0.0, R, 0, u, sh, b, gb.data(), Hb.data());
+  if (L > 0.0) par_local_all(sp, 0.0, L, 0, u, sh, a, ga.data(), Ha.data(), keep);
+  par_local_all(sp, 0.0, R, 0, u, sh, b, gb.data(), Hb.data(), keep);
+  if (std::isfinite(a) && b - a < -745.0) {                // S(R) / S(L) is 0 in double precision: the limit log S(L) (b itself may be -Inf)
+    l = a;
+    for (int i = 0; i < q; ++i) { g[i] = ga[i]; for (int j = 0; j < q; ++j) H[i * q + j] = Ha[i * q + j]; }
+    return;
+  }
   if (!std::isfinite(a) || !std::isfinite(b) || !(b < a)) {
     l = -std::numeric_limits<double>::infinity();
     for (int i = 0; i < q; ++i) { g[i] = 0.0; for (int j = 0; j < q; ++j) H[i * q + j] = 0.0; }
@@ -552,6 +735,30 @@ inline double par_u(const ParSpec& sp, const double* xrow, const std::vector<dou
   return u;
 }
 
+// the models that read the time only through its logarithm in par_local()
+inline bool par_keeps_logs(const ParSpec& sp) {
+  if (sp.aft == 0) return sp.dist == PD_WEIBULL;
+  return sp.aft == 1 && (sp.dist == PD_WEIBULL || sp.dist == PD_LOGNORMAL || sp.dist == PD_LOGLOGISTIC || sp.dist == PD_EXPONENTIAL || sp.dist == PD_GENGAMMA);
+}
+
+// The kept tail integrals of a generalised gamma model whose shape is common to all subjects, for the standardised log times at th; null for
+// another model or for a small sample, where they would cost more than they save. events: the survival is needed at the event times, too.
+inline std::unique_ptr<par_detail::GGTails> par_tails(const ParSpec& sp, const ParData& dat, const std::vector<double>& th, bool events = false) {
+  if (sp.dist != PD_GENGAMMA || dat.n < 50 || dat.nzeta(sp.nshape()) > 0) return nullptr;
+  const double si = std::exp(-th[1 + sp.p]), Q = th[2 + sp.p];
+  if (!std::isfinite(si) || !std::isfinite(Q)) return nullptr;
+  double lo = 0.0, hi = 0.0;
+  for (int i = 0; i < dat.n; ++i) {
+    double u = par_u(sp, dat.X + static_cast<std::size_t>(i) * sp.p, th);
+    if (dat.offset) u += dat.offset[i];
+    auto see = [&](double t) { if (t > 0.0 && std::isfinite(t)) { const double w = (std::log(t) - u) * si; lo = std::fmin(lo, w); hi = std::fmax(hi, w); } };
+    if (events || !dat.status[i] || dat.time2) see(dat.time[i]);          // the log density of an exact time needs no tail
+    if (dat.time2) see(dat.time2[i]);
+    if (dat.entry) see(dat.entry[i]);
+  }
+  return std::unique_ptr<par_detail::GGTails>(new par_detail::GGTails(Q, lo, hi, std::max(200, std::min(dat.n, 20000))));
+}
+
 struct ParModel {
   ParSpec sp;
   ParData dat;
@@ -578,12 +785,12 @@ struct ParModel {
     }
     const double e = dat.entry ? dat.entry[i] : 0.0;
     if (dat.time2 && dat.status[i] >= 2) {
-      par_local_ic(sp, dat.status[i] == 3 ? e : dat.time[i], dat.time2[i], u, shp, l, g, H);
+      par_local_ic(sp, dat.status[i] == 3 ? e : dat.time[i], dat.time2[i], u, shp, l, g, H, keep);
       if (e > 0.0 && std::isfinite(l)) {
         // divide by S(e): subtract log S(e) and its derivatives
         SmallBuf<8> ge(q); SmallBuf<64> He(static_cast<std::size_t>(q) * q);
         double le = 0.0;
-        par_local_all(sp, 0.0, e, 0, u, shp, le, ge.data(), He.data());
+        par_local_all(sp, 0.0, e, 0, u, shp, le, ge.data(), He.data(), keep);
         l -= le;
         for (int a = 0; a < q; ++a) { g[a] -= ge[a]; for (int b = 0; b < q; ++b) H[a * q + b] -= He[a * q + b]; }
       }
@@ -598,10 +805,9 @@ struct ParModel {
     return w;
   }
   std::vector<double> log_time, log_entry;          // filled by prepare(); empty: the logarithms are computed at every evaluation
-  // logarithms of the times of a two-parameter AFT model with exact times, once per fit
+  // logarithms of the times of a two-parameter AFT model or a PH Weibull model with exact times, once per fit
   void prepare() {
-    const bool two = sp.aft == 1 && (sp.dist == PD_WEIBULL || sp.dist == PD_LOGNORMAL || sp.dist == PD_LOGLOGISTIC || sp.dist == PD_EXPONENTIAL);
-    if (!two || dat.time2) return;
+    if (!par_keeps_logs(sp) || dat.time2) return;
     log_time.resize(dat.n);
     for (int i = 0; i < dat.n; ++i) log_time[i] = std::log(dat.time[i]);
     if (!dat.entry) return;
@@ -618,6 +824,8 @@ struct ParModel {
       if (keep.common && sp.dist != PD_EXPONENTIAL) { keep.sigma = std::exp(th[1 + p]); keep.log_sigma = std::log(keep.sigma); }
       kp = &keep;
     }
+    const std::unique_ptr<par_detail::GGTails> tails = par_tails(sp, dat, th);
+    if (tails) { keep.tails = tails.get(); kp = &keep; }
     const bool zeta = P > P0;
     ev.ll = 0.0; ev.g.assign(P, 0.0);
     if (hess) { ev.H = Mat(P); }
@@ -705,9 +913,64 @@ inline std::vector<double> par_start(const ParSpec& sp, const ParData& dat) {
   return th;
 }
 
+// Unit of time of the Gompertz fit. The shape a of the hazard exp(eta + a t) has the unit 1 / time, so that with times in days or seconds
+// (or in centuries) the information matrix is badly scaled. When the mean time is outside [1/16, 16] the fit is made on t / c, c a power
+// of two near the mean time (exact division): eta = eta* - log c, a = a* / c (also the coefficients of the shape covariates), and every
+// exact event adds -log c to the log-likelihood. Other families have a dimensionless shape and need no such step.
+struct ParUnit {
+  double c = 1.0;
+  std::vector<double> time, time2, entry;
+  // replaces the times of dat by those in the new unit
+  void set(const ParSpec& sp, ParData& dat) {
+    if (sp.dist != PD_GOMPERTZ || dat.n <= 0) return;
+    double m = 0.0;
+    for (int i = 0; i < dat.n; ++i) m += (dat.time2 && dat.status[i] >= 2 ? dat.time2[i] : dat.time[i]) / dat.n;
+    if (!(m > 0.0) || !std::isfinite(m) || (m >= 1.0 / 16 && m <= 16.0)) return;
+    int e = 0;
+    std::frexp(m, &e);
+    c = std::ldexp(1.0, e);
+    auto conv = [&](const double*& v, std::vector<double>& out) {
+      if (!v) return;
+      out.resize(dat.n);
+      for (int i = 0; i < dat.n; ++i) out[i] = v[i] / c;
+      v = out.data();
+    };
+    conv(dat.time, time); conv(dat.time2, time2); conv(dat.entry, entry);
+  }
+  // np: number of parameters of the family (intercept, coefficients, shapes and their covariates); parameters after them are left alone
+  void theta_to(const ParSpec& sp, std::size_t np, double* th) const {
+    if (c == 1.0) return;
+    th[0] += std::log(c);
+    for (std::size_t j = 1 + sp.p; j < np; ++j) th[j] *= c;
+  }
+  void theta_from(const ParSpec& sp, std::size_t np, double* th) const {
+    if (c == 1.0) return;
+    th[0] -= std::log(c);
+    for (std::size_t j = 1 + sp.p; j < np; ++j) th[j] /= c;
+  }
+  void var_from(const ParSpec& sp, std::size_t np, std::size_t P, double* V) const {   // V is P x P
+    if (c == 1.0 || !V) return;
+    const std::size_t k = 1 + sp.p;
+    for (std::size_t a = 0; a < P; ++a) for (std::size_t b = 0; b < P; ++b) V[a * P + b] /= (a >= k && a < np ? c : 1.0) * (b >= k && b < np ? c : 1.0);
+  }
+  void score_from(const ParSpec& sp, std::size_t P, double* u) const {
+    if (c != 1.0) for (std::size_t j = 1 + sp.p; j < P; ++j) u[j] *= c;
+  }
+  double loglik_from(const ParData& dat, double ll) const {
+    if (c == 1.0) return ll;
+    double d = 0.0;
+    for (int i = 0; i < dat.n; ++i) if (dat.time2 ? dat.status[i] == 1 : dat.status[i] != 0) d += dat.weights ? dat.weights[i] : 1.0;
+    return ll - d * std::log(c);
+  }
+};
+
 // Newton-Raphson with step halving; when the information is not positive definite (far from the
 // maximum), a Levenberg-Marquardt ridge is added to it (More 1978, Lecture Notes in Math 630:105-116).
-template <class M> FitResult par_newton(const M& m, std::vector<double> th, int max_iter, double tol) {
+// known: a converged fit of the same model from another start. The iteration ends, without convergence (given_up), as soon as an iterate is
+// within a tenth of a standard error of it (distance in the metric of the information), because it would only find the same maximum again,
+// or when the log-likelihood has stopped rising so far below the known maximum that max_iter more steps of this size could not reach it
+// (an iterate that drifts along the boundary of the parameters).
+template <class M> FitResult par_newton(const M& m, std::vector<double> th, int max_iter, double tol, const FitResult* known = nullptr) {
   FitResult r;
   const std::size_t P = th.size();
   Eval ev, evt;
@@ -717,11 +980,13 @@ template <class M> FitResult par_newton(const M& m, std::vector<double> th, int 
   std::vector<double> step(P), trial(P);
   for (int it = 1; it <= max_iter; ++it) {
     r.iterations = it;
-    double lambda = 0.0;
+    double lambda = 0.0, unit = 0.0;                       // unit: 1, or the size of the information when it is smaller (case weights with a small sum)
+    for (std::size_t j = 0; j < P; ++j) unit = std::fmax(unit, std::fabs(ev.H(j, j)));
+    unit = unit > 0.0 && unit < 1.0 ? unit : 1.0;
     bool ok = false;
     for (int k = 0; k < 30 && !ok; ++k) {
       Mat L = ev.H;
-      if (lambda > 0) for (std::size_t j = 0; j < P; ++j) L(j, j) += lambda * std::fmax(std::fabs(ev.H(j, j)), 1.0);
+      if (lambda > 0) for (std::size_t j = 0; j < P; ++j) L(j, j) += lambda * std::fmax(std::fabs(ev.H(j, j)), unit);
       if (cholesky(L)) { step = ev.g; chol_solve(L, step); ok = true; }
       else lambda = lambda == 0.0 ? 1e-6 : lambda * 10.0;
     }
@@ -730,7 +995,7 @@ template <class M> FitResult par_newton(const M& m, std::vector<double> th, int 
     for (int h = 0; h < 50; ++h) {
       for (std::size_t j = 0; j < P; ++j) trial[j] = th[j] + scale * step[j];
       m.eval(trial, evt, true);
-      if (std::isfinite(evt.ll) && evt.ll >= ev.ll - 1e-13 * (std::fabs(ev.ll) + 1.0)) { accepted = true; break; }
+      if (std::isfinite(evt.ll) && evt.ll >= ev.ll - 1e-13 * (std::fabs(ev.ll) + unit)) { accepted = true; break; }
       scale *= 0.5;
     }
     if (!accepted) { r.flags |= FIT_NONFINITE; break; }
@@ -739,6 +1004,13 @@ template <class M> FitResult par_newton(const M& m, std::vector<double> th, int 
     for (std::size_t j = 0; j < P; ++j) r.last_step[j] = scale * step[j];
     th = trial;
     std::swap(ev, evt);
+    if (known && known->converged) {
+      double dist = 0.0;
+      for (std::size_t j = 0; j < P; ++j) for (std::size_t k = 0; k < P; ++k) dist += (th[j] - known->beta[j]) * ev.H(j, k) * (th[k] - known->beta[k]);
+      const double gain = ev.ll - ll_old;
+      if ((std::fabs(dist) < 0.01 && std::fabs(ev.ll - known->ll) < 0.01) ||
+          (gain <= tol * (std::fabs(ev.ll) + tol) && ev.ll + max_iter * gain < known->ll - 1e-8)) { r.given_up = true; break; }
+    }
     double gmax = 0.0;
     for (double gj : ev.g) gmax = std::fmax(gmax, std::fabs(gj));
     if (lambda == 0.0 && std::fabs(ev.ll - ll_old) <= tol * (std::fabs(ev.ll) + tol) && gmax < 1e-3) { r.converged = true; break; }
@@ -749,6 +1021,26 @@ template <class M> FitResult par_newton(const M& m, std::vector<double> th, int 
   Mat L = ev.H;
   if (cholesky(L)) r.var = chol_inverse(L); else r.flags |= FIT_INFO_NOT_PD;
   return r;
+}
+
+// A likelihood without information (interval-censored times whose intervals are all very wide): the search ends at once, because the log-likelihood does not
+// change, and the estimates mean nothing. Flagged as a flat likelihood when a standard error exceeds 100 on a logarithmic scale: of a covariate effect per
+// standard deviation or, in AFT models, of the location of log time and of log(sigma). Such an interval spans a ratio above 1e80. The limit is a detection rule
+// of this package. Case weights with a mean below 1 enlarge every standard error; the limit is for a mean weight of 1.
+inline void flag_flat(FitResult& r, const ParSpec& sp, const ParData& dat) {
+  const std::size_t P = r.beta.size(), p = static_cast<std::size_t>(sp.p), n = static_cast<std::size_t>(dat.n);
+  if (r.var.n != P || n == 0) return;
+  double w = 1.0;
+  if (dat.weights) { w = 0.0; for (std::size_t i = 0; i < n; ++i) w += dat.weights[i] / static_cast<double>(n); w = std::fmin(w, 1.0); }
+  const double limit = 1e4;
+  for (std::size_t j = 0; j < p; ++j) {
+    double m = 0.0, s = 0.0;
+    for (std::size_t i = 0; i < n; ++i) m += dat.X[i * p + j] / static_cast<double>(n);
+    for (std::size_t i = 0; i < n; ++i) { const double d = dat.X[i * p + j] - m; s += d * d / static_cast<double>(n); }
+    if (r.var(1 + j, 1 + j) * s * w > limit) r.flags |= FIT_POSSIBLE_MONOTONE;
+  }
+  if (sp.aft && r.var(0, 0) * w > limit) r.flags |= FIT_POSSIBLE_MONOTONE;
+  if (sp.aft && sp.has_shape() && r.var(1 + p, 1 + p) * w > limit) r.flags |= FIT_POSSIBLE_MONOTONE;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -776,6 +1068,38 @@ inline double par_link_z(const ParSpec& sp, const std::vector<double>& th, const
   return z;
 }
 
+// limits of the hazard and of the cumulative hazard as t -> infinity (link 0). k is the power of t in the tail of H, t^k: the hazard
+// grows without bound for k > 1, vanishes for k < 1 and is the constant exp(logh1) for k = 1. Direct limits of the formulas of par_hazard().
+inline ParQ par_hazard_at_infinity(const ParSpec& sp, const std::vector<double>& th, double u) {
+  using namespace par_detail;
+  const double* sh = th.data() + 1 + sp.p;
+  const int ns = sp.nshape();
+  ParQ q; q.H = INFINITY; q.logh = -INFINITY;
+  auto power = [&](double k, double logh1) { q.logh = k > 1.0 ? INFINITY : (k < 1.0 ? -INFINITY : logh1); };
+  switch (sp.dist) {
+    case PD_EXPONENTIAL: q.logh = sp.aft ? -u : u; break;
+    case PD_WEIBULL: power(sp.aft ? std::exp(-sh[0]) : std::exp(sh[0]), sp.aft ? -u : u); break;
+    case PD_GOMPERTZ:                                     // H = e^u (e^{gt} - 1) / g: bounded for g < 0
+      if (sh[0] < 0.0) q.H = -std::exp(u) / sh[0]; else q.logh = sh[0] > 0.0 ? INFINITY : u;
+      break;
+    case PD_GENGAMMA:                                     // Q > 0: log h ~ (Q w) - log t with w = (log t - u) / sigma; Q <= 0: h -> 0
+      if (sh[1] > 0.0) power(sh[1] / std::exp(sh[0]), -u - 2.0 * std::log(sh[1]));
+      break;
+    case PD_PWEXP: q.logh = u + (ns > 0 ? sh[ns - 1] : 0.0); break;
+    case PD_RP: {                                         // log H linear in log t above the last knot
+      std::vector<double> b(ns), db(ns);
+      const double x = sp.knots.back() + 1.0;
+      rp_basis(sp.knots, x, b.data(), db.data());
+      double sv = u, sd = 0.0;
+      for (int j = 0; j < ns; ++j) { sv += sh[j] * b[j]; sd += sh[j] * db[j]; }
+      if (sd > 0.0) power(sd, sv - x); else q.H = sd < 0.0 ? 0.0 : std::exp(sv);
+      break;
+    }
+    default: break;                                       // log-normal, log-logistic: the hazard vanishes
+  }
+  return q;
+}
+
 inline ParQ par_hazard(const ParSpec& sp, const std::vector<double>& th_model, const double* xrow, double t) {
   using namespace par_detail;
   if (sp.link != 0) {
@@ -797,10 +1121,17 @@ inline ParQ par_hazard(const ParSpec& sp, const std::vector<double>& th_model, c
   std::vector<double> buf;
   const std::vector<double>& th = par_theta_row(sp, th_model, xrow, buf);
   const double u = par_u(sp, xrow, th);
+  if (t == INFINITY) return par_hazard_at_infinity(sp, th, u);
   if (sp.dist == PD_GENGAMMA) {
     const double* sh = th.data() + 1 + sp.p;
     ParQ q;
-    if (!(t > 0.0)) { q.H = 0.0; q.logh = -INFINITY; return q; }
+    if (!(t > 0.0)) {                     // the limit: for Q > 0 the density behaves as t^(1 / (Q sigma) - 1) near zero, else it vanishes
+      q.H = 0.0; q.logh = -INFINITY;
+      const double k = sh[1] > 0.0 ? 1.0 / (sh[1] * std::exp(sh[0])) : INFINITY;
+      if (k < 1.0) q.logh = INFINITY;
+      else if (k == 1.0) { const double m = 1.0 / (sh[1] * sh[1]); q.logh = std::log(sh[1]) + m * std::log(m) - lgamma_mt(m) - sh[0] - u; }
+      return q;
+    }
     const double sigma = std::exp(sh[0]), y = std::log(t), w = (y - u) / sigma;
     const double lS = gg_logS(w, sh[1]);
     q.H = -lS; q.logh = gg_logf(w, sh[1]) - sh[0] - y - lS;
@@ -857,27 +1188,12 @@ inline ParQ par_hazard(const ParSpec& sp, const std::vector<double>& th_model, c
   return q;
 }
 
-// inverse standard normal distribution function: Acklam's rational approximation refined by one
-// Halley step (Acklam 2003; the refinement gives full double precision).
-inline double qnorm_std(double p) {
-  if (!(p > 0.0)) return -INFINITY;
-  if (!(p < 1.0)) return INFINITY;
-  static const double a[] = {-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00};
-  static const double b[] = {-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02, 6.680131188771972e+01, -1.328068155288572e+01};
-  static const double c[] = {-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00, -2.549732539343734e+00, 4.374664141464968e+00, 2.938163982698783e+00};
-  static const double d[] = {7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00, 3.754408661907416e+00};
-  double x;
-  if (p < 0.02425) { const double q = std::sqrt(-2 * std::log(p)); x = (((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1); }
-  else if (p > 1 - 0.02425) { const double q = std::sqrt(-2 * std::log1p(-p)); x = -(((((c[0]*q+c[1])*q+c[2])*q+c[3])*q+c[4])*q+c[5]) / ((((d[0]*q+d[1])*q+d[2])*q+d[3])*q+1); }
-  else { const double q = p - 0.5, r = q * q; x = (((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q / (((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1); }
-  const double e = 0.5 * std::erfc(-x / std::sqrt(2.0)) - p;
-  const double u = e * 2.5066282746310002 * std::exp(x * x / 2);
-  return x - u / (1 + x * u / 2);
-}
+inline double qnorm_std(double p) { return normal_quantile(p); }
 
 // the quantile of the parametric families with a closed form at the location u; thr: the parameter row of the subject
 inline double par_quantile_closed(const ParSpec& sp, const std::vector<double>& thr, double u, double prob) {
   const double s = sp.has_shape() ? thr[sp.npar() - 1] : 0.0;
+  if (sp.aft != 0 && sp.dist == PD_LOGNORMAL) return std::exp(u + std::exp(s) * qnorm_std(prob));
   const double Hq = -std::log1p(-prob);
   if (sp.aft == 0) {
     const double h = Hq / std::exp(u);
@@ -890,7 +1206,6 @@ inline double par_quantile_closed(const ParSpec& sp, const std::vector<double>& 
   const double sigma = sp.dist == PD_EXPONENTIAL ? 1.0 : std::exp(s);
   double w;
   if (sp.dist == PD_EXPONENTIAL || sp.dist == PD_WEIBULL) w = std::log(Hq);
-  else if (sp.dist == PD_LOGNORMAL) w = qnorm_std(prob);
   else w = std::log(prob / (1.0 - prob));
   return std::exp(u + sigma * w);
 }
@@ -945,9 +1260,36 @@ inline bool par_singular_at_zero(const ParSpec& sp, const std::vector<double>& t
   if (sp.aft == 0) return sp.dist == PD_WEIBULL && s < 0.0;
   return (sp.dist == PD_WEIBULL || sp.dist == PD_LOGLOGISTIC) && s > 0.0;
 }
+// Baseline values at the nodes of par_cif for many covariate rows with the same times. When every hazard is proportional over the rows,
+// H_k(t | x) = H_k(t | ref) exp(l_k(x)) (link 0 without covariates on the shapes: the proportional hazards families, and the accelerated failure time form of
+// the exponential and Weibull models, l = -(u - u_ref) / sigma; Kalbfleisch & Prentice 2002, Sec. 2.3), the hazards are evaluated for the first row only.
+struct ParCifCache {
+  bool on = false;
+  std::vector<double> u_ref, H, h;                         // linear predictors of the reference; 21 values (20 nodes, right end) x K for every piece
+  static bool possible(const ParSpec& sp) {
+    if (sp.link != 0 || sp.anc) return false;
+    if (sp.aft) return sp.dist == PD_EXPONENTIAL || sp.dist == PD_WEIBULL;
+    return sp.dist == PD_EXPONENTIAL || sp.dist == PD_WEIBULL || sp.dist == PD_GOMPERTZ || sp.dist == PD_RP || sp.dist == PD_PWEXP;
+  }
+};
 inline void par_cif(int K, const ParSpec* sp, const std::vector<double>* th, const double* const* xrow,
                     int m, const double* times, double tmax, double* out, double* surv, double from = 0.0, double* area = nullptr,
-                    double panels = 50.0) {
+                    double panels = 50.0, ParCifCache* cache = nullptr) {
+  std::vector<double> rel;                                 // exp(l_k(x)) with a cache
+  if (cache && cache->on) {
+    rel.resize(K);
+    const bool first = cache->u_ref.empty();
+    if (first) cache->u_ref.resize(K);
+    for (int k = 0; k < K; ++k) {
+      const double u = par_u(sp[k], xrow[k], th[k]);
+      if (first) cache->u_ref[k] = u;
+      const double d = u - cache->u_ref[k];
+      const double l = !sp[k].aft ? d : sp[k].dist == PD_WEIBULL ? -d * std::exp(-th[k][1 + sp[k].p]) : -d;
+      if (!(std::fabs(l) <= 30.0)) { rel.clear(); break; }  // far from the reference, whose hazard may underflow or overflow: evaluated directly
+      rel[k] = std::exp(l);
+    }
+  }
+  std::size_t piece_id = 0;
   std::vector<double> acc(K, 0.0), hz(K);
   double mass = 0.0, H0 = 0.0;
   bool singular = false;
@@ -966,6 +1308,36 @@ inline void par_cif(int K, const ParSpec* sp, const std::vector<double>* th, con
   auto piece = [&](double a, double b) {
     const double c = 0.5 * (a + b), h = 0.5 * (b - a);
     for (int i = 0; i < 10; ++i) { node(c - h * gx[i], h * gw[i]); node(c + h * gx[i], h * gw[i]); }
+  };
+  // the values of piece `id` = [a, b] in the cache (position of the first one), and the piece summed with them
+  auto cached_values = [&](std::size_t id, double a, double b) {
+    const std::size_t at = id * 21 * static_cast<std::size_t>(K);
+    if (cache->H.size() > at) return at;
+    cache->H.resize(at + 21 * static_cast<std::size_t>(K));
+    cache->h.resize(at + 21 * static_cast<std::size_t>(K));
+    const double c = 0.5 * (a + b), h = 0.5 * (b - a);
+    for (int i = 0; i < 21; ++i) {
+      const double u = i == 20 ? b : i % 2 == 0 ? c - h * gx[i / 2] : c + h * gx[i / 2];
+      for (int k = 0; k < K; ++k) {
+        const ParQ q = par_hazard(sp[k], th[k], xrow[k], u);
+        cache->H[at + static_cast<std::size_t>(i * K + k)] = q.H / rel[k];
+        cache->h[at + static_cast<std::size_t>(i * K + k)] = std::exp(q.logh) / rel[k];
+      }
+    }
+    return at;
+  };
+  auto cached_piece = [&](std::size_t at, double a, double b) {
+    const double h = 0.5 * (b - a);
+    const double* H0k = &cache->H[at];
+    const double* h0k = &cache->h[at];
+    for (int i = 0; i < 20; ++i, H0k += K, h0k += K) {
+      double H = 0.0;
+      for (int k = 0; k < K; ++k) H += H0k[k] * rel[k];
+      const double S = std::exp(-(H - H0)), wS = h * gw[i / 2] * S;
+      if (S == 0.0) continue;
+      mass += wS;
+      for (int k = 0; k < K; ++k) acc[k] += wS * h0k[k] * rel[k];
+    }
   };
   auto Htot = [&](double u) { double H = 0; for (int j = 0; j < K; ++j) H += par_hazard(sp[j], th[j], xrow[j], u).H; return H; };
   // [0, b]: geometric pieces [b 4^-(j+1), b 4^-j] until the total cumulative hazard at the lower end c is below 1e-7; [0, c] holds
@@ -990,13 +1362,16 @@ inline void par_cif(int K, const ParSpec* sp, const std::vector<double>* th, con
   auto Ssum = [&](double u) { return std::exp(-(Htot(u) - H0)); };
   int budget = 4000;
   // one piece with total cumulative hazards Ha, Hb at its ends, refined until the identity holds
-  auto checked = [&](auto&& self, double a, double b, double Ha, double Hb, int depth) -> void {
-    const std::vector<double> before(acc);
+  std::vector<double> top(K);                               // acc before a piece of the first level
+  auto checked = [&](auto&& self, double a, double b, double Ha, double Hb, int depth, const std::size_t* at) -> void {
+    std::vector<double> deep;
+    if (depth) deep = acc; else top = acc;
+    const std::vector<double>& before = depth ? deep : top;
     const double mass_before = mass;
     const double want = std::exp(-(Ha - H0)) * -std::expm1(-(Hb - Ha));
     auto holds = [&]() { double got = 0.0; for (int k = 0; k < K; ++k) got += acc[k] - before[k]; return !(std::fabs(got - want) > 1e-11); };
     const bool graded = a == 0.0 && singular;
-    if (graded) origin(b); else piece(a, b);
+    if (graded) origin(b); else if (at) cached_piece(*at, a, b); else piece(a, b);
     if (holds()) return;
     if (a == 0.0 && !graded) { acc = before; mass = mass_before; origin(b); if (holds()) return; }
     if (depth >= 40 || budget <= 0) return;
@@ -1004,8 +1379,8 @@ inline void par_cif(int K, const ParSpec* sp, const std::vector<double>* th, con
     acc = before;
     mass = mass_before;
     const double mid = 0.5 * (a + b), Hm = Htot(mid);
-    self(self, a, mid, Ha, Hm, depth + 1);
-    self(self, mid, b, Hm, Hb, depth + 1);
+    self(self, a, mid, Ha, Hm, depth + 1, nullptr);
+    self(self, mid, b, Hm, Hb, depth + 1, nullptr);
   };
   const double plen = tmax > 0 ? tmax / panels : 1.0;
   // the hazard of a piecewise exponential model jumps at its cut points, and the third derivative of a spline log cumulative hazard
@@ -1016,15 +1391,24 @@ inline void par_cif(int K, const ParSpec* sp, const std::vector<double>* th, con
     if (sp[k].dist == PD_RP) for (double x : sp[k].knots) breaks.push_back(std::exp(x));
   }
   std::sort(breaks.begin(), breaks.end());
+  double H_end = 0.0, t_end = 0.0;                         // the total cumulative hazard at the end of the last segment
   auto segment = [&](double a0, double b0) {
     const int np = std::max(1, static_cast<int>(std::ceil((b0 - a0) / plen)));
     const double len = (b0 - a0) / np;
-    double Ha = a0 > 0.0 ? Htot(a0) : 0.0;
+    double Ha = a0 > 0.0 ? (a0 == t_end ? H_end : Htot(a0)) : 0.0;
     for (int q = 0; q < np; ++q) {
       const double a = a0 + q * len, b = q == np - 1 ? b0 : a + len;
-      const double Hb = Htot(b);
-      checked(checked, a, b, Ha, Hb, 0);
+      std::size_t at = 0;
+      double Hb = 0.0;
+      if (!rel.empty()) {
+        at = cached_values(piece_id++, a, b);
+        for (int k = 0; k < K; ++k) Hb += cache->H[at + static_cast<std::size_t>(20 * K + k)] * rel[k];
+      } else {
+        Hb = Htot(b);
+      }
+      checked(checked, a, b, Ha, Hb, 0, rel.empty() ? nullptr : &at);
       Ha = Hb;
+      H_end = Hb;
     }
   };
   double prev = from;
@@ -1032,13 +1416,13 @@ inline void par_cif(int K, const ParSpec* sp, const std::vector<double>* th, con
     const double t = times[i];
     if (t > prev) {
       double a0 = prev;
-      for (double c : breaks) if (c > a0 && c < t) { segment(a0, c); a0 = c; }
+      for (double c : breaks) if (c > a0 && c < t) { segment(a0, c); a0 = c; t_end = c; }
       segment(a0, t);
-      prev = t;
+      t_end = prev = t;
     }
     if (area) area[i] = mass;
     for (int k = 0; k < K; ++k) out[static_cast<std::size_t>(i) * K + k] = acc[k];
-    if (surv) surv[i] = Ssum(t);
+    if (surv) surv[i] = t > 0.0 && t == t_end ? std::exp(-(H_end - H0)) : Ssum(t);
   }
 }
 
@@ -1133,7 +1517,7 @@ inline double par_mean(const ParSpec& sp, const std::vector<double>& th, const d
     const double* sh = th.data() + 1 + sp.p;
     if (sp.dist == PD_EXPONENTIAL) return sp.aft ? std::exp(u) : std::exp(-u);
     const double sg = std::exp(sh[0]);
-    if (sp.dist == PD_WEIBULL) return sp.aft ? std::exp(u + std::lgamma(1.0 + sg)) : std::exp(-u / sg + std::lgamma(1.0 + 1.0 / sg));
+    if (sp.dist == PD_WEIBULL) return sp.aft ? std::exp(u + lgamma_mt(1.0 + sg)) : std::exp(-u / sg + lgamma_mt(1.0 + 1.0 / sg));
     if (sp.dist == PD_LOGNORMAL) return std::exp(u + 0.5 * sg * sg);
     if (sp.dist == PD_LOGLOGISTIC) {
       if (!(sg < 1.0)) return INFINITY;
@@ -1148,7 +1532,7 @@ inline double par_mean(const ParSpec& sp, const std::vector<double>& th, const d
       const double b = sg / Q, r = sg * Q;
       return std::exp(u + (k + b - 0.5) * std::log1p(r) - b + (1.0 / (1.0 + r) - 1.0) / (12.0 * k));
     }
-    return std::exp(u + (sg / Q) * std::log(Q * Q) + std::lgamma(a) - std::lgamma(k));
+    return std::exp(u + (sg / Q) * std::log(Q * Q) + lgamma_mt(a) - lgamma_mt(k));
   }
   if (sp.dist == PD_PWEXP) {
     const double u = par_u(sp, xrow, th);
@@ -1180,21 +1564,62 @@ inline double par_mean(const ParSpec& sp, const std::vector<double>& th, const d
   return INFINITY;
 }
 
-// Standard errors by the delta method with a central-difference gradient of the predicted quantity
-// in the parameters: se^2 = g' V g. q(theta) returns the quantity; h_j = 1e-5 max(1, |theta_j|).
-template <class Q> double delta_se(Q&& q, std::vector<double> th, const std::vector<double>& V) {
-  const std::size_t P = th.size();
-  std::vector<double> g(P);
-  for (std::size_t j = 0; j < P; ++j) {
-    const double h = 1e-5 * std::fmax(1.0, std::fabs(th[j])), keep = th[j];
-    th[j] = keep + h; const double up = q(th);
-    th[j] = keep - h; const double dn = q(th);
-    th[j] = keep;
-    g[j] = (up - dn) / (2.0 * h);
+// Root of a covariance matrix, V = sum_k r_k r_k', by the Cholesky factorisation with diagonal pivoting (Golub & Van Loan 2013, Matrix
+// Computations, 4th ed., sec. 4.2.8) on the correlation scale; directions whose remaining variance is below 1e-14 of that of the parameter are
+// left out, so that a variance without full rank (few clusters) has a root as well.
+struct VarRoot {
+  std::size_t P = 0;
+  std::vector<double> r;                  // the vectors r_k one after another, P values each
+  bool ok = false;                        // false: a variance that is not finite or negative
+  VarRoot() = default;
+  VarRoot(std::size_t p, const double* V) : P(p) {
+    std::vector<double> sd(P), A(P * P);
+    for (std::size_t a = 0; a < P; ++a) {
+      const double v = V[a * P + a];
+      if (!std::isfinite(v) || v < 0.0) return;
+      sd[a] = std::sqrt(v);
+    }
+    for (std::size_t a = 0; a < P; ++a)
+      for (std::size_t b = 0; b < P; ++b) {
+        const double v = 0.5 * (V[a * P + b] + V[b * P + a]);
+        if (!std::isfinite(v)) return;
+        A[a * P + b] = sd[a] > 0.0 && sd[b] > 0.0 ? v / sd[a] / sd[b] : 0.0;
+      }
+    ok = true;
+    for (std::size_t k = 0; k < P; ++k) {
+      std::size_t m = 0;
+      // the first of nearly equal pivots: all are 1 at the start, and rounding must not choose the directions (reproducible on every platform)
+      for (std::size_t a = 1; a < P; ++a) if (A[a * P + a] > A[m * P + m] * (1.0 + 1e-6)) m = a;
+      if (!(A[m * P + m] > 1e-14)) break;
+      const double d = std::sqrt(A[m * P + m]);
+      std::vector<double> c(P);
+      for (std::size_t a = 0; a < P; ++a) c[a] = A[a * P + m] / d;
+      for (std::size_t a = 0; a < P; ++a) for (std::size_t b = 0; b < P; ++b) A[a * P + b] -= c[a] * c[b];
+      for (std::size_t a = 0; a < P; ++a) { A[a * P + m] = A[m * P + a] = 0.0; r.push_back(c[a] * sd[a]); }
+    }
   }
+  std::size_t rank() const { return P ? r.size() / P : 0; }
+  const double* dir(std::size_t k) const { return r.data() + k * P; }
+};
+constexpr double kDeltaStep = 1e-4;       // step of the differences below, in standard errors
+
+// Standard errors by the delta method, se^2 = g' V g = sum_k (g' r_k)^2 with V = sum_k r_k r_k'. The derivatives g' r_k along the
+// directions r_k are central differences of the predicted quantity with the step kDeltaStep: every step is the same small part of a
+// standard error, whatever the units of the covariates and of time. q(theta) returns the quantity.
+template <class Q> double delta_se(Q&& q, const std::vector<double>& th, const VarRoot& root) {
+  if (!root.ok) return std::numeric_limits<double>::quiet_NaN();
+  const std::size_t P = th.size();
+  std::vector<double> t(P);
   double v = 0.0;
-  for (std::size_t a = 0; a < P; ++a) for (std::size_t b = 0; b < P; ++b) v += g[a] * V[a * P + b] * g[b];
-  return v >= 0.0 ? std::sqrt(v) : std::numeric_limits<double>::quiet_NaN();
+  for (std::size_t k = 0; k < root.rank(); ++k) {
+    const double* d = root.dir(k);
+    for (std::size_t j = 0; j < P; ++j) t[j] = th[j] + kDeltaStep * d[j];
+    const double up = q(t);
+    for (std::size_t j = 0; j < P; ++j) t[j] = th[j] - kDeltaStep * d[j];
+    const double g = (up - q(t)) / (2.0 * kDeltaStep);
+    v += g * g;
+  }
+  return std::isfinite(v) ? std::sqrt(v) : std::numeric_limits<double>::quiet_NaN();
 }
 
 }  // namespace survcore

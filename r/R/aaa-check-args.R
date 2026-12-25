@@ -5,16 +5,24 @@
                     "nsplit", "ntime", "bags", "band", "calibration_band", "max_iter", "nlambda", "phi_reps", "phi_size", "censoring_grid")
 .sx_vector_args <- c("power", "p", "ratio", "hr", "n", "survival", "followup", "accrual", "events", "z")
 # arguments that some functions accept without any check of their own; the others check themselves, with their own messages
-.sx_domain_args <- c("seed", "rng", "tau", "sides", "ratio", "tol", "df", "knots", "cuts", "lwd", "cex", "nimpute", "bs_prob", "quantiles", "ps_formula", "tt", "threads")
+.sx_domain_args <- c("seed", "rng", "tau", "sides", "ratio", "tol", "df", "knots", "cuts", "lwd", "lty", "cex", "xlim", "ylim", "nimpute", "bs_prob", "quantiles", "ps_formula", "tt", "threads")
+# the largest whole number that the routines take, and the largest number of threads
+.sx_int_max <- .Machine$integer.max
+.sx_threads_max <- 1024L
+# arguments that hold values in a row: a matrix of several rows and columns has no order that could be meant
+.sx_row_args <- c("times", "tau", "knots", "cuts", "breaks", "landmarks", "thresholds", "cutoffs", "horizon", "t", "quantiles", "pseudo_time", "mark.times", "hr", "z", "events",
+                  "events2", "planned_events", "coef", "lambda", "init", "info2", "theta", "subset", "levels", "p", "n", "power", "xlim", "ylim", "col", "lty", "lwd", "labels", "cause.names", "cause")
 .sx_text_args <- c("title", "subtitle", "xlab", "ylab", "caption", "main")
 
 # arguments whose range only some functions leave unchecked (the others give their own, more specific messages)
 .sx_domain_funs <- list(
-  level = c("aj", "average_effect", "cindex", "estimates", "hazard_np", "hazard_plot", "importance", "km", "tt_effect"),
-  cause = c("adjusted_risk", "cif_data", "cif_plot", "cindex", "directcif", "dist_plot", "fg", "fg_path", "gray_test",
-            "partial_dependence", "predictive_bound"),
+  level = c("aj", "auc_t", "average_effect", "brier_score", "cindex", "estimates", "hazard_np", "hazard_plot", "importance", "km", "tt_effect"),
+  cause = c("adjusted_risk", "auc_t", "brier_score", "calibration", "cif_data", "cifreg_binom", "cif_plot", "cindex", "decision_curve", "directcif", "dist_plot", "fg", "fg_path", "gray_test",
+            "landmark", "model_guide", "partial_dependence", "predictive_bound", "pseudo_glm"),
   bw = "hazard_np",
-  max_iter = c("cox", "csc", "cure", "directcif", "fg", "parsurv", "turnbull"))
+  gamma = "cif_coherent",
+  pseudo_time = "rforest", pseudo_cause = "rforest",
+  max_iter = c("cifreg_binom", "cox", "csc", "cure", "directcif", "fg", "parsurv", "pseudo_glm", "turnbull"))
 
 # the kind of every argument of a function follows from its default only: worked out once per function and kept
 .sx_ca_cache <- new.env(parent = emptyenv())
@@ -29,13 +37,14 @@
     count <- a %in% .sx_count_args && (number || is.null(def))
     text <- a %in% .sx_text_args
     data <- a == "data"
-    named <- a %in% c("times", "cause", "reference", "scale", "baseline", "grid", "horizon", "t", "mtry", "tree", "level", "cure", "terms", "col")
+    named <- a %in% c("times", "cause", "reference", "scale", "baseline", "grid", "horizon", "t", "mtry", "tree", "level", "cure", "terms", "col", "labels", "conf.int", "init")
     domain <- a %in% .sx_domain_args || fname %in% .sx_domain_funs[[a]]
     # an argument that takes one of a few words (the default lists them; link of directcif() also takes a number): a number, a flag or a list is not one of them
+    row <- a %in% .sx_row_args
     choice <- a != "link" && a != "forms" && !(flag || number || count || text || data || named || domain) && is.call(def) && identical(def[[1L]], quote(c)) && length(def) > 2L && all(vapply(as.list(def)[-1L], is.character, NA))
-    if (flag || number || count || text || data || named || domain || choice)
+    if (flag || number || count || text || data || named || domain || choice || row)
       out[[a]] <- list(required = required, def = def, flag = flag, number = number, count = count, text = text, data = data,
-                       named = named, domain = domain, choice = choice)
+                       named = named, domain = domain, choice = choice, row = row)
   }
   list(kinds = out, names = names(fml))
 }
@@ -43,7 +52,11 @@
 .sx_check_args <- function() {
   fun <- sys.function(sys.parent())
   fname <- tryCatch(as.character(sys.call(sys.parent())[[1L]]), error = function(e) "")
-  fname <- fname[length(fname)]
+  fname <- if (length(fname)) fname[length(fname)] else ""
+  # do.call(directcif, ...) and a copy of the function under another name: the name is found from the function itself
+  ns <- topenv()
+  if (!nzchar(fname) || !identical(ns[[fname]], fun))
+    for (a in unique(unlist(.sx_domain_funs))) if (identical(ns[[a]], fun)) { fname <- a; break }
   env <- parent.frame()
   info <- if (nzchar(fname)) .sx_ca_cache[[fname]]
   if (is.null(info) || !identical(info$fun, fun)) { info <- .sx_ca_kinds(fun, fname); info$fun <- fun; if (nzchar(fname)) assign(fname, info, envir = .sx_ca_cache) }
@@ -54,6 +67,7 @@
     data <- k$data; named <- k$named; domain <- k$domain; choice <- k$choice
     v <- get(a, envir = env, inherits = FALSE)
     if (!required && identical(v, def)) next
+    if (k$row && is.matrix(v) && min(dim(v)) > 1L) stop(a, " must be a vector, not a matrix", call. = FALSE)
     if (choice && !is.null(v) && !is.character(v))
       stop(a, " must be one of ", paste0('"', as.list(def)[-1L], '"', collapse = ", "), call. = FALSE)
     if (choice) next
@@ -92,6 +106,43 @@
   invisible(TRUE)
 }
 
+# match.arg() of the package: as in R, with a message that names the argument and shows the value given
+match.arg <- function(arg, choices, several.ok = FALSE) {
+  e <- substitute(arg)
+  if (missing(choices)) {
+    up <- sys.parent()
+    choices <- eval(formals(sys.function(up))[[as.character(e)]], envir = sys.frame(up))
+  }
+  if (is.null(arg)) return(choices[1L])
+  words <- all.names(e, functions = FALSE)
+  a <- if (is.call(e) && is.character(e[[length(e)]])) e[[length(e)]] else words[length(words)]
+  bad <- function(given = "") stop(a, " must be ", if (several.ok) "any of " else "one of ", paste0('"', choices, '"', collapse = ", "), given, call. = FALSE)
+  if (!is.character(arg)) bad()
+  if (!several.ok) {
+    if (identical(arg, choices)) return(arg[1L])
+    if (length(arg) != 1L) bad(paste0(", not ", length(arg), " values"))
+  } else if (!length(arg)) bad()
+  i <- pmatch(arg, choices, nomatch = 0L, duplicates.ok = TRUE)
+  wrong <- arg[i == 0L]
+  if (length(wrong) && (!several.ok || all(i == 0L))) bad(if (is.na(wrong[1L])) ", not NA" else paste0(", not \"", wrong[1L], "\""))
+  choices[i[i > 0L]]
+}
+
+# a column of data given by its name; `what` is the argument that names it
+.sx_column <- function(v, data, what, fn = NULL) {
+  if (!(is.character(v) && length(v) == 1L)) return(v)
+  if (is.null(data) || !v %in% names(data))
+    stop(if (!is.null(fn)) paste0(fn, "(): "), what, " = '", v, "' is not a column of data", if (is.null(data)) " (no data was given)" else "", call. = FALSE)
+  data[[v]]
+}
+
+# vectors with one value per subject of the functions that take vectors; a data frame, a function or an environment has no such values
+.sx_check_vectors <- function(...) {
+  v <- list(...)
+  for (a in names(v)) if (!is.null(v[[a]]) && (!is.atomic(v[[a]]) || is.matrix(v[[a]]))) stop(a, " must be a vector with one value per subject", call. = FALSE)
+  invisible(TRUE)
+}
+
 # arguments with the same meaning in every function that has them
 .sx_check_named <- function(a, v, def, args) {
   bad <- function(what) stop(a, " must be ", what, call. = FALSE)
@@ -100,19 +151,26 @@
     times = {
       if (!(is.numeric(v) && length(v) && !anyNA(v))) bad("numbers, without missing values")
       if (any(v < 0)) bad("non-negative numbers (a time is counted from the origin of the follow-up)")
-      # predictions accept Inf (the plateau); curves with bootstrap intervals do not
-      if ("B" %in% args && !all(is.finite(v))) bad("finite numbers")
+      # predictions accept Inf (the plateau); curves with bootstrap intervals, figures and the tools of a forest do not
+      if (any(c("B", "xlab", "tree", "ngrid", "matrix") %in% args) && !all(is.finite(v))) bad("finite numbers")
     },
     grid = {
       if (!(is.numeric(v) && length(v) && all(is.finite(v)) && !(length(v) == 1L && v <= 0)) || (is.numeric(def) && length(v) != 1L)) bad("positive, finite numbers")
-      if (is.numeric(def) && v != trunc(v)) bad("a whole number of time points")
+      if (is.numeric(def) && (v != trunc(v) || v > 1e6)) bad("a whole number of time points (at most 1000000)")
     },
     horizon = if (!(is.numeric(v) && length(v) && all(is.finite(v)) && all(v > 0))) bad("positive, finite numbers"),
     t = if (!(is.numeric(v) && length(v) && all(is.finite(v)))) bad("finite numbers"),
-    mtry = , tree = if (!(is.numeric(v) && length(v) == 1L && is.finite(v))) bad("one number"),
-    level = if (!(is.numeric(v) && length(v) == 1L && !is.na(v))) bad("one number"),
+    mtry = , tree = if (!(is.numeric(v) && length(v) == 1L && is.finite(v) && v <= .sx_int_max)) bad("one whole number, 1 or larger"),
+    level = {
+      if (!(is.numeric(v) && length(v) == 1L && !is.na(v))) bad("one number")
+      if (args[1L] %in% c("x", "object") && !(v > 0 && v < 1)) bad("a number between 0 and 1")    # methods of a fit
+    },
+    # names of the curves of a figure: how many are needed is known to the figure only (.sx_curve_names)
+    labels = if (!is.null(v) && !(is.character(v) && length(v) && !anyNA(v) || is.factor(v) && !anyNA(v) || is.expression(v))) bad("texts, one for each curve"),
+    conf.int = if (!(isTRUE(v) || isFALSE(v))) bad("TRUE or FALSE"),
+    init = if (!is.null(v) && !(is.numeric(v) && length(v) && all(is.finite(v)))) bad("finite numbers, or NULL"),
     # a cause is a number; only sim_study() also takes the name of a cause
-    cause = if ((is.numeric(def) && length(v) != 1L) || !(plain && length(v) && !anyNA(v) && (is.numeric(v) && all(is.finite(v)) || "nrep" %in% args))) bad("the number of a cause"),
+    cause = if ((args[1L] %in% c("x", "object") && is.numeric(v) && length(v) && all(is.finite(v)) && any(v < 1 | v != trunc(v))) || (is.numeric(v) && any(is.finite(v) & v > .sx_int_max))) bad("a whole number, 1 or larger") else if ((is.numeric(def) && length(v) != 1L) || !(plain && length(v) && !anyNA(v) && (is.numeric(v) && all(is.finite(v)) || "nrep" %in% args))) bad("the number of a cause"),
     reference = if (!(plain && length(v) == 1L && !is.na(v))) bad("one value"),
     scale = if (("baseline" %in% args || is.character(def)) && !(is.character(v) && length(v) && !anyNA(v))) bad("text"),
     baseline = if ((is.character(def) || is.null(def)) && !is.function(v) && !(length(v) && (is.list(v) || is.character(v) && !anyNA(v)))) bad("the name of a baseline"),
@@ -120,8 +178,8 @@
     terms = if (!(is.character(v) && length(v) && !anyNA(v))) bad("the names of model terms"),
     col = if (!is.null(v) && !(is.atomic(v) && !is.factor(v) && length(v) &&
         (is.character(v) && !inherits(tryCatch(suppressWarnings(grDevices::col2rgb(v)), error = function(e) e), "error") ||
-         is.numeric(v) && all(is.na(v) | (is.finite(v) & v >= 0 & v == trunc(v))))))
-      bad("colours: names, hexadecimal codes or positions in the palette"))
+         is.numeric(v) && !any(is.nan(v)) && all(is.na(v) | (v >= 1 & v <= .sx_int_max & v == trunc(v))))))
+      bad("colours: names, hexadecimal codes or positions in the palette (1, 2, ...)"))
   invisible(TRUE)
 }
 
@@ -129,26 +187,40 @@
 .sx_check_domain <- function(a, v, fname = "") {
   bad <- function(what) stop(a, " must be ", what, call. = FALSE)
   one <- function(x) is.numeric(x) && length(x) == 1L && is.finite(x)
-  whole <- function(x, lo = 1) one(x) && x == trunc(x) && x >= lo
+  whole <- function(x, lo = 1, up = .sx_int_max) one(x) && x == trunc(x) && x >= lo && x <= up
   switch(a,
     level = if (is.numeric(v) && !all(is.finite(v) & v > 0 & v < 1)) bad("a number between 0 and 1"),
-    cause = if (is.numeric(v) && (anyNA(v) || any(v < 1) || any(v != trunc(v)))) bad("a whole number, 1 or larger"),
-    max_iter = if (!(is.numeric(v) && whole(v, 0))) bad("a whole number, zero or larger"),
-    bw = if (!is.null(v) && !(is.numeric(v) && length(v) && all(is.finite(v)) && all(v > 0))) bad("positive numbers, or NULL"),
-    seed = if (!is.null(v) && !(one(v) && v == trunc(v))) bad("one whole number, or NULL"),
+    cause = if (is.numeric(v) && (anyNA(v) || any(v < 1) || any(v != trunc(v)) || any(v > .sx_int_max))) bad("a whole number, 1 or larger"),
+    max_iter = if (!whole(v, if (fname == "fg") 1 else 0)) bad(if (fname == "fg") "a whole number, 1 or larger" else "a whole number, zero or larger"),
+    gamma = if (!(one(v) && v > 0 && v < 1)) bad("a number between 0 and 1"),
+    bw = if (!is.null(v) && !(is.numeric(v) && length(v) == 1L && is.finite(v) && v > 0)) bad("one positive number, or NULL"),
+    seed = if (!is.null(v) && !whole(v, -.sx_int_max)) bad("one whole number between -2147483647 and 2147483647, or NULL"),
     tol = if (!(one(v) && v > 0 && v < 1)) bad("one positive number below 1 (a relative tolerance)"),
     tau = if (!is.null(v) && !fname %in% c("sample_size_surv", "power_surv", "sample_size_surv", "") && !(is.numeric(v) && length(v) && !anyNA(v) && all(v > 0))) bad("positive times (Inf: the whole follow-up)"),
     sides = if (!(is.numeric(v) && length(v) == 1L && v %in% 1:2)) bad("1 or 2"),
     ratio = if (!(is.numeric(v) && length(v) && all(is.finite(v)) && all(v > 0))) bad("positive, finite numbers"),
     rng = if (!(is.null(v) || identical(v, c("R", "core")) || is.character(v) && length(v) == 1L && v %in% c("R", "core"))) bad("\"R\" or \"core\""),
-    df = if (!is.null(v) && !whole(v)) bad("a whole number, 1 or larger"),
-    threads = if (!whole(v)) bad("a whole number, 1 or larger"),
-    knots = , cuts = if (!is.null(v) && !is.list(v) && !(is.numeric(v) && length(v) && all(is.finite(v)))) bad("finite numbers, or NULL"),
-    lwd = , cex = if (!(is.numeric(v) && length(v) && all(is.finite(v)) && all(v > 0))) bad("positive numbers"),
+    df = if (!is.null(v) && !whole(v, up = 1e4)) bad("a whole number, 1 or larger (at most 10000)"),
+    threads = if (!whole(v, up = .sx_threads_max)) bad("a whole number, 1 or larger (at most 1024)"),
+    knots = , cuts = if (!is.null(v) && !(is.list(v) && !is.data.frame(v) && length(v)) && !(is.numeric(v) && length(v) && all(is.finite(v)))) bad("finite numbers, or NULL"),
+    lwd = , cex = if (!(is.numeric(v) && length(v) && all(is.finite(v)) && all(v > 0 & v <= 100))) bad("positive numbers (at most 100)"),
+    xlim = , ylim = if (!is.null(v) && !(is.numeric(v) && length(v) == 2L && all(is.finite(v)) && v[1L] < v[2L])) bad("two finite numbers, the smaller one first, or NULL"),
+    lty = if (!is.null(v) && !(is.atomic(v) && !is.factor(v) && length(v) && (is.numeric(v) && all(is.finite(v)) && all(v >= 0 & v <= 1e6 & v == trunc(v)) ||
+        is.character(v) && all(grepl("^([1-9A-Fa-f]{2}){1,4}$", v) | v %in% c("blank", "solid", "dashed", "dotted", "dotdash", "longdash", "twodash")))))
+      bad("line types: whole numbers (1 solid, 2 dashed, 3 dotted, ...) or names such as \"dashed\""),
+    pseudo_time = if (!is.null(v) && !(is.numeric(v) && length(v) && all(is.finite(v)) && all(v > 0) && !anyDuplicated(v))) bad("one or more distinct positive times"),
+    pseudo_cause = if (!whole(v)) bad("a whole number of at least 1"),
     nimpute = if (!whole(v)) bad("a whole number, 1 or larger"),
     bs_prob = if (!(one(v) && v > 0 && v <= 1)) bad("a number above 0 and up to 1"),
     quantiles = if (!(is.numeric(v) && length(v) && all(is.finite(v)) && all(v > 0 & v < 1))) bad("numbers between 0 and 1"),
     ps_formula = if (!is.null(v) && !inherits(v, "formula")) bad("a formula, or NULL"),
-    tt = if (!is.null(v) && !is.function(v) && !is.list(v)) bad("a function, a list of functions, or NULL"))
+    tt = if (!is.null(v) && !is.function(v) && !(is.list(v) && length(v) && all(vapply(v, is.function, NA)))) bad("a function, a list of functions, or NULL"))
   invisible(TRUE)
+}
+
+# the names of the curves of a figure: those given by the user, one for each curve and never recycled, or the default names
+.sx_curve_names <- function(labels, default) {
+  if (is.null(labels)) return(default)
+  if (length(labels) != length(default)) stop("labels must have ", length(default), " element", if (length(default) != 1L) "s", ", one for each curve", call. = FALSE)
+  if (is.factor(labels)) as.character(labels) else labels
 }

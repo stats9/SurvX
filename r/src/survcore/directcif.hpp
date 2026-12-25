@@ -239,6 +239,11 @@ int base_u(int type, double t, const T* q, const T& alpha, T& u, T* logdu) {
       logdL = (-1.0) * t_softplus((-1.0) * q[0]) + logg + L;
     }
   }
+  if (fixed_zero(alpha)) {                       // proportional hazards: phi(0) = 1
+    u = L;
+    if (logdu) *logdu = logdL;
+    return std::isfinite(val(u)) ? 0 : 1;
+  }
   const T aL = alpha * L;
   u = L * t_phi(aL);
   if (logdu) *logdu = logdL + aL;
@@ -250,11 +255,27 @@ int base_u(int type, double t, const T* q, const T& alpha, T& u, T* logdu) {
 // At t = infinity only F is produced; F = 1 when the baseline is proper.
 template <class T>
 bool direct_Ff(int type, double t, const T* q, const T& alpha, const T& eta, T* F, T* logf) {
+  // covariates far from 0: e^eta and u(t) overflow and underflow although their product is moderate; eta is then added to the
+  // logarithm of the level of the baseline (the identity of direct_centre.hpp), where the two cancel
+  if (std::fabs(val(eta)) > 100.0 && (type == BASE_GOMPERTZ || type == BASE_GOMPERTZ3 || type == BASE_WEIBULL || type == BASE_SPLINE)) {
+    T r[3] = {q[0], q[1], q[2]};
+    if (type == BASE_WEIBULL) r[0] = r[0] + eta * t_exp((-1.0) * q[1]);
+    else if (type == BASE_SPLINE) r[0] = r[0] + eta;
+    else r[1] = r[1] + eta;
+    return direct_Ff<T>(type, t, r, alpha, T(0.0), F, logf);
+  }
   T u, logdu;
   const int rc = base_u(type, t, q, alpha, u, std::isinf(t) ? nullptr : &logdu);
   if (rc == 1) return false;
   if (rc == 2) { if (F) *F = T(1.0); return true; }
-  const T eu = t_exp(eta) * u, v = alpha * eu;
+  const T eu = exp_times(eta, u);
+  if (fixed_zero(alpha)) {                       // proportional hazards: psi(0) = 1, log(1 + 0) = 0
+    if (!std::isfinite(val(eu))) return false;
+    if (F) { const double e = std::exp(-val(eu)); *F = unary(eu, -std::expm1(-val(eu)), e, -e); }
+    if (logf && !std::isinf(t)) *logf = eta + logdu + (-1.0) * eu;
+    return true;
+  }
+  const T v = alpha * eu;
   if (!(val(v) > -1.0) || !std::isfinite(val(v))) return false;
   const T A = eu * t_psi(v);
   if (F) { const double e = std::exp(-val(A)); *F = unary(A, -std::expm1(-val(A)), e, -e); }
@@ -345,16 +366,27 @@ class DirectCIFModel {
   // text after it (conditioning on survival to the truncation time); extension of the likelihood of Jeong & Fine, project
   // rule 10(c), ADR-027. Case weights multiply each log contribution (frequency weights).
   void eval_range(const std::vector<double>& th, Eval& out, bool need_hess, std::size_t i0, std::size_t i1) const {
+    std::size_t nb = 0;
+    bool fixed = true;
+    for (int k = 0; k < s_.K; ++k) { nb = std::max(nb, s_.baseline[k] == BASE_SPLINE ? std::size_t(2) : nb_[k]); fixed = fixed && !s_.alpha_free[k]; }
+    if (fixed && nb <= 2) eval_rows<Dual2<3>>(th, out, need_hess, i0, i1);
+    else if (fixed) eval_rows<Dual2<4>>(th, out, need_hess, i0, i1);
+    else eval_rows<D2>(th, out, need_hess, i0, i1);
+  }
+  // D: the local variables of one cause at one time, that is the baseline parameters (at most 3), alpha at 3 when it is estimated, and eta last
+  template <class D>
+  void eval_rows(const std::vector<double>& th, Eval& out, bool need_hess, std::size_t i0, std::size_t i1) const {
+    constexpr int ETA = D::N - 1;
     const std::size_t P = P_;
     const int K = s_.K;
     out.ll = 0.0;
     out.g.assign(P, 0.0);
     if (out.H.n != P) out.H = Mat(P);
     out.H.zero();
-    std::vector<D2> F(K);
+    std::vector<D> F(K);
     std::vector<double> gs(P), gsL(P), z, dz;
     std::vector<Term> terms, termsL;
-    D2 lf, q[3];
+    D lf, q[3];
     for (std::size_t i = i0; i < i1; ++i) {
       const double w = w_ ? w_[i] : 1.0;
       if (w_ && !(w > 0.0)) continue;                  // weight 0: the subject does not contribute
@@ -365,18 +397,18 @@ class DirectCIFModel {
       if (c >= 1 && time2_ && time2_[i] > t) {
         const int k = c - 1;
         const double Rt = time2_[i];
-        locals<D2>(th, k, Rt, nullptr, nullptr, q, z, dz, vr);
-        D2 FR, FL;
-        if (!direct_Ff<D2>(s_.baseline[k], Rt, q, D2::variable(3, alpha_of(th, k)), D2::variable(4, eta_of(th, k, x) + offset_of(i, k)), &FR, nullptr)) { bad(out); return; }
-        make_terms(k, x, z.data(), dz.data(), terms, vr);
+        locals<D>(th, k, Rt, nullptr, nullptr, q, z, dz, vr);
+        D FR, FL;
+        if (!direct_Ff<D>(s_.baseline[k], Rt, q, alpha_as<D>(th, k), D::variable(ETA, eta_of(th, k, x) + offset_of(i, k)), &FR, nullptr)) { bad(out); return; }
+        make_terms(k, x, z.data(), dz.data(), terms, vr, ETA);
         double FLv = 0.0;
         const bool hasL = t > 0.0;
         if (hasL) {
           const double* zr = zrow_[k].empty() ? nullptr : &zrow_[k][i * nb_[k]];
           const double* dr = dzrow_[k].empty() ? nullptr : &dzrow_[k][i * nb_[k]];
-          locals<D2>(th, k, t, zr, dr, q, z, dz, vr);
-          if (!direct_Ff<D2>(s_.baseline[k], t, q, D2::variable(3, alpha_of(th, k)), D2::variable(4, eta_of(th, k, x) + offset_of(i, k)), &FL, nullptr)) { bad(out); return; }
-          make_terms(k, x, zr ? zr : z.data(), dr ? dr : dz.data(), termsL, vr);
+          locals<D>(th, k, t, zr, dr, q, z, dz, vr);
+          if (!direct_Ff<D>(s_.baseline[k], t, q, alpha_as<D>(th, k), D::variable(ETA, eta_of(th, k, x) + offset_of(i, k)), &FL, nullptr)) { bad(out); return; }
+          make_terms(k, x, zr ? zr : z.data(), dr ? dr : dz.data(), termsL, vr, ETA);
           FLv = FL.v;
         }
         const double Dv = FR.v - FLv;
@@ -397,11 +429,11 @@ class DirectCIFModel {
         const int k = c - 1;
         const double* zr = zrow_[k].empty() ? nullptr : &zrow_[k][i * nb_[k]];
         const double* dr = dzrow_[k].empty() ? nullptr : &dzrow_[k][i * nb_[k]];
-        locals<D2>(th, k, t, zr, dr, q, z, dz, vr);
-        if (!direct_Ff<D2>(s_.baseline[k], t, q, D2::variable(3, alpha_of(th, k)), D2::variable(4, eta_of(th, k, x) + offset_of(i, k)), nullptr, &lf) ||
+        locals<D>(th, k, t, zr, dr, q, z, dz, vr);
+        if (!direct_Ff<D>(s_.baseline[k], t, q, alpha_as<D>(th, k), D::variable(ETA, eta_of(th, k, x) + offset_of(i, k)), nullptr, &lf) ||
             !std::isfinite(lf.v)) { bad(out); return; }
         out.ll += w * lf.v;
-        make_terms(k, x, zr ? zr : z.data(), dr ? dr : dz.data(), terms, vr);
+        make_terms(k, x, zr ? zr : z.data(), dr ? dr : dz.data(), terms, vr, ETA);
         add_terms(terms, lf, w, out, need_hess, nullptr);
       } else {
         double S = 1.0;
@@ -410,8 +442,8 @@ class DirectCIFModel {
         for (int k = 0; k < K && ok; ++k) {
           const double* zr = zrow_[k].empty() ? nullptr : &zrow_[k][i * nb_[k]];
           const double* dr = dzrow_[k].empty() ? nullptr : &dzrow_[k][i * nb_[k]];
-          locals<D2>(th, k, t, zr, dr, q, z, dz, vr);
-          ok = direct_Ff<D2>(s_.baseline[k], t, q, D2::variable(3, alpha_of(th, k)), D2::variable(4, eta_of(th, k, x) + offset_of(i, k)), &F[k], nullptr);
+          locals<D>(th, k, t, zr, dr, q, z, dz, vr);
+          ok = direct_Ff<D>(s_.baseline[k], t, q, alpha_as<D>(th, k), D::variable(ETA, eta_of(th, k, x) + offset_of(i, k)), &F[k], nullptr);
           S -= F[k].v;
         }
         if (!ok || !(S > 0.0)) { bad(out); return; }
@@ -419,7 +451,7 @@ class DirectCIFModel {
         for (int k = 0; k < K; ++k) {
           const double* zr = zrow_[k].empty() ? nullptr : &zrow_[k][i * nb_[k]];
           const double* dr = dzrow_[k].empty() ? nullptr : &dzrow_[k][i * nb_[k]];
-          make_terms(k, x, zr ? zr : z.data(), dr ? dr : dz.data(), terms, vr);
+          make_terms(k, x, zr ? zr : z.data(), dr ? dr : dz.data(), terms, vr, ETA);
           add_terms(terms, F[k], w * (-1.0 / S), out, need_hess, gs.data());
         }
         if (need_hess)                                 // -(grad sum F)(grad sum F)^T / S^2
@@ -441,8 +473,8 @@ class DirectCIFModel {
         for (int k = 0; k < K && ok; ++k) {
           const double* zr = zent_[k].empty() ? nullptr : &zent_[k][i * nb_[k]];
           const double* dr = dzent_[k].empty() ? nullptr : &dzent_[k][i * nb_[k]];
-          locals<D2>(th, k, e, zr, dr, q, z, dz, vr);
-          ok = direct_Ff<D2>(s_.baseline[k], e, q, D2::variable(3, alpha_of(th, k)), D2::variable(4, eta_of(th, k, x) + offset_of(i, k)), &F[k], nullptr);
+          locals<D>(th, k, e, zr, dr, q, z, dz, vr);
+          ok = direct_Ff<D>(s_.baseline[k], e, q, alpha_as<D>(th, k), D::variable(ETA, eta_of(th, k, x) + offset_of(i, k)), &F[k], nullptr);
           Se -= F[k].v;
         }
         if (!ok || !(Se > 0.0)) { bad(out); return; }
@@ -451,7 +483,7 @@ class DirectCIFModel {
         for (int k = 0; k < K; ++k) {
           const double* zr = zent_[k].empty() ? nullptr : &zent_[k][i * nb_[k]];
           const double* dr = dzent_[k].empty() ? nullptr : &dzent_[k][i * nb_[k]];
-          make_terms(k, x, zr ? zr : z.data(), dr ? dr : dz.data(), terms, vr);
+          make_terms(k, x, zr ? zr : z.data(), dr ? dr : dz.data(), terms, vr, ETA);
           add_terms(terms, F[k], w * (1.0 / Se), out, need_hess, gs.data());
         }
         if (need_hess)                                 // +(grad sum F)(grad sum F)^T / S(e)^2
@@ -471,24 +503,34 @@ class DirectCIFModel {
   // Gradient of F_k(t; x) with respect to all parameters (delta method). Returns F.
   double cif_grad(const std::vector<double>& th, int k, const double* x, double t, std::vector<double>& grad,
                   double off = 0.0, const double* vrow = nullptr) const {
+    if (!defined_row(x, off, vrow)) { grad.assign(P_, std::numeric_limits<double>::quiet_NaN()); return std::numeric_limits<double>::quiet_NaN(); }
     grad.assign(P_, 0.0);
     if (t <= 0.0) return 0.0;
     D2 q[3], F;
     std::vector<double> z, dz;
     locals<D2>(th, k, t, nullptr, nullptr, q, z, dz, vrow);
-    if (!direct_Ff<D2>(s_.baseline[k], t, q, D2::variable(3, alpha_of(th, k)), D2::variable(4, eta_of(th, k, x) + off), &F, nullptr)) return 1.0;
+    if (!direct_Ff<D2>(s_.baseline[k], t, q, alpha_var(th, k), D2::variable(4, eta_of(th, k, x) + off), &F, nullptr)) return 1.0;
     std::vector<Term> terms;
     make_terms(k, x, z.data(), dz.data(), terms, vrow);
     for (const Term& e : terms) grad[e.idx] += F.g[e.loc] * e.coef;
     return F.v;
   }
 
+  // A row with a missing covariate, offset or baseline covariate has no predicted incidence. (Without this test the row is taken for a
+  // point outside the support, where F = 1.)
+  bool defined_row(const double* x, double off = 0.0, const double* vrow = nullptr) const {
+    if (!std::isfinite(off)) return false;
+    for (std::size_t j = 0; j < s_.p; ++j) if (!std::isfinite(x[j])) return false;
+    if (vrow) for (std::size_t j = 0; j < s_.nv; ++j) if (!std::isfinite(vrow[j])) return false;
+    return true;
+  }
+
   // Integral over (lo, hi] of the cause-k hazard h_k(u) = f_k(u) / {1 - sum_j F_j(u)} of subject i, and its gradient with respect to
   // all parameters (grad: P values, may be null). h_k is the cause-specific hazard of the counting process of the joint
   // likelihood (Jeong & Fine 2006 eq. (11); with one cause, h = f / (1 - F) and the integral is -log{1 - F(hi)} + log{1 - F(lo)}).
   // Numerical integration (no source formula: bookkeeping of the compensator of ADR-030 sec. 3.1): on the log-time scale, panels of
-  // unit width, each an 8-point Gauss-Legendre rule refined by bisection until it agrees with the sum of its two halves to
-  // 1e-12 (relative, value and gradient), at most 14 levels: the hazard grows steeply where the total survival 1 - sum_j F_j
+  // width 4 (baselines that are defined at time 0: on the time scale, one panel), each an 8-point Gauss-Legendre rule refined by bisection until it agrees with the sum of its two halves to
+  // 1e-8 (relative, value and gradient), at most 14 levels; the sum of the halves is kept, whose error is about 2^-16 of that difference (order 16): the hazard grows steeply where the total survival 1 - sum_j F_j
   // approaches 0. For lo <= 0 the panels descend from hi until a panel adds less than 1e-13 of the total (the
   // integrand times u decays like u^kappa), at most 80 panels. Returns false where the hazard is not defined (the fitted
   // incidences add to 1 or more, or the model is outside its support).
@@ -505,6 +547,8 @@ class DirectCIFModel {
     std::vector<double> z, dz, gF(P), glf(P);
     std::vector<Term> terms;
     D2 q[3], Fj, lf;
+    bool lin = true;                                       // the time scale
+    for (int j = 0; j < K; ++j) lin = lin && !base_needs_positive_time(s_.baseline[j]);
     double* av = nullptr;
     double* ag = nullptr;
     auto node = [&](double u, double wt) -> bool {
@@ -513,43 +557,43 @@ class DirectCIFModel {
       double S = 1.0;
       for (int j = 0; j < K; ++j) {
         locals<D2>(th, j, u, nullptr, nullptr, q, z, dz, vr);
-        if (!direct_Ff<D2>(s_.baseline[j], u, q, D2::variable(3, alpha_of(th, j)), D2::variable(4, eta_of(th, j, x) + offset_of(i, j)), &Fj, j == k ? &lf : nullptr))
+        if (!direct_Ff<D2>(s_.baseline[j], u, q, alpha_var(th, j), D2::variable(4, eta_of(th, j, x) + offset_of(i, j)), &Fj, j == k ? &lf : nullptr))
           return false;
         make_terms(j, x, z.data(), dz.data(), terms, vr);
         S -= Fj.v;
         for (const Term& e : terms) { gF[e.idx] += Fj.g[e.loc] * e.coef; if (j == k) glf[e.idx] += lf.g[e.loc] * e.coef; }
       }
       if (!(S > 0.0) || !std::isfinite(lf.v)) return false;
-      const double h = std::exp(lf.v) / S, c = wt * u * h;
+      const double h = std::exp(lf.v) / S, c = lin ? wt * h : wt * u * h;
       *av += c;
       if (ag) for (std::size_t a = 0; a < P; ++a) ag[a] += c * (glf[a] + gF[a] / S);
       return true;
     };
     // one 8-point rule on (a, b), 0 < a < b, into v and g (g may be null)
     auto rule = [&](double a, double b, double& v, double* g) -> bool {
-      const double la = std::log(a), lb = std::log(b), half = 0.5 * (lb - la), mid = 0.5 * (lb + la);
+      const double la = lin ? a : std::log(a), lb = lin ? b : std::log(b), half = 0.5 * (lb - la), mid = 0.5 * (lb + la);
       v = 0.0;
       if (g) std::fill(g, g + P, 0.0);
       av = &v; ag = g;
       for (int r = 0; r < 4; ++r) {
-        if (!node(std::exp(mid - half * xs[r]), half * ws[r])) return false;
-        if (!node(std::exp(mid + half * xs[r]), half * ws[r])) return false;
+        const double u1 = mid - half * xs[r], u2 = mid + half * xs[r];
+        if (!node(lin ? u1 : std::exp(u1), half * ws[r]) || !node(lin ? u2 : std::exp(u2), half * ws[r])) return false;
       }
       return true;
     };
     std::vector<double> g1(P), gl(P), gr(P);
     std::function<bool(double, double, double, const std::vector<double>&, int)> adapt =
         [&](double a, double b, double v1, const std::vector<double>& g1v, int depth) -> bool {
-      const double m = std::sqrt(a * b);
+      const double m = lin ? 0.5 * (a + b) : std::sqrt(a * b);
       double vl, vrr;
       std::vector<double> pl(P), pr(P);
       if (!rule(a, m, vl, grad ? pl.data() : nullptr) || !rule(m, b, vrr, grad ? pr.data() : nullptr)) return false;
       const double v2 = vl + vrr;
-      bool ok = std::fabs(v2 - v1) <= 1e-12 * std::fabs(v2);
+      bool ok = std::fabs(v2 - v1) <= 1e-8 * std::fabs(v2);
       if (ok && grad) {
         double err = 0.0, sc = 0.0;
         for (std::size_t j = 0; j < P; ++j) { const double gj = pl[j] + pr[j]; err = std::max(err, std::fabs(gj - g1v[j])); sc = std::max(sc, std::fabs(gj)); }
-        ok = err <= 1e-11 * sc;
+        ok = err <= 1e-8 * sc;
       }
       if (ok || depth >= 14) {
         val += v2;
@@ -558,22 +602,23 @@ class DirectCIFModel {
       }
       return adapt(a, m, vl, pl, depth + 1) && adapt(m, b, vrr, pr, depth + 1);
     };
-    auto panel = [&](double a, double b) -> bool {          // 0 < a < b
+    auto panel = [&](double a, double b) -> bool {          // a < b, 0 < a on the log scale
       double v1;
       if (!rule(a, b, v1, grad ? g1.data() : nullptr)) return false;
       const std::vector<double> g1c(g1);
       return adapt(a, b, v1, g1c, 0);
     };
+    if (lin) return panel(std::max(lo, 0.0), hi) && std::isfinite(val);
     if (lo > 0.0) {
       const double L = std::log(hi / lo);
-      const int np = std::max(1, static_cast<int>(std::ceil(L)));
+      const int np = std::max(1, static_cast<int>(std::ceil(0.25 * L)));
       for (int pn = 0; pn < np; ++pn)
         if (!panel(lo * std::exp(L * pn / np), lo * std::exp(L * (pn + 1) / np))) return false;
       return std::isfinite(val);
     }
     double top = hi;
     for (int pn = 0; pn < 80; ++pn) {
-      const double bot = top * std::exp(-1.0), before = val;
+      const double bot = top * std::exp(-4.0), before = val;
       if (!panel(bot, top)) return false;
       if (val - before <= 1e-13 * val) break;
       top = bot;
@@ -586,6 +631,12 @@ class DirectCIFModel {
   static void bad(Eval& out) { out.ll = -std::numeric_limits<double>::infinity(); }
 
   double alpha_of(const std::vector<double>& th, int k) const { return s_.alpha_free[k] ? th[off_[k] + nb_[k]] : s_.alpha_value[k]; }
+  template <class D>
+  D alpha_as(const std::vector<double>& th, int k) const {
+    if constexpr (D::N == D2::N) { if (s_.alpha_free[k]) return D::variable(3, alpha_of(th, k)); }
+    return D(s_.alpha_value[k]);                       // the smaller types are used only when alpha is fixed for every cause (eval_range)
+  }
+  D2 alpha_var(const std::vector<double>& th, int k) const { return alpha_as<D2>(th, k); }
   double eta_of(const std::vector<double>& th, int k, const double* x) const {
     const double* b = th.data() + (off_[k] + nb_[k] + (s_.alpha_free[k] ? 1 : 0));   // one past the end when p = 0 (not read)
     double e = 0.0;
@@ -621,7 +672,8 @@ class DirectCIFModel {
     }
   }
   std::size_t zeta0(int k) const { return off_[k] + nb_[k] + (s_.alpha_free[k] ? 1 : 0) + s_.p; }
-  void make_terms(int k, const double* x, const double* z, const double* dz, std::vector<Term>& terms, const double* vrow = nullptr) const {
+  void make_terms(int k, const double* x, const double* z, const double* dz, std::vector<Term>& terms, const double* vrow = nullptr,
+                  int eta = 4) const {
     terms.clear();
     const std::size_t o = off_[k], nb = nb_[k];
     if (s_.baseline[k] == BASE_SPLINE) {
@@ -631,7 +683,7 @@ class DirectCIFModel {
     }
     std::size_t q = o + nb;
     if (s_.alpha_free[k]) terms.push_back({q++, 3, 1.0});
-    for (std::size_t j = 0; j < s_.p; ++j) terms.push_back({q + j, 4, x[j]});
+    for (std::size_t j = 0; j < s_.p; ++j) terms.push_back({q + j, eta, x[j]});
     if (!vrow) return;
     const std::size_t z0 = zeta0(k);
     for (std::size_t m = 0; m < zmap_[k].size(); ++m) {
@@ -643,7 +695,8 @@ class DirectCIFModel {
   }
   // Adds w * (gradient, Hessian) of the local function d to the totals (lower triangle of H).
   // gsum (optional) accumulates the unweighted parameter gradient.
-  void add_terms(const std::vector<Term>& terms, const D2& d, double w, Eval& out, bool need_hess, double* gsum) const {
+  template <class D>
+  void add_terms(const std::vector<Term>& terms, const D& d, double w, Eval& out, bool need_hess, double* gsum) const {
     for (const Term& e : terms) {
       const double g = d.g[e.loc] * e.coef;
       out.g[e.idx] += w * g;
@@ -652,7 +705,7 @@ class DirectCIFModel {
     if (!need_hess) return;
     for (const Term& e : terms) {
       const double we = w * e.coef;
-      for (const Term& f : terms) if (f.idx <= e.idx) out.H(e.idx, f.idx) += we * d.h[e.loc][f.loc] * f.coef;
+      for (const Term& f : terms) if (f.idx <= e.idx) out.H(e.idx, f.idx) += we * d.H(e.loc, f.loc) * f.coef;
     }
   }
 
@@ -716,12 +769,11 @@ struct DirectDiagnostics {
 
 template <class Model>
 bool lm_stage(const Model& m, std::vector<double>& th, const std::vector<char>& active, int max_iter,
-              double tol, bool constrain, Eval& ev, int& iters, bool& on_boundary, bool& stalled) {
+              double tol, bool constrain, Eval& ev, int& iters, bool& on_boundary, bool& stalled) {   // ev: the evaluation at th, with the Hessian
   const std::size_t P = th.size();
   std::vector<std::size_t> idx;
   for (std::size_t j = 0; j < P; ++j) if (active[j]) idx.push_back(j);
   const std::size_t q = idx.size();
-  m.eval(th, ev, true);
   if (!std::isfinite(ev.ll)) return false;
   double lambda = 1e-3;
   std::vector<double> step(q), trial(P);
@@ -774,8 +826,9 @@ bool lm_stage(const Model& m, std::vector<double>& th, const std::vector<char>& 
     // (it is not identified by the data). Stop and report instead of iterating to the limit.
     // An exploding score: the iterates approach a singularity of the likelihood (with alpha < -1 the
     // density is unbounded where 1 + alpha e^eta u(t) reaches 0 at an event time). No maximum exists.
+    // The score of a parameter with a unit (a rate per time, the effect of a covariate) is taken per relative change, so that the rule does not depend on units.
     double gmax = 0.0;
-    for (std::size_t a = 0; a < q; ++a) gmax = std::fmax(gmax, std::fabs(ev.g[idx[a]]));
+    for (std::size_t a = 0; a < q; ++a) gmax = std::fmax(gmax, std::fabs(ev.g[idx[a]]) * std::fmin(1.0, std::fabs(th[idx[a]])));
     if (!(gmax <= 1e10 * (std::fabs(ev.ll) + 1.0))) { stalled = true; return false; }
     flat = gain <= 1e-9 * (std::fabs(ev.ll) + 1.0) ? flat + 1 : 0;
     if (flat >= 15) { stalled = true; return false; }
@@ -922,10 +975,10 @@ FitResult staged_fit(const Model& m, std::vector<double> th, const std::vector<i
   const std::size_t P = th.size();
   FitResult r;
   Eval ev;
-  m.eval(th, ev, false);
+  m.eval(th, ev, true);
   for (int it = 0; it < 80 && (!std::isfinite(ev.ll) || (constrain && !m.feasible_in_range(th))); ++it) {
     shrink(th);
-    m.eval(th, ev, false);
+    m.eval(th, ev, true);
   }
   r.ll_init = ev.ll;
   r.beta = th;

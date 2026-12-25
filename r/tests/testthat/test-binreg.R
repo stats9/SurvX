@@ -70,6 +70,50 @@ test_that("predict() returns the risk at the time and the argument errors are cl
   expect_output(print(f), "Direct binomial regression")
 })
 
+test_that("a covariate far from 0, on another scale or nearly collinear gives the same model", {
+  d <- .binreg_data(200)
+  for (lk in c("logit", "cloglog")) {
+    f <- cifreg_binom(Event(time, status) ~ x + z, d, time = 3, link = lk, censoring = ~ z)
+    for (far in c(2000, 1e6)) {
+      g <- cifreg_binom(Event(time, status) ~ x + z, transform(d, x = x + far), time = 3, link = lk, censoring = ~ z)
+      expect_true(g@converged)
+      expect_equal(unname(coef(g))[-1], unname(coef(f))[-1], tolerance = 1e-7)
+      expect_equal(unname(diag(vcov(g)))[-1], unname(diag(vcov(f)))[-1], tolerance = 1e-7)
+      expect_equal(unname(residuals(g)[, -1]), unname(residuals(f)[, -1]), tolerance = 1e-7)
+      expect_equal(unname(predict(g)), unname(predict(f)), tolerance = 1e-7)
+    }
+    set.seed(1); u <- rnorm(200)
+    near <- cifreg_binom(Event(time, status) ~ x + v, transform(d, v = x + 1e-5 * u), time = 3, link = lk)
+    apart <- cifreg_binom(Event(time, status) ~ x + u, transform(d, u = u), time = 3, link = lk)
+    expect_equal(unname(predict(near)), unname(predict(apart)), tolerance = 1e-6)
+  }
+})
+
+test_that("cause, time and max_iter are refused with a message that names them", {
+  d <- .binreg_data(150)
+  fit <- function(...) cifreg_binom(Event(time, status) ~ x, d, ...)
+  expect_error(fit(time = 3, cause = 5L), "no event of cause 5 up to time 3")
+  expect_error(fit(time = 1e-6), "no event of cause 1 up to time 1e-06")
+  expect_error(fit(time = 3, cause = 1.5), "cause must be a whole number")
+  expect_error(fit(time = 3, max_iter = 0), "max_iter must be a whole number, 1 or larger")
+})
+
+test_that("the forest plot names the levels, keeps long names on the page and draws estimates without an interval", {
+  d <- .binreg_data(200)
+  d$arm <- rep(c("standard treatment without any further intervention", "new"), 100)
+  f <- cifreg_binom(Event(time, status) ~ x + arm, d, time = 3)
+  p <- ggplot2::autoplot(f, lty = 2)
+  expect_s3_class(p, "ggplot")
+  pdf(NULL); on.exit(dev.off())
+  expect_silent(plot(f, lty = 2, xlim = c(0.1, 10)))
+  expect_error(plot(f, lty = "wavy"), "lty|line type")
+  d$sep <- as.numeric(d$status == 1 & d$time <= 3)
+  s <- cifreg_binom(Event(time, status) ~ sep, d, time = 3)
+  expect_false(s@converged)
+  expect_silent(plot(s))
+  expect_error(plot(cifreg_binom(Event(time, status) ~ 1, d, time = 3)), "no covariate effect")
+})
+
 test_that("the evaluators take the risk of a cifreg_binom() fit at its own time", {
   set.seed(8); n <- 200
   d <- data.frame(x = rnorm(n))

@@ -18,30 +18,86 @@ namespace survcore {
 
 namespace roc_detail {
 
-// ordinary least squares of x on the rows of Z listed in rows; sigma with divisor m - p. false when Z is not of full rank
+// The columns of a design on the given rows, centred (when the first column is the intercept) and divided by their norms, so that the units
+// and the origin of a covariate have no effect on the numerical rank. ok = false: a covariate that is constant on these rows.
+struct ScaledDesign {
+  std::size_t p = 0;
+  bool ok = true;
+  std::vector<double> mean, scale, value;                            // value: row-major, rows.size() x p
+  ScaledDesign(const std::vector<std::size_t>& rows, std::size_t p_, const double* Z) : p(p_), mean(p_, 0.0), scale(p_, 1.0), value(rows.size() * p_) {
+    const std::size_t m = rows.size();
+    bool intercept = p > 0;
+    for (std::size_t i : rows) if (Z[i * p] != 1.0) { intercept = false; break; }
+    for (std::size_t a = 0; a < p; ++a) {
+      const bool centred = intercept && a > 0;
+      double s = 0.0, big = 0.0, ss = 0.0;
+      if (centred) { for (std::size_t i : rows) s += Z[i * p + a] / static_cast<double>(m); mean[a] = s; }
+      for (std::size_t i : rows) big = std::max(big, std::fabs(Z[i * p + a]));
+      if (!(big > 0.0)) { ok = false; return; }
+      for (std::size_t i : rows) { const double v = (Z[i * p + a] - mean[a]) / big; ss += v * v; }
+      const double norm = std::sqrt(ss);
+      if (!(norm > 1e-13 * std::sqrt(static_cast<double>(m)))) { ok = false; return; }   // rounding error of a constant
+      scale[a] = norm * big;
+      for (std::size_t k = 0; k < m; ++k) value[k * p + a] = (Z[rows[k] * p + a] - mean[a]) / scale[a];
+    }
+  }
+  // coefficients of the scaled columns to those of the columns given
+  void back(double* b) const {
+    for (std::size_t a = 0; a < p; ++a) b[a] /= scale[a];
+    for (std::size_t a = 1; a < p; ++a) b[0] -= b[a] * mean[a];     // the means are 0 without an intercept
+  }
+};
+
+// ordinary least squares of x on the rows of Z listed in rows; sigma with divisor m - p. false when Z is not of full rank (tolerance 1e-7
+// on the scaled columns, that of stats::lm) or x has no residual variation. The columns are orthogonalised by the Gram-Schmidt process with
+// a second pass (Golub & Van Loan 2013, Matrix Computations, 4th ed., secs. 5.2.7-5.2.9 and 5.3), not by the normal equations.
 inline bool location_fit(const std::vector<std::size_t>& rows, const double* x, std::size_t p, const double* Z,
                          std::vector<double>& beta, double& sigma, std::vector<double>& resid) {
-  if (rows.size() <= p) return false;
-  Mat XtX(p);
+  const std::size_t m = rows.size();
+  if (m <= p) return false;
+  const ScaledDesign d(rows, p, Z);
+  if (!d.ok) return false;
+  std::vector<double> Q(m * p), R(p * p, 0.0);                       // Q by columns
+  resid.resize(m);
+  double big = 0.0;
+  for (std::size_t k = 0; k < m; ++k) { resid[k] = x[rows[k]]; big = std::max(big, std::fabs(resid[k])); }
   beta.assign(p, 0.0);
-  for (std::size_t i : rows)
-    for (std::size_t a = 0; a < p; ++a) {
-      beta[a] += Z[i * p + a] * x[i];
-      for (std::size_t b = 0; b <= a; ++b) XtX(a, b) += Z[i * p + a] * Z[i * p + b];
-    }
-  for (std::size_t a = 0; a < p; ++a) for (std::size_t b = a + 1; b < p; ++b) XtX(a, b) = XtX(b, a);
-  if (!cholesky(XtX)) return false;
-  chol_solve(XtX, beta);
-  double ss = 0.0;
-  resid.resize(rows.size());
-  for (std::size_t k = 0; k < rows.size(); ++k) {
-    double mu = 0.0;
-    for (std::size_t a = 0; a < p; ++a) mu += Z[rows[k] * p + a] * beta[a];
-    resid[k] = x[rows[k]] - mu;
-    ss += resid[k] * resid[k];
+  for (std::size_t a = 0; a < p; ++a) {
+    double* q = Q.data() + a * m;
+    for (std::size_t k = 0; k < m; ++k) q[k] = d.value[k * p + a];
+    for (int pass = 0; pass < 2; ++pass)
+      for (std::size_t b = 0; b < a; ++b) {
+        const double* u = Q.data() + b * m;
+        double r = 0.0;
+        for (std::size_t k = 0; k < m; ++k) r += u[k] * q[k];
+        for (std::size_t k = 0; k < m; ++k) q[k] -= r * u[k];
+        R[b * p + a] += r;
+      }
+    double ss = 0.0;
+    for (std::size_t k = 0; k < m; ++k) ss += q[k] * q[k];
+    const double norm = std::sqrt(ss);
+    if (!(norm > 1e-7)) return false;
+    R[a * p + a] = norm;
+    for (std::size_t k = 0; k < m; ++k) q[k] /= norm;
   }
-  sigma = std::sqrt(ss / static_cast<double>(rows.size() - p));
-  return sigma > 0.0 && std::isfinite(sigma);
+  for (int pass = 0; pass < 2; ++pass)
+    for (std::size_t a = 0; a < p; ++a) {
+      const double* u = Q.data() + a * m;
+      double r = 0.0;
+      for (std::size_t k = 0; k < m; ++k) r += u[k] * resid[k];
+      for (std::size_t k = 0; k < m; ++k) resid[k] -= r * u[k];
+      beta[a] += r;
+    }
+  for (std::size_t a = p; a-- > 0;) {
+    for (std::size_t b = a + 1; b < p; ++b) beta[a] -= R[a * p + b] * beta[b];
+    beta[a] /= R[a * p + a];
+  }
+  d.back(beta.data());
+  double ss = 0.0;
+  for (double e : resid) ss += (e / big) * (e / big);
+  const double relative = std::sqrt(ss / static_cast<double>(m - p));
+  sigma = relative * big;
+  return relative > 1e-14 && std::isfinite(sigma);                   // below: rounding error of a marker without residual variation
 }
 
 inline double dot(const double* a, const std::vector<double>& b) {
@@ -141,7 +197,7 @@ inline int roc_placements(std::size_t n, const int* y, const double* x, std::siz
   std::sort(res.begin(), res.end());
   for (std::size_t q = 0; q < cases.size(); ++q) {
     const double v = (x[cases[q]] - roc_detail::dot(Z + cases[q] * p, beta)) / sigma;
-    if (method == 1) ge[q] = mid[q] = 1.0 - pnorm_std(v);
+    if (method == 1) ge[q] = mid[q] = pnorm_up(v);
     else place(res, v, ge[q], mid[q]);
   }
   return 0;
@@ -170,11 +226,24 @@ inline int roc_adjusted(std::size_t n, const int* y, const double* x, std::size_
   return 0;
 }
 
+// Area below the curve t -> F(a + g F^-1(t)), F the logistic distribution function: with t = F(u) it is the integral of F(a + g u) F'(u)
+// over the real line, for |g| > 1 after integration by parts and u = (w - a) / g. The integrand is smooth and falls as
+// exp(-|u|), so the trapezoidal rule with step 1/2 on (-40, 40) is exact to rounding (checked against adaptive quadrature in the tests).
+// In t itself the curve is singular at 0 and 1, where a rule on equal steps loses digits.
+inline double logit_roc_area(double a, double g) {
+  auto F = [](double u) { return 1.0 / (1.0 + std::exp(-u)); };
+  const bool parts = std::fabs(g) > 1.0;
+  double s = 0.0;
+  for (int k = -80; k <= 80; ++k) { const double u = 0.5 * k; s += F(parts ? (u - a) / g : a + g * u) * F(u) * F(-u); }
+  s *= 0.5;
+  return parts && g > 0.0 ? 1.0 - s : s;
+}
+
 // Direct regression of the curve (ROC-GLM), Alonzo & Pepe (2002), Biostatistics 3:421-432, sec. 2: ROC_z(t) =
 // g(z' beta + gamma h(t)), h = g^-1; binary indicators U_it = 1(placement value of case i <= t), t in the set of false positive
 // rates, fitted by the estimating equation (1) (maximum likelihood of the binary regression, Fisher scoring). Placement values
 // from the location model of the controls (errors 0 normal, 1 empirical). link 0 probit, 1 logit. coef[p + 1]: beta then gamma.
-// Area: probit Phi(a / sqrt(1 + gamma^2)), a = z' beta; logit by Simpson's rule. Returns 0, -4 or -5 (no convergence).
+// Area: probit Phi(a / sqrt(1 + gamma^2)), a = z' beta; logit logit_roc_area(). Returns 0, -4 or -5 (no convergence).
 inline int rocreg_glm(std::size_t n, const int* y, const double* x, std::size_t p, const double* Z, int errors, int link,
                       std::size_t nt, const double* t, std::size_t nz, const double* Znew, std::size_t ng, const double* fpr,
                       double* coef, double* sens, double* auc, int& iter) {
@@ -182,39 +251,49 @@ inline int rocreg_glm(std::size_t n, const int* y, const double* x, std::size_t 
   std::vector<std::size_t> cases;
   if (const int rc = roc_placements(n, y, x, p, Z, nullptr, errors == 0 ? 1 : 2, ge, mid, cases)) return rc;
   const std::size_t q = p + 1;
-  std::vector<double> h(nt), b(q, 0.0), row(q);
+  const roc_detail::ScaledDesign d(cases, p, Z);
+  if (!d.ok) return -4;
+  std::vector<double> h(nt), b(q, 0.0);
   for (std::size_t l = 0; l < nt; ++l) h[l] = roc_detail::link_fun(link, t[l]);
+  // the fitted probabilities and their derivatives at the accepted and at the tried coefficients, case by case
+  std::vector<double> mu(2 * cases.size() * nt), trial(2 * cases.size() * nt);
+  const LinkTable& table = link_table(link);
   auto loglik = [&](const std::vector<double>& c) {
     double ll = 0.0;
     for (std::size_t k = 0; k < cases.size(); ++k) {
       double eta = 0.0;
-      for (std::size_t a = 0; a < p; ++a) eta += Z[cases[k] * p + a] * c[a];
+      for (std::size_t a = 0; a < p; ++a) eta += d.value[k * p + a] * c[a];
       for (std::size_t l = 0; l < nt; ++l) {
-        const double m = std::min(1.0 - 1e-15, std::max(1e-15, roc_detail::link_inv(link, eta + c[p] * h[l])));
+        double* cell = trial.data() + 2 * (k * nt + l);
+        table.at(eta + c[p] * h[l], cell[0], cell[1]);
+        const double m = std::min(1.0 - 1e-15, std::max(1e-15, cell[0]));
         ll += ge[k] <= t[l] + 1e-12 ? std::log(m) : std::log1p(-m);
       }
     }
     return ll;
   };
   double ll = loglik(b);
+  mu.swap(trial);
   bool converged = false;
   for (iter = 1; iter <= 100 && !converged; ++iter) {
     Mat I(q);
     std::vector<double> U(q, 0.0);
     for (std::size_t k = 0; k < cases.size(); ++k) {
-      for (std::size_t a = 0; a < p; ++a) row[a] = Z[cases[k] * p + a];
+      const double* z = d.value.data() + k * p;
+      double s0 = 0.0, s1 = 0.0, w0 = 0.0, w1 = 0.0, w2 = 0.0;      // sums over the rates of the case
       for (std::size_t l = 0; l < nt; ++l) {
-        row[p] = h[l];
-        double eta = 0.0;
-        for (std::size_t a = 0; a < q; ++a) eta += row[a] * b[a];
-        const double m = std::min(1.0 - 1e-12, std::max(1e-12, roc_detail::link_inv(link, eta)));
-        const double d = link == 0 ? roc_detail::dnorm_(eta) : m * (1.0 - m), v = m * (1.0 - m);
-        const double u = ge[k] <= t[l] + 1e-12 ? 1.0 : 0.0;
-        for (std::size_t a = 0; a < q; ++a) {
-          U[a] += row[a] * d * (u - m) / v;
-          for (std::size_t c = 0; c < q; ++c) I(a, c) += row[a] * row[c] * d * d / v;
-        }
+        const double m = std::min(1.0 - 1e-12, std::max(1e-12, mu[2 * (k * nt + l)])), v = m * (1.0 - m);
+        const double d = link == 0 ? mu[2 * (k * nt + l) + 1] : v;
+        const double s = d * ((ge[k] <= t[l] + 1e-12 ? 1.0 : 0.0) - m) / v, w = d * d / v;
+        s0 += s; s1 += s * h[l];
+        w0 += w; w1 += w * h[l]; w2 += w * h[l] * h[l];
       }
+      for (std::size_t a = 0; a < p; ++a) {
+        U[a] += z[a] * s0;
+        for (std::size_t c = 0; c < p; ++c) I(a, c) += z[a] * z[c] * w0;
+        I(a, p) += z[a] * w1; I(p, a) += z[a] * w1;
+      }
+      U[p] += s1; I(p, p) += w2;
     }
     if (!cholesky(I)) return -4;
     chol_solve(I, U);
@@ -226,10 +305,12 @@ inline int rocreg_glm(std::size_t n, const int* y, const double* x, std::size_t 
       if (l2 >= ll - 1e-10 * (std::fabs(ll) + 1.0)) {
         converged = std::fabs(l2 - ll) <= 1e-12 * (std::fabs(ll) + 1.0);
         b = c; ll = l2;
+        mu.swap(trial);
         break;
       }
     }
   }
+  d.back(b.data());
   for (std::size_t a = 0; a < q; ++a) coef[a] = b[a];
   if (!converged) return -5;
   for (std::size_t r = 0; r < nz; ++r) {
@@ -242,12 +323,7 @@ inline int rocreg_glm(std::size_t n, const int* y, const double* x, std::size_t 
     };
     for (std::size_t g = 0; g < ng; ++g) sens[r * ng + g] = roc(fpr[g]);
     if (link == 0) auc[r] = pnorm_std(a0 / std::sqrt(1.0 + b[p] * b[p]));
-    else {
-      const int m = 4000;
-      double s = roc(0.0) + roc(1.0);
-      for (int k = 1; k < m; ++k) s += (k % 2 ? 4.0 : 2.0) * roc(static_cast<double>(k) / m);
-      auc[r] = s / (3.0 * m);
-    }
+    else auc[r] = logit_roc_area(a0, b[p]);
   }
   return 0;
 }

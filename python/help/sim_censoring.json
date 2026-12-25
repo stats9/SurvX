@@ -3,7 +3,7 @@
   "title": "Censoring mechanisms for sim_surv",
   "aliases": ["sim_censoring", "cens_administrative", "cens_exponential", "cens_weibull", "cens_uniform", "cens_informative", "cens_dependent"],
   "description": "Constructors of the mechanisms accepted by the argument 'censoring' of 'sim_surv': a\nsingle mechanism or a list of them, in which the earliest censoring time of a\nsubject wins. All are independent of the event given the covariates.\n\nThe constructors other than 'cens_administrative()' also describe the entry time of\n'entry' in 'sim_surv' (delayed entry).\n\n*Use it when* the observation of simulated data should have a known censoring\npattern: a fixed study end, uniform follow-up, an exponential or Weibull dropout, or\ndropout that depends on covariates. *Use something else when* one parametric\ncensoring model of the family of the causes is enough (give the specification list\n'list(baseline = , rate = , ...)' as 'censoring'), or when the censoring depends on\nthe unobserved event time itself (not offered); 'cens_informative()' makes it depend\non the frailty of 'frailty' and is for the study of bias only.",
-  "usage": "cens_administrative(time)\n\ncens_exponential(rate)\n\ncens_weibull(shape, scale)\n\ncens_uniform(min = 0, max)\n\ncens_informative(rate, shape = 1, strength = 1)\n\ncens_dependent(formula, coef, baseline = \"exponential\", ...)",
+  "usage": "cens_administrative(time)\n\ncens_exponential(rate)\n\ncens_weibull(shape, scale)\n\ncens_uniform(min = 0, max)\n\ncens_informative(rate, shape = 1, strength = 1)\n\ncens_dependent(formula, coef = NULL, baseline = \"exponential\", ...)",
   "arguments": {
     "time": "the end of the study: every subject is censored at this time (one positive number).\nEquivalent to, and combined with, the argument 'tau' of 'sim_surv' (the smaller\napplies), so that the truth refers to the same horizon.",
     "rate": "rate of the exponential censoring time (one positive number); for\n'cens_informative()' the baseline hazard multiplier (h_c(t) = rate * shape *\nt^(shape - 1) * z^strength).",
@@ -11,7 +11,7 @@
     "min,max": "limits of the uniform censoring time ('0 <= min < max').",
     "strength": "for 'cens_informative()': the power of the frailty in the censoring hazard (default\n1; 0 gives independent censoring).",
     "formula": "a one-sided formula of the covariates the censoring depends on, evaluated in the\ndata of 'sim_surv'.",
-    "coef": "the coefficients of the formula (one per column of its design matrix, without\nintercept).",
+    "coef": "the coefficients of the formula (one per column of its design matrix, without\nintercept); left out when they are given in 'theta' (all parameters on the\nestimation scale, as for a cause of 'sim_surv').",
     "baseline": "the baseline distribution of the censoring time (as the 'baseline' of a cause:\n'\"exponential\"', '\"weibull\"', ...).",
     "...": "the parameters of that baseline ('rate', 'shape', 'location', ...), as for a cause\nof 'sim_surv'."
   },

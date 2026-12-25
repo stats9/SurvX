@@ -242,7 +242,8 @@ distribution only approximately in small trials (Jennison and Turnbull 2025, sec
 
 \section{Messages and common problems}{
 
-\code{'hr' must be below 'margin'}: the alternative is on the wrong side; swap the groups.
+\code{'hr' is required}: only a design with \code{equivalence} is planned without it. \code{'power' must be larger than the type I error}: a power
+at or below \code{alpha / sides} is reached without any effect. \code{'hr' must be below 'margin'}: the alternative is on the wrong side; swap the groups.
 \code{an equivalence design is planned for equal hazards}, \code{an equivalence design is two-sided},
 \code{'margin' (non-inferiority) cannot be combined with 'equivalence'}, \code{an equivalence design has the inner wedge as its rule}:
 \code{equivalence} fixes these arguments. \code{'design' is an equivalence design} (from \code{sample_size_surv()} and \code{power_surv()}):

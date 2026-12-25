@@ -6,7 +6,7 @@
   "usage": "roc_compare(\n  a,\n  b,\n  paired = NULL,\n  level = 0.95,\n  B = 2000L,\n  seed = NULL,\n  rng = c(\"R\", \"core\")\n)",
   "arguments": {
     "a,b": "results of 'roc_curve' with one predictor each.",
-    "paired": "'TRUE' when the two analyses are of the same subjects in the same order, 'FALSE'\nwhen the samples are independent; the default ('NULL') is 'TRUE' when both binary\noutcomes are identical.",
+    "paired": "'TRUE' when the two analyses are of the same subjects in the same order, 'FALSE'\nwhen the samples are independent; the default ('NULL') is 'TRUE' when both binary\noutcomes are identical. Two time-dependent analyses are taken as independent, with a\nwarning when their numbers of subjects and events agree.",
     "level": "confidence level.",
     "B": "number of permutations of the Venkatraman test (at least 100); 0 leaves the test\nout.",
     "seed,rng": "as in 'roc_curve'."

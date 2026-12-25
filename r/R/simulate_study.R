@@ -30,7 +30,7 @@ expand_scenarios <- function(..., fixed = list(), build = NULL) {
   args <- list(...)
   if (!length(args) || is.null(names(args)) || any(!nzchar(names(args))))
     stop("expand_scenarios() needs named arguments, each a vector or a list of alternatives, for example expand_scenarios(n = c(200, 500))", call. = FALSE)
-  if (!is.list(fixed) || (length(fixed) && is.null(names(fixed)))) stop("'fixed' must be a named list of arguments of sim_surv()", call. = FALSE)
+  if (!is.list(fixed) || is.data.frame(fixed) || (length(fixed) && is.null(names(fixed)))) stop("'fixed' must be a named list of arguments of sim_surv()", call. = FALSE)
   if (!is.null(build) && !is.function(build)) stop("'build' must be a function of the varying arguments that returns the arguments of sim_surv()", call. = FALSE)
   alt <- lapply(args, function(a) if (is.list(a)) a else as.list(a))
   if (any(!lengths(alt))) stop("every argument of expand_scenarios() needs at least one alternative", call. = FALSE)
@@ -401,28 +401,31 @@ sim_study <- function(scenarios, methods, nrep, targets = "coef", times = NULL, 
   .sx_check_args()
   cl <- match.call(); rng <- match.arg(rng); on_error <- match.arg(on_error)
   .study_check_truth(truth)
-  if (!is.null(truth_at) && !is.data.frame(truth_at)) stop("truth_at must be a data frame of covariate values (one row each), or NULL", call. = FALSE)
+  if (!is.null(truth_at) && !(is.data.frame(truth_at) && nrow(truth_at) && ncol(truth_at))) stop("truth_at must be a data frame of covariate values (one row each), or NULL", call. = FALSE)
+  if (!is.null(times) && (!is.numeric(times) || !length(times) || !all(is.finite(times)) || any(times < 0) || is.unsorted(times))) stop("'times' must be increasing non-negative numbers", call. = FALSE)
   if (missing(scenarios) || missing(methods) || missing(nrep)) stop("sim_study() needs 'scenarios', 'methods' and 'nrep'", call. = FALSE)
   factors <- if (inherits(scenarios, "sx_scenarios")) attr(scenarios, "factors") else NULL
   scenarios <- .study_scenarios(scenarios)
   methods <- .study_methods(methods)
-  whole <- function(v, name) if (!is.numeric(v) || length(v) != 1L || !is.finite(v) || v < 1 || v != round(v)) stop("'", name, "' must be one positive whole number", call. = FALSE)
+  whole <- function(v, name) if (!is.numeric(v) || length(v) != 1L || !is.finite(v) || v < 1 || v > .sx_int_max || v != round(v)) stop("'", name, "' must be one positive whole number", call. = FALSE)
   whole(nrep, "nrep"); whole(workers, "workers"); whole(cause, "cause")
   nrep <- as.integer(nrep); cause <- as.integer(cause); workers <- as.integer(workers)
   prob <- function(v, name) if (!is.numeric(v) || length(v) != 1L || !is.finite(v) || v <= 0 || v >= 1) stop("'", name, "' must be one number between 0 and 1", call. = FALSE)
   prob(alpha, "alpha"); prob(level, "level")
   if (is.function(targets)) targets <- list(targets)
   known <- c("coef", "survival", "cif", "rmst", "test", "loglik")
+  if (!(is.character(targets) || is.list(targets) && !is.data.frame(targets)) || !length(targets))
+    stop("'targets' must be among ", paste0("\"", known, "\"", collapse = ", "), " or functions of (fit, truth)", call. = FALSE)
   targets <- as.list(targets)
   for (t in targets) if (!is.function(t) && !(is.character(t) && length(t) == 1L && t %in% known))
     stop("'targets' must be among ", paste0("\"", known, "\"", collapse = ", "), " or functions of (fit, truth)", call. = FALSE)
-  if (!is.null(file) && (!is.character(file) || length(file) != 1L || !nzchar(file))) stop("'file' must be one file name", call. = FALSE)
+  if (!is.null(file) && (!is.character(file) || length(file) != 1L || is.na(file) || !nzchar(file))) stop("'file' must be one file name", call. = FALSE)
   signature <- paste(deparse(list(scenarios = scenarios, methods = methods, targets = targets, times = times, truth_at = truth_at,
                                   truth = truth, cause = cause, level = level), control = NULL), collapse = "\n")
   signature <- gsub("<(environment|bytecode): [^>]*>", "", signature)
   done <- NULL
   if (!is.null(file) && file.exists(file)) {
-    saved <- readRDS(file)
+    saved <- tryCatch(suppressWarnings(readRDS(file)), error = function(e) NULL)
     if (!is.list(saved) || is.null(saved$signature)) stop("'file' exists and is not a result file of sim_study(): ", file, call. = FALSE)
     if (!identical(saved$signature, signature) || !identical(saved$rng, rng) || (!is.null(seed) && !identical(as.integer(seed), saved$seed)))
       stop("'file' holds the results of another study (scenarios, methods, targets, seed or rng differ); give another file name", call. = FALSE)
@@ -562,7 +565,7 @@ S7::method(print, SurvXSimStudy) <- function(x, ..., digits = 3L) {
   caption <- switch(type, bias = "dashed line: no bias", coverage = paste0("dashed line: nominal ", format(ref)), rejection = paste0("dashed line: level ", format(ref)), time = "")
   lab <- list(title = switch(type, bias = "Bias", coverage = "Coverage of the intervals", rejection = "Rejection of the null hypothesis", time = "Time per fit"),
               sub = paste0(x@settings$nrep, " replicates", if (type != "time") paste0("; bars: 95% Monte Carlo intervals; ", caption)),
-              xlab = "Scenario",
+              xlab = if (length(x@settings$scenarios) > 1L) "Scenario" else "",
               ylab = switch(type, bias = "Bias (estimate minus truth)", coverage = "Proportion of intervals with the truth", rejection = "Proportion rejected", time = "Mean elapsed time (seconds)"))
   list(data = s, panels = panels, ref = ref, scenarios = x@settings$scenarios, lab = .sx_override(lab, title, subtitle, xlab, ylab))
 }
@@ -642,5 +645,8 @@ S7::method(autoplot, SurvXSimStudy) <- function(
     ylab = .sx_auto,
     caption = NULL,
     legend = TRUE, reference = TRUE, interval = TRUE, shade = TRUE,
-    ...) .sx_autoplot_caption(caption, layers = list(legend = legend, reference = reference, interval = interval, shade = shade), g = .ss_autoplot_impl(object, type = type, target = target, term = term, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, ...))
+    ...) {
+  .sx_check_args()
+  .sx_autoplot_caption(caption, layers = list(legend = legend, reference = reference, interval = interval, shade = shade), g = .ss_autoplot_impl(object, type = type, target = target, term = term, title = title, subtitle = subtitle, xlab = xlab, ylab = ylab, ...))
+}
 

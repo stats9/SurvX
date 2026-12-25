@@ -42,7 +42,8 @@ parametric models they are continuous, taken linear on a grid of 1000 times grad
 
 \code{simulate() needs 'newdata'}: give the data of the fit for a parametric bootstrap. \code{simulate() is not defined for
 ...}: \code{fg}, frailty, binomial, pseudo-observation, Kaplan-Meier, Aalen-Johansen, Turnbull and landmark fits do not specify
-the distribution of the data; the message names the alternative.
+the distribution of the data; the message names the alternative. A weighted \code{directcif()} fit is refused because it describes one
+cause only.
 }
 
 \section{Works with}{

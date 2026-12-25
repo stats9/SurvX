@@ -33,8 +33,10 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <vector>
+#include "survcore/rounding.hpp"
 #include "cox.hpp"
 #include "finegray.hpp"
 #include "metrics.hpp"
@@ -43,24 +45,27 @@
 #include "scaling.hpp"
 #include "summaries.hpp"
 #include "timeeffects.hpp"
+#include "sorting.hpp"
 
 namespace survcore {
 
 namespace assess_detail {
 
-// Fenwick (binary indexed) tree of weights over 0..m-1
+// Fenwick (binary indexed) tree of weights over 0..m-1, with the weight of every point and their total at hand
 class Fenwick {
  public:
-  explicit Fenwick(std::size_t m) : t_(m + 1, 0.0) {}
-  void add(std::size_t i, double v) { for (++i; i < t_.size(); i += i & (~i + 1)) t_[i] += v; }
+  explicit Fenwick(std::size_t m) : t_(m + 1, 0.0), at_(m, 0.0) {}
+  void add(std::size_t i, double v) { at_[i] += v; sum_ += v; for (++i; i < t_.size(); i += i & (~i + 1)) t_[i] += v; }
   double prefix(std::size_t i) const {                    // sum of the weights of 0..i-1
     double s = 0.0;
     for (; i > 0; i -= i & (~i + 1)) s += t_[i];
     return s;
   }
-  double total() const { return prefix(t_.size() - 1); }
+  double at(std::size_t i) const { return at_[i]; }        // the weight of point i
+  double total() const { return sum_; }
  private:
-  std::vector<double> t_;
+  std::vector<double> t_, at_;
+  double sum_ = 0.0;
 };
 
 // value of a right-continuous step function with jumps at increasing x (0 before the first)
@@ -71,12 +76,12 @@ inline double step0(const std::vector<double>& x, const std::vector<double>& y, 
 
 // rank (0-based, ties share the rank) of every value among the distinct values; m = number of ranks
 inline std::vector<std::size_t> dense_ranks(const double* v, std::size_t n, std::size_t& m) {
-  std::vector<double> u(v, v + n);
-  std::sort(u.begin(), u.end());
-  u.erase(std::unique(u.begin(), u.end()), u.end());
-  m = u.size();
-  std::vector<std::size_t> r(n);
-  for (std::size_t i = 0; i < n; ++i) r[i] = static_cast<std::size_t>(std::lower_bound(u.begin(), u.end(), v[i]) - u.begin());
+  std::vector<std::size_t> o(n), r(n);
+  std::iota(o.begin(), o.end(), 0);
+  stable_order(o, v);
+  m = 0;
+  for (std::size_t i = 0; i < n; ++i) { if (i > 0 && v[o[i]] != v[o[i - 1]]) ++m; r[o[i]] = m; }
+  if (n > 0) ++m;
   return r;
 }
 
@@ -85,18 +90,18 @@ inline std::vector<std::size_t> dense_ranks(const double* v, std::size_t n, std:
 inline std::vector<double> g_minus(const double* time, const int* cause, std::size_t n, const double* cw = nullptr) {
   std::vector<std::size_t> ord(n);
   std::iota(ord.begin(), ord.end(), 0);
-  std::stable_sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
+  stable_order(ord, time);
   std::vector<double> g(n, 1.0);
-  double G = 1.0, at_risk = 0.0;
-  for (std::size_t i = 0; i < n; ++i) at_risk += cw ? cw[i] : 1.0;
+  std::vector<double> after;
+  if (cw) after = weight_after(ord, time, [&](std::size_t k) { return cw[k]; });
+  double G = 1.0;
   for (std::size_t i = 0; i < n;) {
     const double u = time[ord[i]];
-    double ev = 0.0, cens = 0.0, leave = 0.0;
+    double cens = 0.0;
     std::size_t j = i;
-    for (; j < n && time[ord[j]] == u; ++j) { const double c = cw ? cw[ord[j]] : 1.0; (cause[ord[j]] == 0 ? cens : ev) += c; leave += c; }
+    for (; j < n && time[ord[j]] == u; ++j) if (cause[ord[j]] == 0) cens += cw ? cw[ord[j]] : 1.0;
     for (std::size_t q = i; q < j; ++q) g[ord[q]] = G;
-    if (cens > 0.0) G *= 1.0 - cens / (at_risk - ev);
-    at_risk -= leave;
+    if (cens > 0.0) G *= 1.0 - cens / ((cw ? after[i] : static_cast<double>(n - j)) + cens);
     i = j;
   }
   return g;
@@ -115,19 +120,22 @@ inline double sd_over_sqrt_n(const std::vector<double>& x) {   // sd(x) / sqrt(n
 
 // Type-7 quantile of the multiset in which value x_i is repeated w_i times (w_i >= 0, not necessarily integer): the quantile function is
 // the step function of the weighted order statistics (rank r in [C_{k-1}, C_k) has the k-th smallest value, C the cumulative weight), and
-// the quantile at p interpolates it linearly between ranks floor(h) and ceil(h), h = (W - 1) p (W the total weight, h at least 0).
+// the quantile at p interpolates it linearly between ranks floor(h) and ceil(h), h = (W - 1) p (W the total weight). Weights whose sum is
+// below the number m of values of positive weight cannot be numbers of repetitions; they are read as proportions and scaled to the sum m
+// (extension, project rule 10(c); continuous at W = m, and the scale of small weights has no effect).
 inline double wquantile7(const std::vector<double>& x, const std::vector<double>& w, double p) {
   const std::size_t n = x.size();
   std::vector<std::size_t> o(n);
   std::iota(o.begin(), o.end(), 0);
   std::sort(o.begin(), o.end(), [&](std::size_t a, std::size_t b) { return x[a] < x[b]; });
-  double W = 0.0;
-  for (double v : w) W += v;
+  double W = 0.0, m = 0.0;
+  for (double v : w) { W += v; m += v > 0.0; }
   if (!(W > 0.0)) return std::nan("");
-  const double h = std::fmax(0.0, (W - 1.0) * p), lo = std::floor(h), hi = std::ceil(h);
+  const double unit = W < m ? m / W : 1.0;
+  const double h = std::fmax(0.0, (std::fmax(W, m) - 1.0) * p), lo = std::floor(h), hi = std::ceil(h);
   auto q = [&](double r) {
     double C = 0.0;
-    for (std::size_t k = 0; k < n; ++k) { C += w[o[k]]; if (w[o[k]] > 0.0 && r < C) return x[o[k]]; }
+    for (std::size_t k = 0; k < n; ++k) { C += w[o[k]]; if (w[o[k]] > 0.0 && r < C * unit) return x[o[k]]; }
     for (std::size_t k = n; k-- > 0;) if (w[o[k]] > 0.0) return x[o[k]];
     return std::nan("");
   };
@@ -200,7 +208,7 @@ inline ConcordanceResult concordance_index(std::size_t n, const double* time, co
   ConcordanceResult res;
   std::size_t R = 0;
   const std::vector<std::size_t> rk = dense_ranks(risk, n, R);
-  const std::vector<double> gm = gown ? std::vector<double>(gown, gown + n) : g_minus(time, cause, n, cwt);
+  const std::vector<double> gm = gown ? std::vector<double>(gown, gown + n) : uno ? g_minus(time, cause, n, cwt) : std::vector<double>(n, 1.0);   // Harrell: no weights
   auto cv = [&](std::size_t i) { return cwt ? cwt[i] : 1.0; };
   auto inv = [](double g) { return g > 0.0 ? 1.0 / g : 0.0; };
   auto competing = [&](std::size_t i) { return cause[i] != 0 && cause[i] != interest; };
@@ -212,7 +220,7 @@ inline ConcordanceResult concordance_index(std::size_t n, const double* time, co
   if (exclude_tied && uno && !gown) {
     std::vector<std::size_t> o(n);
     std::iota(o.begin(), o.end(), 0);
-    std::stable_sort(o.begin(), o.end(), [&](std::size_t x, std::size_t y) { return time[x] < time[y]; });
+    stable_order(o, time);
     double after = 0.0;
     for (std::size_t i = 0; i < n; ++i) after += cv(i);
     for (std::size_t i = 0; i < n;) {
@@ -230,7 +238,7 @@ inline ConcordanceResult concordance_index(std::size_t n, const double* time, co
   }
   std::vector<std::size_t> asc(n);
   std::iota(asc.begin(), asc.end(), 0);
-  std::stable_sort(asc.begin(), asc.end(), [&](std::size_t x, std::size_t y) { return time[x] < time[y]; });
+  stable_order(asc, time);
   // blocks of tied times in ascending order: [start, end) into asc
   std::vector<std::size_t> bs;
   for (std::size_t i = 0; i < n; ++i) if (i == 0 || time[asc[i]] != time[asc[i - 1]]) bs.push_back(i);
@@ -252,14 +260,15 @@ inline ConcordanceResult concordance_index(std::size_t n, const double* time, co
       for (std::size_t r = s; r < e; ++r) {
         const std::size_t k = asc[r];
         if (aA[k] == 0.0) continue;
-        const double lo = F.prefix(rk[k]), eq = F.prefix(rk[k] + 1) - lo, tot = F.total();
+        const double lo = F.prefix(rk[k]), eq = F.at(rk[k]), tot = F.total();
         add_case(k, aA[k], lo, eq, tot, tot * cv(k));
       }
       for (std::size_t r = s; r < e; ++r) if (cause[asc[r]] != 0 || exclude_tied) F.add(rk[asc[r]], cv(asc[r]));
     }
   }
   // kind B, cases: the competing failures at or before the case (ascending), control weights b
-  {
+  const bool causes = std::any_of(b.begin(), b.end(), [](double v) { return v > 0.0; });
+  if (causes) {
     Fenwick F(R), C(R);
     for (std::size_t q = 0; q < nb; ++q) {
       const std::size_t s = bs[q], e = bs[q + 1];
@@ -267,7 +276,7 @@ inline ConcordanceResult concordance_index(std::size_t n, const double* time, co
       for (std::size_t r = s; r < e; ++r) {
         const std::size_t k = asc[r];
         if (aB[k] == 0.0) continue;
-        const double lo = F.prefix(rk[k]), eq = F.prefix(rk[k] + 1) - lo, tot = F.total();
+        const double lo = F.prefix(rk[k]), eq = F.at(rk[k]), tot = F.total();
         add_case(k, aB[k], lo, eq, tot, C.total() * cv(k));
       }
     }
@@ -279,7 +288,7 @@ inline ConcordanceResult concordance_index(std::size_t n, const double* time, co
     // strictly before u
     Fenwick CA(R);
     auto as_control = [&](std::size_t k, const Fenwick& T, double f) {
-      const double tot = T.total(), le = T.prefix(rk[k] + 1), eq = le - T.prefix(rk[k]), gt = tot - le;
+      const double tot = T.total(), eq = T.at(rk[k]), gt = tot - T.prefix(rk[k]) - eq;
       Nu[k] += f * (gt + 0.5 * eq); Du[k] += f * tot;
     };
     for (std::size_t q = 0; q < nb; ++q) {
@@ -290,8 +299,8 @@ inline ConcordanceResult concordance_index(std::size_t n, const double* time, co
       if (!exclude_tied) for (std::size_t r = s; r < e; ++r) if (cause[asc[r]] == 0) as_control(asc[r], CA, cv(asc[r]));
     }
     // kind B (descending): a competing failure at u is a control of the cases at or after u
-    Fenwick CB(R);
-    for (std::size_t q = nb; q-- > 0;) {
+    Fenwick CB(causes ? R : 0);
+    for (std::size_t q = causes ? nb : 0; q-- > 0;) {
       const std::size_t s = bs[q], e = bs[q + 1];
       for (std::size_t r = s; r < e; ++r) if (aB[asc[r]] > 0.0) CB.add(rk[asc[r]], aB[asc[r]]);
       for (std::size_t r = s; r < e; ++r) if (b[asc[r]] > 0.0) as_control(asc[r], CB, b[asc[r]]);
@@ -323,18 +332,19 @@ inline ConcordanceResult concordance_index(std::size_t n, const double* time, co
 // clusters) are an extension (project rule 10(c)), checked against repeated rows and a bootstrap that re-estimates G.
 // ------------------------------------------------------------------------------------------------
 inline std::vector<double> censoring_if(const std::vector<double>& time, const std::vector<int>& cause, double t,
-                                        const std::vector<double>& a, const std::vector<double>* uw) {
+                                        const std::vector<double>& a, const std::vector<double>* uw, const std::vector<std::size_t>* by_time = nullptr) {
   const std::size_t n = time.size();
-  std::vector<std::size_t> ord(n);
-  std::iota(ord.begin(), ord.end(), 0);
-  std::stable_sort(ord.begin(), ord.end(), [&](std::size_t x, std::size_t y) { return time[x] < time[y]; });
+  std::vector<std::size_t> own;
+  if (!by_time) { own.resize(n); std::iota(own.begin(), own.end(), 0); stable_order(own, time); }
+  const std::vector<std::size_t>& ord = by_time ? *by_time : own;
   auto u = [&](std::size_t k) { return uw ? (*uw)[k] : 1.0; };
   double Ytot = 0.0, Atot = 0.0;                       // sums of u_j and a_j over the subjects with X_j >= the current time
   for (std::size_t k = 0; k < n; ++k) { Ytot += u(k); Atot += a[k]; }
-  // hex: sum of Phi dLambda over the censoring times before the subject's time, hin: up to and including it
-  std::vector<double> hex(n, 0.0), hin(n, 0.0), phi_at(n, 0.0);
+  // H: sum of Phi dLambda over the censoring times before s; nothing is added to it after t
+  std::vector<double> psi(n);
   double H = 0.0;
-  for (std::size_t i = 0; i < n;) {
+  std::size_t i = 0;
+  while (i < n && time[ord[i]] <= t) {
     const double s = time[ord[i]];
     double cens = 0.0, leave = 0.0, aleave = 0.0;
     std::size_t j = i;
@@ -346,19 +356,13 @@ inline std::vector<double> censoring_if(const std::vector<double>& time, const s
     const double Y = Ytot - leave + cens;             // at risk of censoring at s: X > s, plus the censored at s
     const double Q = Atot - aleave;                   // sum of a_j with X_j > s
     double phi = 0.0, dH = 0.0;
-    if (s <= t && cens > 0.0 && Y > 0.0) { phi = Q / Y; dH = phi * cens / Y; }
-    for (std::size_t q = i; q < j; ++q) { hex[ord[q]] = H; hin[ord[q]] = H + dH; phi_at[ord[q]] = phi; }
+    if (cens > 0.0 && Y > 0.0) { phi = Q / Y; dH = phi * cens / Y; }
+    for (std::size_t q = i; q < j; ++q) { const std::size_t k = ord[q]; psi[k] = u(k) * (cause[k] == 0 ? phi - (H + dH) : -H); }
     H += dH;
     Ytot -= leave; Atot -= aleave;
     i = j;
   }
-  std::vector<double> psi(n, 0.0);
-  for (std::size_t k = 0; k < n; ++k) {
-    double v;
-    if (time[k] <= t) v = cause[k] == 0 ? phi_at[k] - hin[k] : -hex[k];
-    else v = -H;                                      // H has not changed after t: it is the integral up to t
-    psi[k] = u(k) * v;
-  }
+  for (; i < n; ++i) psi[ord[i]] = u(ord[i]) * -H;     // under observation after t: the integral up to t
   return psi;
 }
 
@@ -383,12 +387,13 @@ class CensIF {
          const double* X = nullptr, const int* strata = nullptr)
       : type_(type), time_(time), cause_(cause), uw_(uw), p_(p), X_(X), strata_(strata) {
     n_ = time.size();
+    if (type_ == 1 || (type_ == 2 && !strata_)) { ord_.resize(n_); std::iota(ord_.begin(), ord_.end(), 0); stable_order(ord_, time_); }      // one sort for every horizon and measure
     if (type_ == 3) setup_cox();
   }
   bool active() const { return type_ >= 1 && ok_; }
   std::vector<double> psi(double t, const std::vector<double>& a) const {
     if (type_ == 1 || type_ == 2) {
-      if (type_ == 1 || !strata_) return censoring_if(time_, cause_, t, a, uw_);
+      if (type_ == 1 || !strata_) return censoring_if(time_, cause_, t, a, uw_, &ord_);
       int S = 0;
       for (std::size_t i = 0; i < n_; ++i) S = std::max(S, strata_[i] + 1);
       std::vector<double> out(n_, 0.0);
@@ -414,7 +419,9 @@ class CensIF {
   const std::vector<double>* uw_;
   std::size_t p_, n_ = 0;
   const double* X_;
+  std::vector<double> Xc_;                             // Cox: the covariates centred at their means and in units of their scale
   const int* strata_;
+  std::vector<std::size_t> ord_;                       // subjects in order of time (one Kaplan-Meier estimate)
   bool ok_ = true;
   // Cox: per stratum, the censoring times (ascending) and the quantities at them
   struct Stratum {
@@ -458,18 +465,27 @@ class CensIF {
     for (std::size_t i = 0; i < n; ++i) { cens[i] = cause_[i] == 0 && u(i) > 0.0; ncens += cens[i]; }
     if (ncens == 0 || p == 0) { ok_ = false; return; }
     std::vector<double> w(n); for (std::size_t i = 0; i < n; ++i) w[i] = u(i);
-    const ColumnScale cs = scale_columns(n, p, X_);
-    const double* Xs = cs.data(X_);
-    CoxModel m(n, p, time_.data(), cens.data(), Xs, uw_ ? w.data() : nullptr, BRESLOW, nullptr, strata_, nullptr);
+    // psi does not depend on the origin or the unit of the covariates, nor on a common factor of the e^eta (every one is divided by an
+    // S0): with centred covariates and the largest e^eta equal to 1 nothing overflows and no digits are lost in S2/S0 - (S1/S0)^2
+    Xc_.assign(X_, X_ + n * p);
+    for (std::size_t k = 0; k < p; ++k) {
+      long double sum = 0.0L;
+      for (std::size_t i = 0; i < n; ++i) sum += X_[i * p + k];
+      const double mean = static_cast<double>(sum / static_cast<long double>(n));
+      double big = 0.0;
+      for (std::size_t i = 0; i < n; ++i) { Xc_[i * p + k] -= mean; big = std::max(big, std::fabs(Xc_[i * p + k])); }
+      if (big > 0.0) for (std::size_t i = 0; i < n; ++i) Xc_[i * p + k] /= big;
+    }
+    X_ = Xc_.data();
+    CoxModel m(n, p, time_.data(), cens.data(), X_, uw_ ? w.data() : nullptr, BRESLOW, nullptr, strata_, nullptr);
     if (m.n_events() == 0) { ok_ = false; return; }
-    std::vector<double> b0(p, 0.0);
-    coef_to_scaled(cs, 0, b0.data());
-    const FitResult fr = newton_fit(m, b0, 100, 1e-10);
+    const FitResult fr = newton_fit(m, std::vector<double>(p, 0.0), 100, 1e-10);
     if (!fr.converged || fr.flags != 0) { ok_ = false; return; }
-    std::vector<double> beta(fr.beta);
-    coef_from_scaled(cs, 0, beta.data());
-    e_.assign(n, 1.0);
-    for (std::size_t i = 0; i < n; ++i) { double lp = 0.0; for (std::size_t k = 0; k < p; ++k) lp += X_[i * p + k] * beta[k]; e_[i] = std::exp(lp); }
+    const std::vector<double>& beta = fr.beta;
+    e_.assign(n, 0.0);                                   // a subject of weight 0 has no part in any sum
+    double top = -std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < n; ++i) { for (std::size_t k = 0; k < p; ++k) e_[i] += X_[i * p + k] * beta[k]; if (u(i) > 0.0) top = std::max(top, e_[i]); }
+    for (std::size_t i = 0; i < n; ++i) e_[i] = u(i) > 0.0 ? std::exp(e_[i] - top) : 0.0;
     int S = 1;
     for (std::size_t i = 0; i < n; ++i) S = std::max(S, sk(i) + 1);
     st_.assign(static_cast<std::size_t>(S), Stratum());
@@ -595,7 +611,9 @@ class CensIF {
 inline void score_influence(const std::vector<double>& time, const std::vector<int>& cause, int interest,
                             const std::vector<double>& pred, double t, std::vector<double>& if_auc, std::vector<double>& if_brier,
                             double& auc, double& brier, const std::vector<double>* wext = nullptr,
-                            const std::vector<double>* uw = nullptr, const CensIF* ci = nullptr, bool event_free = false) {
+                            const std::vector<double>* uw = nullptr, const CensIF* ci = nullptr, bool event_free = false,
+                            int which = 3, const std::vector<std::size_t>* by_pred = nullptr) {
+  // which: 1 the Brier score, 2 the AUC, 3 both (the other outputs are left alone); by_pred (null: found here): the subjects in order of pred
   // event_free: subjects with a competing event by t are neither cases nor controls (Blanche et al. 2013, eq. (1) and (8)); this
   //   concerns the AUC only, so the Brier score of such a call must not be used.
   // ci (null: none): add the influence of the estimation of the censoring distribution (CensIF)
@@ -603,64 +621,69 @@ inline void score_influence(const std::vector<double>& time, const std::vector<i
   const std::size_t n = time.size();
   const std::vector<double> w0 = wext ? *wext : ipcw_weights(time, cause, t, uw);
   std::vector<double> w(w0);
+  const bool want_auc = (which & 2) != 0, want_brier = (which & 1) != 0;
   if (uw) for (std::size_t i = 0; i < n; ++i) w[i] *= (*uw)[i];
+  double Vsum = 0.0;
+  for (std::size_t i = 0; i < n; ++i) Vsum += uw ? (*uw)[i] : 1.0;
+  const double nn = static_cast<double>(n);
+  double mu = 0.0;
+  if (want_auc) {
   std::vector<double> cw(n, 0.0), vw(n, 0.0);
   for (std::size_t i = 0; i < n; ++i) {
     if (w[i] <= 0.0) continue;
     if (event_free && time[i] <= t && cause[i] != interest) continue;
     if (time[i] <= t && cause[i] == interest) cw[i] = w[i]; else vw[i] = w[i];
   }
-  double Vsum = 0.0;
-  for (std::size_t i = 0; i < n; ++i) Vsum += uw ? (*uw)[i] : 1.0;
-  const double nn = static_cast<double>(n);
   double sc = 0.0, sv = 0.0;
   for (std::size_t i = 0; i < n; ++i) { sc += cw[i]; sv += vw[i]; }
   // A_i = (1/n) sum_j vw_j s(r_i, r_j), B_i = (1/n) sum_j cw_j s(r_j, r_i); s = 1 if first larger, 1/2 if tied
-  std::vector<std::size_t> ord(n);
-  std::iota(ord.begin(), ord.end(), 0);
-  std::sort(ord.begin(), ord.end(), [&](std::size_t x, std::size_t y) { return pred[x] < pred[y]; });
-  std::vector<double> A(n), B(n);
+  std::vector<std::size_t> own;
+  if (!by_pred) { own.resize(n); std::iota(own.begin(), own.end(), 0); stable_order(own, pred); }
+  const std::vector<std::size_t>& ord = by_pred ? *by_pred : own;
+  // everything below in order of the predicted risk: one reading and one writing of the subjects' own positions
+  std::vector<double> A(n), B(n), co(n), vo(n), po(n);
+  for (std::size_t q = 0; q < n; ++q) { const std::size_t k = ord[q]; co[q] = cw[k]; vo[q] = vw[k]; po[q] = pred[k]; }
   double below_v = 0.0, below_c = 0.0;
   for (std::size_t i = 0; i < n;) {
     std::size_t j = i;
     double bv = 0.0, bc = 0.0;
-    for (; j < n && pred[ord[j]] == pred[ord[i]]; ++j) { bv += vw[ord[j]]; bc += cw[ord[j]]; }
+    for (; j < n && po[j] == po[i]; ++j) { bv += vo[j]; bc += co[j]; }
     for (std::size_t q = i; q < j; ++q) {
-      A[ord[q]] = (below_v + 0.5 * bv) / nn;
-      B[ord[q]] = ((sc - below_c - bc) + 0.5 * bc) / nn;
+      A[q] = (below_v + 0.5 * bv) / nn;
+      B[q] = ((sc - below_c - bc) + 0.5 * bc) / nn;
     }
     below_v += bv; below_c += bc;
     i = j;
   }
-  const double Wbar = sc / nn, Vbar = sv / nn, mu = Wbar * Vbar;
+  const double Wbar = sc / nn, Vbar = sv / nn; mu = Wbar * Vbar;
   double nu = 0.0;
-  for (std::size_t i = 0; i < n; ++i) nu += cw[i] * A[i];
+  for (std::size_t q = 0; q < n; ++q) nu += co[q] * A[q];
   nu /= nn;
-  if_auc.assign(n, std::nan(""));
+  if (mu > 0.0) if_auc.resize(n); else if_auc.assign(n, std::nan(""));
   auc = mu > 0.0 ? nu / mu : std::nan("");
   if (mu > 0.0)
-    for (std::size_t i = 0; i < n; ++i)
-      if_auc[i] = ((cw[i] * A[i] + vw[i] * B[i]) * mu - nu * (cw[i] * Vbar + vw[i] * Wbar)) / (mu * mu);
+    for (std::size_t q = 0; q < n; ++q)
+      if_auc[ord[q]] = ((co[q] * A[q] + vo[q] * B[q]) * mu - nu * (co[q] * Vbar + vo[q] * Wbar)) / (mu * mu);
+  }
+  std::vector<double> part;                          // w_i (y_i - pred_i)^2
+  if (want_brier) {
+  part.resize(n);
   brier = 0.0;
   for (std::size_t i = 0; i < n; ++i) {
     const double y = (time[i] <= t && cause[i] == interest) ? 1.0 : 0.0;
-    brier += w[i] * (y - pred[i]) * (y - pred[i]);
+    part[i] = w[i] * (y - pred[i]) * (y - pred[i]);
+    brier += part[i];
   }
   brier /= Vsum;
-  if_brier.assign(n, 0.0);
-  for (std::size_t i = 0; i < n; ++i) {
-    const double y = (time[i] <= t && cause[i] == interest) ? 1.0 : 0.0;
-    const double u = uw ? (*uw)[i] : 1.0;
-    if_brier[i] = (w[i] * (y - pred[i]) * (y - pred[i]) - brier * u) * nn / Vsum;
+  if_brier.resize(n);
+  for (std::size_t i = 0; i < n; ++i) if_brier[i] = (part[i] - brier * (uw ? (*uw)[i] : 1.0)) * nn / Vsum;
   }
   if (ci && ci->active()) {
-    std::vector<double> ab(n);
-    for (std::size_t i = 0; i < n; ++i) {
-      const double y = (time[i] <= t && cause[i] == interest) ? 1.0 : 0.0;
-      ab[i] = w[i] * (y - pred[i]) * (y - pred[i]) * nn / Vsum;
+    if (want_brier) {
+      for (std::size_t i = 0; i < n; ++i) part[i] = part[i] * nn / Vsum;
+      const std::vector<double> cb = ci->psi(t, part);
+      for (std::size_t i = 0; i < n; ++i) if_brier[i] += cb[i];
     }
-    const std::vector<double> cb = ci->psi(t, ab);
-    for (std::size_t i = 0; i < n; ++i) if_brier[i] += cb[i];
     if (mu > 0.0) {
       const std::vector<double> cc = ci->psi(t, if_auc);
       for (std::size_t i = 0; i < n; ++i) if_auc[i] += cc[i];
@@ -775,7 +798,7 @@ inline std::vector<double> pseudo_cuminc_at(const std::vector<double>& time, con
   const std::size_t n = time.size();
   std::vector<std::size_t> ord(n);
   std::iota(ord.begin(), ord.end(), 0);
-  std::stable_sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
+  stable_order(ord, time);
   std::vector<double> u, Y, d, d1;                                   // distinct times <= t with an event
   for (std::size_t i = 0; i < n;) {
     const double g = time[ord[i]];
@@ -837,12 +860,16 @@ inline double dpik_box(const std::vector<double>& x) {
   const double scale = std::fmin(iqr, sd);
   if (!(scale > 0.0)) return std::nan("");
   const double sa = (xs.front() - mu) / scale, sb = (xs.back() - mu) / scale, delta = (sb - sa) / (M - 1);
-  std::vector<double> gc(M, 0.0);                                    // linear binning, points outside the grid dropped
+  // Linear binning. The largest value lies on the last grid point up to rounding; KernSmooth drops it (with all its ties) when the
+  // rounding puts it beyond that point. Here it always counts at the last grid point, so that the last bit of the mean has no effect.
+  std::vector<double> gc(M, 0.0);
   for (double v : x) {
     const double lx = ((v - mu) / scale - sa) / delta + 1.0;
     const int li = static_cast<int>(lx);
     const double rem = lx - li;
-    if (li >= 1 && li < M) { gc[li - 1] += 1.0 - rem; gc[li] += rem; }
+    if (li >= M) gc[M - 1] += 1.0;
+    else if (li < 1) gc[0] += 1.0;
+    else { gc[li - 1] += 1.0 - rem; gc[li] += rem; }
   }
   double total = 0.0;
   for (double v : gc) total += v;
@@ -913,7 +940,7 @@ inline SmoothCalibration pseudo_calibration(const std::vector<double>& time, con
   pseudo = pseudo_cuminc_at(time, cause, interest, t);
   std::vector<double> P(n + 1, 0.0);
   for (std::size_t i = 0; i < n; ++i) P[i + 1] = P[i] + pseudo[ord[i]];
-  const double radius = std::floor(bw * static_cast<double>(n));
+  const double radius = floor_near(bw * static_cast<double>(n));
   auto at = [&](double rank) {                                       // mean over the subjects with n H_n in [rank - radius, rank + radius]
     const std::size_t lo = static_cast<std::size_t>(std::lower_bound(H.begin(), H.end(), rank - radius) - H.begin());
     const std::size_t hi = static_cast<std::size_t>(std::upper_bound(H.begin(), H.end(), rank + radius) - H.begin());
@@ -949,9 +976,8 @@ inline double aj_influence(const std::vector<double>& time, const std::vector<in
   auto uv = [&](std::size_t i) { return uw ? (*uw)[i] : 1.0; };
   std::vector<std::size_t> ord(n);
   std::iota(ord.begin(), ord.end(), 0);
-  std::stable_sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) { return time[a] < time[b]; });
-  double Y = 0.0;
-  for (std::size_t i = 0; i < n; ++i) Y += uv(i);
+  stable_order(ord, time);
+  const std::vector<double> after = weight_after(ord, time, uv);
   std::vector<double> et, PA(1, 0.0), PB(1, 0.0), PC(1, 0.0), eA, eB, eC;
   double F = 0.0, S = 1.0;
   for (std::size_t i = 0; i < n;) {
@@ -964,6 +990,7 @@ inline double aj_influence(const std::vector<double>& time, const std::vector<in
       leave += c;
       if (cause[ord[j]] != 0) { dall += c; if (cause[ord[j]] == interest) d1 += c; }
     }
+    const double Y = after[i] + leave;
     if (dall > 0.0 && Y > 0.0) {
       F += S * d1 / Y;
       const bool full = !(Y > dall);
@@ -974,7 +1001,6 @@ inline double aj_influence(const std::vector<double>& time, const std::vector<in
       eA.push_back(S / Y); eB.push_back(Gj / Y); eC.push_back(F * Gj / Y);
       S *= 1.0 - dall / Y;
     }
-    Y -= leave;
     i = j;
   }
   psi.assign(n, 0.0);
@@ -1002,9 +1028,16 @@ inline void observed_expected(const std::vector<double>& time, const std::vector
   const std::size_t n = time.size();
   double O = 0.0, se = std::nan("");
   if (!uw && !cluster) {
+    // what happens after t does not enter the estimate at t: the later subjects are censored at the next number after t
+    const double later = std::nextafter(t, std::numeric_limits<double>::infinity());
     std::vector<int> c(n);
-    for (std::size_t i = 0; i < n; ++i) c[i] = cause[i] == 0 ? 0 : (cause[i] == interest ? 1 : 2);
-    const AJResult aj = aalen_johansen(time, c, 2);
+    std::vector<double> u(n);
+    for (std::size_t i = 0; i < n; ++i) {
+      const bool in = time[i] <= t;
+      u[i] = in ? time[i] : later;
+      c[i] = !in || cause[i] == 0 ? 0 : (cause[i] == interest ? 1 : 2);
+    }
+    const AJResult aj = aalen_johansen(u, c, 2);
     for (std::size_t j = 0; j < aj.time.size() && aj.time[j] <= t; ++j) { O = aj.cif[j * 2]; se = aj.std_err[j * 2]; }
   } else {
     std::vector<double> psi;
@@ -1032,22 +1065,49 @@ inline void net_benefit(const std::vector<double>& time, const std::vector<int>&
                         const std::vector<double>& pred, double t, const std::vector<double>& thr,
                         std::vector<double>& nb, std::vector<double>& nb_all, const std::vector<double>* uw = nullptr) {
   // uw (null: 1): case weights; pi is the share of the total weight above the threshold, F_+ the weighted Aalen-Johansen estimate
+  // The subjects are ordered by time once and only those above the threshold are kept, so that a threshold costs one pass over them.
+  struct Row { double time, pred, u; int kind; };              // kind: 0 censored, 1 the cause of interest, 2 another cause
   const std::size_t n = time.size(), m = thr.size();
   nb.assign(m, std::nan("")); nb_all.assign(m, std::nan(""));
+  std::vector<std::size_t> o(n);
+  std::iota(o.begin(), o.end(), 0);
+  stable_order(o, time);
+  std::vector<Row> all(n), kept;
+  std::vector<double> at_risk(n);
   double Vt = 0.0;
-  for (std::size_t i = 0; i < n; ++i) Vt += uw ? (*uw)[i] : 1.0;
-  const double F = aj_at(time, cause, interest, t, uw);
+  for (std::size_t i = 0; i < n; ++i) {
+    const std::size_t k = o[i];
+    all[i] = {time[k], pred[k], uw ? (*uw)[k] : 1.0, cause[k] == 0 ? 0 : cause[k] == interest ? 1 : 2};
+    Vt += all[i].u;
+  }
+  // Aalen-Johansen incidence of the cause by t among the rows, F(t) = sum S(u-) d1(u) / Y(u) (Aalen & Johansen 1978); V: their total weight
+  auto incidence = [&](const std::vector<Row>& r, double& V) {
+    V = 0.0;
+    for (std::size_t i = r.size(); i-- > 0;) { V += r[i].u; at_risk[i] = V; }
+    double S = 1.0, F = 0.0;
+    for (std::size_t i = 0; i < r.size() && r[i].time <= t;) {
+      const std::size_t first = i;
+      double d1 = 0.0, d = 0.0;
+      for (; i < r.size() && r[i].time == r[first].time; ++i) { if (r[i].kind) d += r[i].u; if (r[i].kind == 1) d1 += r[i].u; }
+      if (d > 0.0) { F += S * (d1 / at_risk[first]); S *= 1.0 - d / at_risk[first]; }
+    }
+    return F;
+  };
+  double V = 0.0;
+  const double F = incidence(all, V);
+  double last = std::nan("");
   for (std::size_t k = 0; k < m; ++k) {
     const double p = thr[k];
     if (!(p >= 0.0 && p < 1.0)) continue;
     const double odds = p / (1.0 - p);
     nb_all[k] = F - (1.0 - F) * odds;
-    std::vector<double> ts, ws; std::vector<int> cs;
-    double Vp = 0.0;
-    for (std::size_t i = 0; i < n; ++i) if (pred[i] >= p) { ts.push_back(time[i]); cs.push_back(cause[i]); const double u = uw ? (*uw)[i] : 1.0; ws.push_back(u); Vp += u; }
-    if (ts.empty() || !(Vp > 0.0)) { nb[k] = 0.0; continue; }
-    const double pi = Vp / Vt;
-    const double Fp = aj_at(ts, cs, interest, t, uw ? &ws : nullptr);
+    if (!(p >= last)) kept = all;                              // the first threshold, or one below the previous
+    const double from = lowest_reaching(p);
+    kept.erase(std::remove_if(kept.begin(), kept.end(), [from](const Row& r) { return !(r.pred >= from); }), kept.end());
+    last = p;
+    const double Fp = incidence(kept, V);
+    if (!(V > 0.0)) { nb[k] = 0.0; continue; }
+    const double pi = V / Vt;
     nb[k] = pi * Fp - pi * (1.0 - Fp) * odds;
   }
 }
@@ -1066,63 +1126,114 @@ inline void net_benefit(const std::vector<double>& time, const std::vector<int>&
 // ------------------------------------------------------------------------------------------------
 constexpr int kAssessCols = 23;
 
+// Two models that give the same predictions (for example a Cox and a Fine-Gray model with one type of event) differ only by rounding. Such a
+// difference, with its standard error, is set to zero and has no p-value: the ratio of two rounding errors is not a test. The scores lie in [0, 1].
+constexpr double kSameScore = 1e-10;
+inline double paired_p(double& diff, double& se) {        // two-sided normal test of a paired difference
+  if (std::fabs(diff) <= kSameScore && se <= kSameScore) { diff = se = 0.0; return std::nan(""); }
+  return se > 0.0 ? 2.0 * pnorm_std(-std::fabs(diff) / se) : std::nan("");
+}
+
+// The data of the scores in order of time. Every weight, estimate and influence function is a pass over the subjects in this order; with the
+// data themselves so arranged a pass reads the memory in sequence. The scores do not depend on the order of the subjects (up to rounding); the risk
+// groups of tied predictions do, so that the calibration measures are taken from the data as given.
+struct TimeOrdered {
+  std::vector<std::size_t> ord, id;                    // the subjects in order of time; 0, 1, ...
+  std::vector<double> time, cw, X;
+  std::vector<int> cause, cluster, strata;
+  const std::vector<double>* cwp = nullptr;
+  const int* clp = nullptr;
+  TimeOrdered(std::size_t n, const double* t, const int* c, const double* w, const int* cl, std::size_t p, const double* Z, const int* s, bool needed = true)
+      : ord(needed ? n : 0), id(ord.size()), time(ord.size()), cause(ord.size()) {
+    if (!needed) return;
+    std::iota(ord.begin(), ord.end(), 0);
+    id = ord;
+    stable_order(ord, t);
+    for (std::size_t i = 0; i < n; ++i) { time[i] = t[ord[i]]; cause[i] = c[ord[i]]; }
+    if (w) { cw.resize(n); for (std::size_t i = 0; i < n; ++i) cw[i] = w[ord[i]]; cwp = &cw; }
+    if (cl) { cluster.resize(n); for (std::size_t i = 0; i < n; ++i) cluster[i] = cl[ord[i]]; clp = cluster.data(); }
+    if (s) { strata.resize(n); for (std::size_t i = 0; i < n; ++i) strata[i] = s[ord[i]]; }
+    if (Z && p > 0) { X.resize(n * p); for (std::size_t i = 0; i < n; ++i) std::copy(Z + ord[i] * p, Z + (ord[i] + 1) * p, X.begin() + static_cast<std::ptrdiff_t>(i * p)); }
+  }
+  TimeOrdered(const TimeOrdered&) = delete;
+  TimeOrdered& operator=(const TimeOrdered&) = delete;
+  std::vector<double> take(const double* v) const { std::vector<double> r(ord.size()); for (std::size_t i = 0; i < r.size(); ++i) r[i] = v[ord[i]]; return r; }
+};
+
 inline void assess_models(std::size_t n, const double* time, const int* cause, int interest, std::size_t nt, const double* times,
                           std::size_t M, const double* risk, int groups, double z, double* out, int* ref,
                           const double* W = nullptr, int mask = 7, const double* cwt = nullptr, const int* cluster = nullptr, int cens_type = 0, std::size_t cens_p = 0,
                           const double* cens_X = nullptr, const int* cens_strata = nullptr) {
   using namespace assess_detail;
-  const std::vector<double> cwv = cwt ? std::vector<double>(cwt, cwt + n) : std::vector<double>();
-  const std::vector<double>* cwp = cwt ? &cwv : nullptr;
   // mask: 1 = the Brier block (columns 0-2, 5, 19-20 and the differences 13-15), 2 = the AUC block (3, 6, 21-22, 16-18),
-  // 4 = the calibration block (4, 7-12); the other columns stay NaN
-  const bool do_brier = (mask & 1) != 0, do_auc = (mask & 2) != 0, do_cal = (mask & 4) != 0;
-  const std::vector<double> tv(time, time + n);
-  const std::vector<int> cv(cause, cause + n);
-  const CensIF ci_obj(cens_type, tv, cv, cwp, cens_p, cens_X, cens_strata);
+  // 4 = the calibration block (4, 7-12), + 8 = without the smooth curve (10-12), + 16 = without the groups (4), for callers that compute them themselves; the other columns stay NaN
+  const bool do_brier = (mask & 1) != 0, do_auc = (mask & 2) != 0, do_cal = (mask & 4) != 0, do_smooth = do_cal && (mask & 8) == 0, do_groups = do_cal && (mask & 16) == 0;
+  if (!do_brier && !do_auc) cens_type = 0;               // the calibration block has no censoring weights
+  const TimeOrdered data(n, time, cause, cwt, cluster, cens_p, cens_X, cens_strata, do_brier || do_auc);
+  const std::vector<double>& tv = data.time;
+  const std::vector<int>& cv = data.cause;
+  const std::vector<double>* cwp = data.cwp;
+  const std::vector<double> t0 = do_cal ? std::vector<double>(time, time + n) : std::vector<double>(), w0 = do_cal && cwt ? std::vector<double>(cwt, cwt + n) : std::vector<double>();
+  const std::vector<int> c0 = do_cal ? std::vector<int>(cause, cause + n) : std::vector<int>();             // as given, for the calibration measures
+  const CensIF ci_obj(cens_type, tv, cv, cwp, cens_p, data.X.data(), cens_strata ? data.strata.data() : nullptr);
   const CensIF* ci = cens_type > 0 ? &ci_obj : nullptr;
   const double nan = std::nan("");
   for (std::size_t k = 0; k < M * nt * kAssessCols; ++k) out[k] = nan;
+  const std::vector<double> null_risk = do_brier ? aj_at_times(tv, cv, interest, times, nt, cwp, data.id) : std::vector<double>(nt, 0.0);
   std::vector<std::vector<double>> ifa(M), ifb(M);
+  std::vector<std::size_t> by_pred;
   for (std::size_t j = 0; j < nt; ++j) {
     const double t = times[j];
-    std::vector<double> wj;                            // weights of this horizon from a censoring model, W[j * n + i]
-    if (W) wj.assign(W + j * n, W + (j + 1) * n);
-    const std::vector<double>* wp = W ? &wj : nullptr;
+    std::vector<double> wj;                            // weights of this horizon, one set for every model and measure: from a censoring model, W[j * n + i], or Kaplan-Meier
+    if (W) wj = data.take(W + j * n);
+    else if (do_brier || do_auc) wj = ipcw_weights(tv, cv, t, cwp, &data.id);
+    const std::vector<double>* wp = &wj;
+    const double f0 = null_risk[j];
     std::vector<char> okm(M, 0);
     for (std::size_t m = 0; m < M; ++m) {
-      std::vector<double> pr(n);
+      const double* given = risk + (m * nt + j) * n;
       bool ok = true;
-      for (std::size_t i = 0; i < n; ++i) { pr[i] = risk[(m * nt + j) * n + i]; ok = ok && std::isfinite(pr[i]); }
+      for (std::size_t i = 0; i < n; ++i) ok = ok && std::isfinite(given[i]);
       if (!ok) { ifa[m].clear(); ifb[m].clear(); continue; }
       okm[m] = 1;
+      const std::vector<double> pr = do_brier || do_auc ? data.take(given) : std::vector<double>();
       double* o = out + (m * nt + j) * kAssessCols;
-      if (do_brier) { const BrierResult b = brier_score(tv, cv, interest, pr, t, wp, cwp); o[0] = b.brier; o[1] = b.brier_null; o[2] = b.ipa; }
-      if (do_auc) o[3] = auc_t(tv, cv, interest, pr, t, wp, cwp);
-      if (do_cal) o[4] = calibration(tv, cv, interest, pr, t, groups, cwp).error;
+      if (do_brier) { const BrierResult b = brier_score(tv, cv, interest, pr, t, wp, cwp, &f0); o[0] = b.brier; o[1] = b.brier_null; o[2] = b.ipa; }
+      if (do_auc) {
+        by_pred.resize(n);
+        std::iota(by_pred.begin(), by_pred.end(), 0);
+        stable_order(by_pred, pr);
+      }
       if (do_brier || do_auc) {
         double a_if = 0.0, b_if = 0.0;
-        score_influence(tv, cv, interest, pr, t, ifa[m], ifb[m], a_if, b_if, wp, cwp, ci);
-        if (do_brier) o[5] = se_if(ifb[m], cluster, true);
-        if (do_auc) o[6] = std::isfinite(o[3]) ? se_if(ifa[m], cluster, true) : nan;
+        score_influence(tv, cv, interest, pr, t, ifa[m], ifb[m], a_if, b_if, wp, cwp, ci, false, mask & 3, do_auc ? &by_pred : nullptr);
+        if (do_auc) o[3] = a_if;                          // the value of auc_t()
+        if (do_brier) o[5] = se_if(ifb[m], data.clp, true);
+        if (do_auc) o[6] = std::isfinite(o[3]) ? se_if(ifa[m], data.clp, true) : nan;
       }
       if (do_brier && std::isfinite(o[0]) && std::isfinite(o[5])) { o[19] = std::fmax(0.0, o[0] - z * o[5]); o[20] = o[0] + z * o[5]; }
       if (do_auc && std::isfinite(o[3]) && std::isfinite(o[6])) { o[21] = std::fmax(0.0, o[3] - z * o[6]); o[22] = std::fmin(1.0, o[3] + z * o[6]); }
       if (do_cal) {
-        observed_expected(tv, cv, interest, pr, t, z, o[7], o[8], o[9], cwp, cluster);
-        const SmoothCalibration sc = smooth_calibration(tv, cv, interest, pr, t, nullptr, cwp);
-        o[10] = sc.ici; o[11] = sc.e50; o[12] = sc.e90;
+        const std::vector<double> pg(given, given + n);
+        const std::vector<double>* wg = cwt ? &w0 : nullptr;
+        if (do_groups) o[4] = calibration(t0, c0, interest, pg, t, groups, wg).error;
+        observed_expected(t0, c0, interest, pg, t, z, o[7], o[8], o[9], wg, cluster);
+        if (do_smooth) {
+          const SmoothCalibration sc = smooth_calibration(t0, c0, interest, pg, t, nullptr, wg);
+          o[10] = sc.ici; o[11] = sc.e50; o[12] = sc.e90;
+        }
       }
     }
     int best = -1;
     if (do_brier) {
       for (std::size_t m = 0; m < M; ++m)
         if (okm[m] && std::isfinite(out[(m * nt + j) * kAssessCols]) &&
-            (best < 0 || out[(m * nt + j) * kAssessCols] < out[(static_cast<std::size_t>(best) * nt + j) * kAssessCols]))
+            (best < 0 || out[(m * nt + j) * kAssessCols] < out[(static_cast<std::size_t>(best) * nt + j) * kAssessCols] - kSameScore))
           best = static_cast<int>(m);
     } else if (do_auc) {                                  // without the Brier score the reference is the model with the highest AUC
       for (std::size_t m = 0; m < M; ++m)
         if (okm[m] && std::isfinite(out[(m * nt + j) * kAssessCols + 3]) &&
-            (best < 0 || out[(m * nt + j) * kAssessCols + 3] > out[(static_cast<std::size_t>(best) * nt + j) * kAssessCols + 3]))
+            (best < 0 || out[(m * nt + j) * kAssessCols + 3] > out[(static_cast<std::size_t>(best) * nt + j) * kAssessCols + 3] + kSameScore))
           best = static_cast<int>(m);
     }
     ref[j] = best;
@@ -1138,13 +1249,13 @@ inline void assess_models(std::size_t n, const double* time, const int* cause, i
       std::vector<double> d(n);
       if (do_brier) {
         for (std::size_t i = 0; i < n; ++i) d[i] = ifb[m][i] - ifb[r][i];
-        o[14] = se_if(d, cluster, true);
-        o[15] = o[14] > 0.0 ? 2.0 * pnorm_std(-std::fabs(o[13]) / o[14]) : nan;
+        o[14] = se_if(d, data.clp, true);
+        o[15] = paired_p(o[13], o[14]);
       }
       if (do_auc && std::isfinite(o[3]) && std::isfinite(orf[3])) {
         for (std::size_t i = 0; i < n; ++i) d[i] = ifa[m][i] - ifa[r][i];
-        o[17] = se_if(d, cluster, true);
-        o[18] = o[17] > 0.0 ? 2.0 * pnorm_std(-std::fabs(o[16]) / o[17]) : nan;
+        o[17] = se_if(d, data.clp, true);
+        o[18] = paired_p(o[16], o[17]);
       }
     }
   }
@@ -1184,11 +1295,11 @@ inline void assess_integrated(std::size_t n, const double* time, const int* caus
                               std::size_t M, const double* risk, double z, double* out, int* ref, const double* W = nullptr,
                               const double* cwt = nullptr, const int* cluster = nullptr, int cens_type = 0, std::size_t cens_p = 0, const double* cens_X = nullptr, const int* cens_strata = nullptr) {
   using namespace assess_detail;
-  const std::vector<double> cwv = cwt ? std::vector<double>(cwt, cwt + n) : std::vector<double>();
-  const std::vector<double>* cwp = cwt ? &cwv : nullptr;
-  const std::vector<double> tv(time, time + n);
-  const std::vector<int> cv(cause, cause + n);
-  const CensIF ci_obj(cens_type, tv, cv, cwp, cens_p, cens_X, cens_strata);
+  const TimeOrdered data(n, time, cause, cwt, cluster, cens_p, cens_X, cens_strata);
+  const std::vector<double>& tv = data.time;
+  const std::vector<int>& cv = data.cause;
+  const std::vector<double>* cwp = data.cwp;
+  const CensIF ci_obj(cens_type, tv, cv, cwp, cens_p, data.X.data(), cens_strata ? data.strata.data() : nullptr);
   const CensIF* ci = cens_type > 0 ? &ci_obj : nullptr;
   const double nan = std::nan("");
   for (std::size_t k = 0; k < M * kIntegratedCols; ++k) out[k] = nan;
@@ -1201,20 +1312,21 @@ inline void assess_integrated(std::size_t n, const double* time, const int* caus
   }
   std::vector<std::vector<double>> ifi(M);
   std::vector<char> okm(M, 1);
+  std::vector<std::vector<double>> wt(nt);              // the weights and the risk of the null model at every horizon, one set for every model
+  const std::vector<double> f0 = aj_at_times(tv, cv, interest, times, nt, cwp, data.id);
+  for (std::size_t j = 0; j < nt; ++j) wt[j] = W ? data.take(W + j * n) : ipcw_weights(tv, cv, times[j], cwp, &data.id);
   for (std::size_t m = 0; m < M; ++m) {
     ifi[m].assign(n, 0.0);
     double ibs = 0.0, nul = 0.0;
     for (std::size_t j = 0; j < nt && okm[m]; ++j) {
-      std::vector<double> pr(n);
-      for (std::size_t i = 0; i < n; ++i) { pr[i] = risk[(m * nt + j) * n + i]; if (!std::isfinite(pr[i])) okm[m] = 0; }
+      const std::vector<double> pr = data.take(risk + (m * nt + j) * n);
+      for (std::size_t i = 0; i < n; ++i) if (!std::isfinite(pr[i])) okm[m] = 0;
       if (!okm[m]) break;
-      std::vector<double> wj;
-      if (W) wj.assign(W + j * n, W + (j + 1) * n);
-      const std::vector<double>* wp = W ? &wj : nullptr;
-      const BrierResult b = brier_score(tv, cv, interest, pr, times[j], wp, cwp);
+      const std::vector<double>* wp = &wt[j];
+      const BrierResult b = brier_score(tv, cv, interest, pr, times[j], wp, cwp, &f0[j]);
       std::vector<double> ia, ib;
       double a_if = 0.0, b_if = 0.0;
-      score_influence(tv, cv, interest, pr, times[j], ia, ib, a_if, b_if, wp, cwp, ci);
+      score_influence(tv, cv, interest, pr, times[j], ia, ib, a_if, b_if, wp, cwp, ci, false, 1);
       if (!std::isfinite(b.brier) || !std::isfinite(b.brier_null)) { okm[m] = 0; break; }
       ibs += coef[j] * b.brier; nul += coef[j] * b.brier_null;
       for (std::size_t i = 0; i < n; ++i) ifi[m][i] += coef[j] * ib[i];
@@ -1222,13 +1334,13 @@ inline void assess_integrated(std::size_t n, const double* time, const int* caus
     if (!okm[m]) continue;
     double* o = out + m * kIntegratedCols;
     o[0] = ibs; o[4] = nul;
-    o[1] = se_if(ifi[m], cluster, true);
+    o[1] = se_if(ifi[m], data.clp, true);
     if (std::isfinite(o[1])) { o[2] = std::fmax(0.0, o[0] - z * o[1]); o[3] = o[0] + z * o[1]; }
     o[5] = nul > 0.0 ? 1.0 - ibs / nul : nan;
   }
   int best = -1;
   for (std::size_t m = 0; m < M; ++m)
-    if (okm[m] && (best < 0 || out[m * kIntegratedCols] < out[static_cast<std::size_t>(best) * kIntegratedCols])) best = static_cast<int>(m);
+    if (okm[m] && (best < 0 || out[m * kIntegratedCols] < out[static_cast<std::size_t>(best) * kIntegratedCols] - kSameScore)) best = static_cast<int>(m);
   *ref = best;
   if (best < 0) return;
   const std::size_t r = static_cast<std::size_t>(best);
@@ -1239,8 +1351,8 @@ inline void assess_integrated(std::size_t n, const double* time, const int* caus
     if (m == r) continue;
     std::vector<double> d(n);
     for (std::size_t i = 0; i < n; ++i) d[i] = ifi[m][i] - ifi[r][i];
-    o[7] = se_if(d, cluster, true);
-    o[8] = o[7] > 0.0 ? 2.0 * pnorm_std(-std::fabs(o[6]) / o[7]) : nan;
+    o[7] = se_if(d, data.clp, true);
+    o[8] = paired_p(o[6], o[7]);
   }
 }
 

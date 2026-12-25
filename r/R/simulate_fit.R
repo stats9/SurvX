@@ -3,7 +3,7 @@
 # links) is honoured. Layout only.
 
 .sx_simulate_curves <- function(curve, K, step, grid, nsim, seed, newdata, censoring, tmax, rng) {
-  if (!is.numeric(nsim) || length(nsim) != 1L || !is.finite(nsim) || nsim < 1 || nsim != round(nsim)) stop("'nsim' must be one positive whole number", call. = FALSE)
+  if (!is.numeric(nsim) || length(nsim) != 1L || !is.finite(nsim) || nsim < 1 || nsim > 1e6 || nsim != round(nsim)) stop("'nsim' must be one positive whole number (at most 1000000)", call. = FALSE)
   if (is.null(newdata) || !is.data.frame(newdata) || !nrow(newdata))
     stop("simulate() needs 'newdata', the data frame of covariates to draw outcomes for (give the data of the fit for a parametric bootstrap)", call. = FALSE)
   given <- !is.null(seed)
@@ -15,7 +15,8 @@
     if (is.null(mech)) mech <- list(.sim_cens("model", spec = censoring))
   }
   # the curves are asked for once per distinct row of 'newdata'; subjects with the same covariates share them
-  key <- do.call(paste, c(lapply(newdata, function(v) if (is.double(v)) sprintf("%.17g", v) else as.character(v)), sep = ""))
+  key <- do.call(paste, c(lapply(newdata, function(v) if (is.double(v)) sprintf("%.17g", v) else as.character(v)), sep = "
+"))
   first <- !duplicated(key)
   idx <- match(key, key[first])
   uniq <- newdata[first, , drop = FALSE]
@@ -115,7 +116,8 @@
 #' @section Messages and common problems:
 #' \code{simulate() needs 'newdata'}: give the data of the fit for a parametric bootstrap. \code{simulate() is not defined for
 #' ...}: \code{fg}, frailty, binomial, pseudo-observation, Kaplan-Meier, Aalen-Johansen, Turnbull and landmark fits do not specify
-#' the distribution of the data; the message names the alternative.
+#' the distribution of the data; the message names the alternative. A weighted \code{directcif()} fit is refused because it describes one
+#' cause only.
 #' @section Works with:
 #' Strata, offsets and ancillary covariates of the fit, as far as \code{predict()} supports them; the result can be refitted by the
 #' same function.
@@ -147,7 +149,7 @@ S7::method(simulate, CSCFit) <- function(object, nsim = 1, seed = NULL, newdata 
 S7::method(simulate, ParCSCFit) <- function(object, nsim = 1, seed = NULL, newdata = NULL, censoring = NULL, tmax = NULL, rng = c("R", "core"), ...)
   .sx_simulate_multi(object, object@K, nsim, seed, newdata, censoring, tmax, match.arg(rng), FALSE)
 S7::method(simulate, DirectCIFFit) <- function(object, nsim = 1, seed = NULL, newdata = NULL, censoring = NULL, tmax = NULL, rng = c("R", "core"), ...)
-  .sx_simulate_multi(object, object@K, nsim, seed, newdata, censoring, tmax, match.arg(rng), FALSE)
+  if (object@estimation == "weighted") stop("simulate() is not defined for a weighted directcif() model: it describes the incidence of one cause only, so the competing events of new data are not specified; use estimation = \"joint\" or csc()", call. = FALSE) else .sx_simulate_multi(object, object@K, nsim, seed, newdata, censoring, tmax, match.arg(rng), FALSE)
 
 .sx_no_simulate <- function(cls, why) {
   force(cls); force(why)
@@ -158,6 +160,6 @@ S7::method(simulate, FrailtyFit) <- .sx_no_simulate("a frailty model", "new data
 S7::method(simulate, BinRegFit) <- .sx_no_simulate("a binomial regression of the incidence", "it models the risk at stated times, not the event times; use csc() or directcif()")
 S7::method(simulate, PseudoGLMFit) <- .sx_no_simulate("a pseudo-observation regression", "it models a mean at stated times, not the event times; use cox(), parsurv(), csc() or directcif()")
 S7::method(simulate, KMFit) <- .sx_no_simulate("a Kaplan-Meier estimate", "use sim_surv() with baseline = \"table\" (the times and the cumulative hazard of the estimate)")
-S7::method(simulate, AJFit) <- .sx_no_simulate("an Aalen-Johansen estimate", "use csc(Event(time, status) ~ 1) and simulate() of that fit")
+S7::method(simulate, AJFit) <- .sx_no_simulate("an Aalen-Johansen estimate", "use csc(Event(time, status) ~ 1, baseline = \"weibull\") and simulate() of that fit")
 S7::method(simulate, TurnbullFit) <- .sx_no_simulate("a Turnbull estimate", "the distribution inside its intervals is not identified; use parsurv() with Interval()")
 S7::method(simulate, LandmarkSuperCSCFit) <- .sx_no_simulate("a landmark supermodel", "its curves are conditional on survival to a landmark time, so they do not define one distribution of the event time; use csc()")

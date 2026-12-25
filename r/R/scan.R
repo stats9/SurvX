@@ -119,12 +119,12 @@
 # risk of a model given by the user. A fit of this package is read as compare_models() reads it (.cv_predict: the probability of the
 # event or the cumulative incidence, never a linear predictor); another object by its predict() method
 .scan_user_risk <- function(type, cause) function(fit, nd, times) {
-  if (inherits(fit, "S7_object")) return(as.matrix(.cv_predict(fit, nd, times, cause)))
-  if (type != "single") return(as.matrix(predict(fit, nd, times = times, cause = cause)))
-  r <- tryCatch(as.matrix(predict(fit, nd, times = times, cause = 1L)), error = function(e) NULL)
-  if (is.null(r)) r <- .risk_surv(fit, nd, times)
-  .sx_need_probability(r)
-  r
+  if (inherits(fit, "S7_object") || type != "single") return(as.matrix(.cv_predict(fit, nd, times, cause)))
+  tryCatch(as.matrix(.cv_predict(fit, nd, times, 1L)), error = function(e) {
+    r <- tryCatch(.sx_need_probability(.risk_surv(fit, nd, times)), error = function(e) NULL)       # a method predict(type = "survival")
+    if (is.null(r) || !identical(dim(r), c(nrow(nd), length(times)))) stop(e)
+    r
+  })
 }
 
 # the candidates of families =: "auto" (by depth; "full" adds the forest and the penalised model), "none" (only models =), or names of
@@ -233,7 +233,8 @@
   if (is.null(i)) return(formula)
   lab <- attr(tt, "term.labels")
   drop <- which(attr(tt, "factors")[i, ] > 0)
-  keep <- lab[-drop]
+  # stats::terms() keeps offset() out of the term labels: it stays in the model (project rule 7)
+  keep <- c(lab[-drop], vapply(as.list(attr(tt, "variables"))[-1L][attr(tt, "offset")], function(v) paste(deparse(v), collapse = " "), ""))
   fo <- stats::reformulate(if (length(keep)) keep else "1", response = formula[[2L]])
   environment(fo) <- environment(formula)
   fo
@@ -244,7 +245,7 @@
 .scan_folds_cluster <- function(cluster, folds, seed) {
   g <- as.integer(as.factor(cluster))
   C <- max(g)
-  if (C < folds) stop("frailty(): fewer clusters (", C, ") than folds (", folds, ")", call. = FALSE)
+  if (C < folds) stop("fewer clusters (", C, ") than folds (", folds, ")", call. = FALSE)
   fc <- .sx_folds(rep(0L, C), folds, seed)
   fc[g]
 }
@@ -258,7 +259,7 @@
     pt <- tryCatch(ph_test(fit)@table, error = function(e) NULL)
     if (!is.null(pt)) {
       g <- pt[pt$term == "GLOBAL", , drop = FALSE]
-      if (nrow(g) && any(g$p < 0.05)) msg <- c(msg, sprintf("PH doubtful (global p = %s)", .pval(min(g$p))))
+      if (nrow(g) && any(g$p < 0.05)) msg <- c(msg, paste0("PH doubtful (global p ", sub("^(= )<", "< ", paste0("= ", .pval(min(g$p)))), ")"))
     }
   }
   if (cand$kind %in% c("cox_frailty", "parsurv_frailty") && isTRUE(tryCatch(fit@boundary, error = function(e) FALSE)))
@@ -309,7 +310,7 @@
 #'   ratio, time ratio).
 #' @param times times for the AUC and the calibration error. Default: the quartiles of the event
 #'   times of the cause.
-#' @param horizon upper limit of the integrated Brier score. Default: the smaller of the 90th
+#' @param horizon upper limit of the integrated Brier score, one time not before the first event. Default: the smaller of the 90th
 #'   percentiles of the event times of the cause and of all observed times.
 #' @param folds number of cross-validation folds (at least 2).
 #' @param seed seed of the fold assignment: a whole number, or \code{NULL} (default) to take the
@@ -324,7 +325,7 @@
 #' @param depth how many models: \code{"quick"} (the basic models), \code{"standard"} (default), or
 #'   \code{"full"} (every form of model that can be ranked, see Details; many more models and a longer run). Flexible models
 #'   (generalized gamma, splines, GOR link) are tried only with at least 50 events of the cause.
-#' @param models optional named list of additional models, each \code{\link{sx_model}()} or a function
+#' @param models optional list of additional models, each \code{\link{sx_model}()} (which names itself) or a named function
 #'   \code{function(formula, data)} returning a fit with a \code{predict(fit, newdata, times, ...)}
 #'   method (the probability of the event or cumulative incidence of the cause, or for one event
 #'   type \code{type = "survival"}). They are added to the candidates of \code{families}.
@@ -342,11 +343,14 @@
 #'   standard errors at \code{times} include the estimation of the censoring distribution (\code{"estimated"}, default) or not
 #'   (\code{"conservative"}).
 #' @param verbose print the name of every model while it is fitted.
-#' @param x a result of \code{model_scan()} (\code{report()} also takes results of \code{\link{time_effects}}, \code{\link{adjusted_risk}},
+#' @param x a result of \code{model_scan()} (\code{report()} also takes results of \code{\link{assess}}, \code{\link{compare_models}},
+#'   \code{\link{model_guide}}, \code{\link{time_effects}}, \code{\link{adjusted_risk}},
 #'   \code{\link{separable_effects}} and \code{\link{sim_surv}}; for the last see \code{\link{sim_describe}}).
-#' @param file the HTML file to write; required, so that no file is written to the working directory unasked
-#'   (for example \code{file = tempfile(fileext = ".html")} or \code{"report.html"}).
-#' @param ... \code{report()}: \code{width} and \code{height} of the figures in inches.
+#' @param file (\code{report()}) the HTML file to write, for example \code{"report.html"}; an existing file of this name is replaced.
+#'   \code{NULL} (default): the report is written to a temporary file, which an interactive session shows at once in the viewer or the browser
+#'   and which is deleted when R ends. Nothing is ever written to the working directory unless it is named here.
+#' @param ... \code{report()}: \code{width} and \code{height} of the figures in inches, at most 200 (default 7 x 5; 8 x 4.5 for \code{\link{compare_models}} and
+#'   \code{\link{adjusted_risk}}, 9 x 4.5 for \code{\link{separable_effects}}).
 #' @details
 #' \subsection{The models}{
 #' \describe{
@@ -401,17 +405,19 @@
 #' root of the number of folds (a paired comparison: the same folds for every model). Every model
 #' within one standard error of the best gets rank 1: the one-standard-error rule of Hastie,
 #' Tibshirani and Friedman (2009, Section 7.10). The other models are numbered after them in the
-#' order of their IBS. The reading also says when no model predicts clearly better than the model
+#' order of their IBS (\code{as.data.frame(x)}, columns \code{rank} and \code{equivalent}). The printed table is
+#' in the order of the IBS and marks the models of rank 1 in the column \code{near best}. The reading also says when no model predicts clearly better than the model
 #' without covariates (largest IPA below 0.01), and when AIC clearly disfavours (dAIC > 10) a model
 #' of rank 1.
 #' }
 #' @section Interpreting the result:
 #' \describe{
-#'   \item{\code{IBS}, \code{diff (SE)}}{prediction error, lower is better, and its difference from the
-#'     best model with the standard error of that difference. A difference smaller than its SE is
-#'     not evidence that one model predicts better.}
-#'   \item{\code{IPA}}{share of the prediction error of the model without covariates that the model
-#'     removes; 0 = no better than no covariates, negative = worse.}
+#'   \item{\code{IBS}, \code{from best (SE)}, \code{near best}}{prediction error, lower is better; its difference from the
+#'     best model with the standard error of that difference; and \code{yes} where the difference is at most one standard
+#'     error. Such a difference is not evidence that one model predicts better; with a large standard error it is not
+#'     evidence of equality either.}
+#'   \item{\code{IPA \%}}{share of the prediction error of the model without covariates that the model
+#'     removes, in percent; 0 = no better than no covariates, negative = worse.}
 #'   \item{\code{AUC}}{discrimination at \code{times} (averaged): the probability that a subject who
 #'     has the event by \eqn{t} has a higher predicted risk than one who does not.}
 #'   \item{\code{calib}}{calibration error at \code{times} (averaged): mean absolute difference
@@ -449,6 +455,9 @@
 #'   \item{\code{families: "..." does not apply to ...}}{for example \code{"fg"} with one event type.}
 #'   \item{\code{predict() of this model gives values outside [0, 1] ...}}{a model of \code{models} returns something else than
 #'     a probability, for example a linear predictor; it is listed as not fitted.}
+#'   \item{\code{UNRELIABLE VALUES at time ...}, \code{horizon = ... is beyond ...}}{a time after the last observed time cannot be evaluated;
+#'     the reading then says NOT RELIABLE in place of naming a best model. Give times within the follow-up.}
+#'   \item{\code{fewer clusters than folds}, \code{fewer subjects than folds}}{give fewer \code{folds}.}
 #'   \item{Long computing times}{every model is fitted \code{folds + 1} times; the weighted GOR and
 #'     spline models are the slowest. Use \code{depth = "quick"} first.}
 #' }
@@ -489,14 +498,16 @@
 #'
 #' Methods:
 #' \tabular{ll}{
-#'   \code{print(x)} \tab the ten best models and the reading \cr
-#'   \code{summary(x)} \tab all models; with \code{goal = "effect"} the effects of the covariates \cr
-#'   \code{plot(x, which)} \tab \code{"ranking"} (IBS with its SE), \code{"fit"} (average prediction
+#'   \code{print(x)} \tab the ten best models, the reading, the models not fitted with the reason, and the meaning of the columns; with \code{goal = "effect"} the effects of the covariates \cr
+#'   \code{summary(x)} \tab the same for all models, with the threshold table when it was asked for \cr
+#'   \code{plot(x, which)} \tab \code{"ranking"} (IBS with the standard error of the difference from the best model; filled circles: the models
+#'     of rank 1, open circles: the others), \code{"fit"} (average prediction
 #'     against the non-parametric estimate), \code{"brier"} (prediction error over time),
 #'     \code{"calibration"}; \code{top} models in the last three; \code{legend}, \code{reference} (dotted and diagonal reference
 #'     lines) and \code{interval} (the standard-error bars) switch layers off; \code{col}, \code{lwd}; \code{title}, \code{subtitle},
 #'     \code{xlab}, \code{ylab}, \code{caption} are the package text when not given, a string to replace it, \code{NULL} to remove it \cr
-#'   \code{report(x, file)} \tab a self-contained HTML report: tables, figures, methods, references \cr
+#'   \code{report(x)}, \code{report(x, file)} \tab a self-contained HTML report, shown only or kept in \code{file}: tables, figures, methods, references (for \code{\link{assess}},
+#'     \code{\link{compare_models}} and \code{\link{model_guide}} also the settings and the call) \cr
 #'   \code{as.data.frame(x, what)} \tab \code{"table"} (default), \code{"per_time"} or \code{"threshold"} \cr
 #'   \code{\link{sx_references}(x)} \tab the references of the methods \cr
 #' }
@@ -578,23 +589,24 @@ model_scan <- function(formula, data, cause = 1L, goal = c("prediction", "effect
   if (identical(measures, "auto")) measures <- c("brier", "ibs", "auc", "calibration")
   if ("threshold" %in% measures && is.null(cutoffs)) stop("model_scan(): measures = \"threshold\" needs cutoffs =, the predicted-risk values at which to read sensitivity, specificity, PPV and NPV (for example cutoffs = c(0.1, 0.2))", call. = FALSE)
   if (!is.null(cutoffs) && !"threshold" %in% measures) stop("model_scan(): cutoffs = is used only with measures = \"threshold\"", call. = FALSE)
-  if (!is.null(cutoffs) && (!is.numeric(cutoffs) || anyNA(cutoffs) || any(cutoffs < 0 | cutoffs > 1))) stop("model_scan(): cutoffs must be numbers between 0 and 1", call. = FALSE)
+  if (!is.null(cutoffs) && (!is.numeric(cutoffs) || !length(cutoffs) || anyNA(cutoffs) || any(cutoffs < 0 | cutoffs > 1))) stop("model_scan(): cutoffs must be numbers between 0 and 1", call. = FALSE)
   seed <- .resolve_seed(seed, rng)
   cl <- match.call()
   goal <- match.arg(goal); depth <- match.arg(depth)
-  cause <- as.integer(cause); folds <- as.integer(folds)
+  cause <- .sx_compare_cause(cause); folds <- as.integer(folds)
   .sx_need_formula(formula, "model_scan()")
   if (missing(data) || is.null(data)) stop("data must be given", call. = FALSE)
-  vars <- intersect(all.vars(formula), names(data))
-  data <- data[stats::complete.cases(data[, vars, drop = FALSE]), , drop = FALSE]
+  if (!is.null(times) && any(!is.finite(times) | times <= 0)) stop("times must be positive, finite numbers", call. = FALSE)
+  if (!is.null(horizon) && length(horizon) != 1L) stop("horizon must be one positive time", call. = FALSE)
+  u <- .sx_compare_data(formula, data); formula <- u$formula; data <- u$data
   f <- .sx_frame(formula, data, what = "model_scan()", frailty_ok = TRUE, specials_ok = TRUE, offset_ok = TRUE)
   frail <- !is.null(f$frailty)
   n <- length(f$time); p <- ncol(f$X); K <- max(f$status)
-  if (nrow(data) != n) stop("could not align the response with the data", call. = FALSE)
+  .sx_compare_aligned(n, data)
   if (p < 1L) stop("model_scan() needs at least one covariate", call. = FALSE)
   if (K < 1L) stop("no events", call. = FALSE)
   if (K == 1L && cause != 1L) stop("with one event type, cause must be 1", call. = FALSE)
-  if (cause < 1L || cause > K || !any(f$status == cause)) stop("no events of cause ", cause, call. = FALSE)
+  if (cause > K || !any(f$status == cause)) stop("no events of cause ", cause, call. = FALSE)
   if (folds < 2L) stop("folds must be at least 2", call. = FALSE)
   type <- if (K == 1L) "single" else "competing"
   if (frail && type != "single")
@@ -605,6 +617,13 @@ model_scan <- function(formula, data, cause = 1L, goal = c("prediction", "effect
   if (is.null(times)) times <- .sx_signif(.sx_quantile(tc, c(0.25, 0.5, 0.75)), 3L)
   times <- sort(unique(as.double(times)))
   if (is.null(horizon)) horizon <- min(.sx_quantile(tc, 0.9), .sx_quantile(f$time, 0.9))
+  else {
+    if (horizon < min(tc)) stop("horizon: nobody has the event by time ", format(horizon), "; the first event is at ", format(min(tc)), call. = FALSE)
+    if (horizon > max(f$time))
+      warning("model_scan(): horizon = ", format(horizon), " is beyond the last observed time (", format(max(f$time)), "): the Brier score cannot be ",
+              "estimated there, and the ranking rests partly on such values; give a horizon up to that time", call. = FALSE)
+  }
+  .sx_compare_late(times, f$time, "model_scan()")
   grid <- .sx_seq(.sx_ew("div", horizon, 10), horizon, 10L)
   at <- sort(unique(c(grid, times)))
   ig <- match(grid, at); it <- match(times, at)
@@ -615,8 +634,7 @@ model_scan <- function(formula, data, cause = 1L, goal = c("prediction", "effect
 
   cand <- .scan_select(families, type, cause, depth, ev, plateau, K, frail, seed)
   if (!is.null(models)) {
-    if (!is.list(models) || is.null(names(models)) || any(names(models) == ""))
-      stop("models must be a named list of functions function(formula, data)", call. = FALSE)
+    models <- .sx_compare_models_arg(models)
     for (nm in names(models)) local({
       spec <- models[[nm]]
       fun <- if (inherits(spec, "sx_model")) function(formula, data) spec(formula, data, cause = cause) else spec
@@ -626,7 +644,7 @@ model_scan <- function(formula, data, cause = 1L, goal = c("prediction", "effect
   M <- length(cand)
   if (!M) stop("model_scan(): no candidate model: families = \"none\" needs models =", call. = FALSE)
   nms <- vapply(cand, `[[`, "", "name")
-  if (anyDuplicated(nms)) stop("models: two models are named '", nms[anyDuplicated(nms)], "'; give them different names", call. = FALSE)
+  .sx_compare_unique(nms)
   fold <- .sx_cv_folds(f$status, f$frailty %||% f$cluster, folds, seed)    # the folds of compare_models()
   fits <- vector("list", M); names(fits) <- vapply(cand, `[[`, "", "name")
   rows <- list(); bcurve <- list(); foldibs <- matrix(NA_real_, M, folds)
@@ -715,7 +733,7 @@ model_scan <- function(formula, data, cause = 1L, goal = c("prediction", "effect
   tab$diff_best <- ifelse(fin, rr$diff, NA_real_)
   tab$se_diff <- ifelse(fin & !is.nan(rr$se), rr$se, NA_real_)
   tab$equivalent <- ifelse(fin, rr$equivalent == 1L, NA)
-  o <- order(is.na(tab$rank), tab$rank, tab$ibs_cv)
+  o <- order(is.na(tab$rank), tab$ibs_cv)                 # the order of the score itself, as the figure; the rule is in rank and equivalent
   tab <- tab[o, , drop = FALSE]; rownames(tab) <- NULL
   effects <- NULL
   if (goal == "effect") {
@@ -747,80 +765,117 @@ model_scan <- function(formula, data, cause = 1L, goal = c("prediction", "effect
   what <- if (x@type == "single") "one event type" else paste0("competing risks, ", x@K, " causes, cause of interest ", x@cause)
   cnt <- x@counts
   ev_text <- if (x@type == "single") paste0("events: ", cnt[2L]) else paste0(paste0("cause ", seq_len(x@K), ": ", cnt[-1L]), collapse = "   ")
+  meas <- x@measures
+  at <- c(if ("auc" %in% meas) "AUC", if ("calibration" %in% meas) "calibration error and ICI", if ("d" %in% meas) "D and R2_D",
+          if ("threshold" %in% meas) "values at the cutoffs")
   out <- c(paste0("Model scan: ", what),
            paste0("  Subjects: ", x@n, "   censored: ", cnt[1L], "   ", ev_text),
            paste0("  Models fitted: ", sum(tab$fitted), " of ", nrow(tab), "   depth: ", x@depth, "   ", x@folds, "-fold cross-validation"),
-           sprintf("  Integrated Brier score and time-averaged AUC (iAUC) over (0, %s]; AUC, calibration error and ICI at t = %s",
-                   format(signif(max(x@grid), 3L)), paste(format(x@times), collapse = ", ")))
+           paste0("  Integrated Brier score", if ("auc" %in% meas) " and time-averaged AUC (iAUC)", " over (0, ", format(signif(max(x@grid), 3L)), "]",
+                  if (length(at)) paste0("; ", paste(at, collapse = ", "), " at t = ", paste(vapply(x@times, format, ""), collapse = ", "))))
   if (x@type == "single" && x@plateau) out <- c(out, "  The Kaplan-Meier curve levels off: cure models were included.")
   cv <- tryCatch(x@cluster_var, error = function(e) NULL)
   if (!is.null(cv))
     out <- c(out, paste0("  Shared frailty (", cv, "): folds of whole clusters; predictions for a new cluster (frailty integrated out)"))
+  late <- .sx_cmp("gt", max(x@grid), max(x@time))          # a horizon without subjects under observation: no order can be read from the scores
   sh <- tab[tab$fitted, , drop = FALSE]
   if (!detail && nrow(sh) > top) sh <- sh[seq_len(top), , drop = FALSE]
   if (nrow(sh)) {
-    df <- data.frame(rank = ifelse(is.na(sh$rank), "-", as.character(sh$rank)), model = sh$model,
-                     IBS = .num(sh$ibs_cv, 4L), `diff (SE)` = ifelse(is.finite(sh$diff_best), paste0(.num(sh$diff_best, 4L), " (", .num(sh$se_diff, 4L), ")"), "-"),
-                     IPA = .num(sh$ipa_cv, 3L), AUC = .num(sh$auc_cv, 3L), iAUC = .num(sh$iauc_cv %||% rep(NA_real_, nrow(sh)), 3L), calib = .num(sh$calib_cv, 3L),
+    df <- data.frame(model = sh$model, IBS = .num(sh$ibs_cv, 4L), `from best (SE)` = .scan_from_best(sh), `near best` = .scan_near(sh),
+                     `IPA %` = .num(.sx_ew("mul", 100, sh$ipa_cv), 1L), AUC = .num(sh$auc_cv, 3L), iAUC = .num(sh$iauc_cv %||% rep(NA_real_, nrow(sh)), 3L), calib = .num(sh$calib_cv, 3L),
                      ICI = .num(sh$ici_cv %||% rep(NA_real_, nrow(sh)), 3L), dAIC = .num(sh$delta_aic, 1L), checks = sh$checks, check.names = FALSE, stringsAsFactors = FALSE)
-    names(df)[1L] <- "rank"
-    meas <- x@measures
-    drop <- c(if (!"brier" %in% meas) "IPA", if (!"auc" %in% meas) c("AUC", "iAUC"), if (!"calibration" %in% meas) c("calib", "ICI"))
+    drop <- c(if (!"brier" %in% meas) "IPA %", if (!"auc" %in% meas) c("AUC", "iAUC"), if (!"calibration" %in% meas) c("calib", "ICI"))
     df <- df[, setdiff(names(df), drop), drop = FALSE]
-    out <- c(out, "", "Cross-validated prediction (lower IBS and calibration error, higher IPA and AUC are better)", .table_lines(df))
+    out <- c(out, "", "Cross-validated prediction, the smallest error (IBS) first", .table_lines(df))
     if (!detail && sum(tab$fitted) > top) out <- c(out, paste0("  ... and ", sum(tab$fitted) - top, " more (summary() shows all)"))
   }
   show_models <- sh$model
   pt <- x@per_time
   if ("d" %in% x@measures && !is.null(pt)) {
     d <- pt[pt$model %in% show_models, , drop = FALSE]
+    d <- d[order(match(d$model, show_models)), , drop = FALSE]
     out <- c(out, "", "Royston-Sauerbrei D and R2_D, cross-validated",
              .table_lines(data.frame(model = d$model, time = format(d$time), D = .num(d$d_cv, 3L), R2_D = .num(d$r2_d_cv, 3L), stringsAsFactors = FALSE)))
   }
   if (!is.null(x@threshold)) {
     th <- x@threshold[x@threshold$model %in% show_models, , drop = FALSE]
+    th <- th[order(match(th$model, show_models)), , drop = FALSE]
     out <- c(out, "", "Values at the risk cutoffs, cross-validated",
              .table_lines(data.frame(model = th$model, time = format(th$time), cutoff = format(th$cutoff), positive = .num(th$positive_cv, 3L),
                                      sensitivity = .num(th$sensitivity_cv, 3L), specificity = .num(th$specificity_cv, 3L),
                                      PPV = .num(th$ppv_cv, 3L), NPV = .num(th$npv_cv, 3L), stringsAsFactors = FALSE)))
   }
-  nf <- tab$model[!tab$fitted]
-  if (length(nf)) out <- c(out, paste0("  Not fitted: ", paste(nf, collapse = ", ")))
-  eq <- tab$model[tab$equivalent %in% TRUE]
-  out <- c(out, "", "Reading")
-  if (length(eq) > 1L)
-    out <- c(out, paste0("  ", length(eq), " models predict equally well (rank 1: within one standard error of the best):"),
-             paste0("    ", paste(eq, collapse = "; ")),
-             "  Choose among them on interpretation, assumptions and simplicity, not on the small differences.")
-  else if (length(eq) == 1L) out <- c(out, paste0("  Best prediction: ", eq, "; the others are more than one standard error worse."))
-  best_ipa <- suppressWarnings(max(tab$ipa_cv, na.rm = TRUE))
-  if (is.finite(best_ipa) && best_ipa < 0.01)
-    out <- c(out, sprintf(paste0("  No model predicts clearly better than no covariates (largest IPA %s): the covariates carry little ",
-                                 "prognostic information here. Compare the models on their effects (goal = \"effect\"), not on prediction."),
-                          .num(best_ipa, 3L)))
-  eqa <- tab[tab$equivalent %in% TRUE & is.finite(tab$delta_aic), , drop = FALSE]
-  if (nrow(eqa) > 1L && any(eqa$delta_aic > 10))
-    out <- c(out, paste0("  Within rank 1, AIC clearly disfavours ", paste(eqa$model[eqa$delta_aic > 10], collapse = "; "),
-                         " (dAIC > 10): similar predictions, but a worse description of the data."))
-  if (any(is.finite(tab$aic)))
-    out <- c(out, paste0("  dAIC compares only the models with a full likelihood of the same data (",
-                         if (x@type == "single") "parametric and cure models" else "parametric cause-specific, joint and constrained direct models",
-                         "); Cox, Fine-Gray and weighted direct models have no comparable likelihood."))
-  ph_bad <- tab$model[tab$fitted & grepl("PH doubtful", tab$checks, fixed = TRUE)]
-  if (length(ph_bad))
-    out <- c(out, paste0("  Proportional hazards are doubtful for ", paste(ph_bad, collapse = "; "),
-                         ": time_effects(fit) shows how the effects change over time (fits in x@fits)."))
-  if (x@type == "competing")
-    out <- c(out, "  Cause-specific models describe rates; Fine-Gray and direct models the cumulative incidence itself.",
-             "  For the effect of a covariate on risk use the second, on the rate of the event the first (goal = \"effect\").")
-  if (!is.null(x@effects) && detail) {
+  out <- c(out, "", "Reading", .scan_reading(x, tab, late))
+  if (!is.null(x@effects)) {
     e <- x@effects
-    out <- c(out, "", "Effects of the covariates by model (exp(coefficient), 95% CI)",
+    if (!detail) e <- e[e$model %in% show_models, , drop = FALSE]
+    e <- e[order(match(e$model, tab$model)), , drop = FALSE]
+    out <- c(out, "", "Effects of the covariates by model (exp(coefficient), 95% CI; the scale names the ratio of each model)",
              .table_lines(data.frame(model = e$model, term = e$term, scale = e$scale, estimate = .num(e$estimate, 3L),
                                      ci = .ci_text(e$lower, e$upper, 3L), p = .pval(e$p), stringsAsFactors = FALSE)))
   }
-  out <- c(out, "", "NOTE: confidence intervals of a model chosen from this table do not account for the choice.")
-  out
+  c(out, "", "Columns", .scan_columns(x, tab), "", "NOTE: confidence intervals of a model chosen from this table do not account for the choice.")
+}
+
+.scan_near <- function(tab) ifelse(is.na(tab$equivalent), "-", ifelse(tab$equivalent, "yes", "no"))
+.scan_from_best <- function(tab) ifelse(!is.finite(tab$diff_best), "-", ifelse(tab$diff_best == 0, "best", paste0(.num(tab$diff_best, 4L), " (", .num(tab$se_diff, 4L), ")")))
+.scan_wrap <- function(txt, exdent = 4L) unlist(lapply(txt, strwrap, width = 110L, indent = 2L, exdent = exdent))
+
+# what the table says, in words
+.scan_reading <- function(x, tab, late) {
+  out <- character()
+  eq <- tab$model[tab$equivalent %in% TRUE]
+  if (late)
+    out <- c(out, paste0("NOT RELIABLE: the horizon (", format(signif(max(x@grid), 3L)), ") is beyond the last observed time (", format(max(x@time)),
+                         "), where nobody is under observation: neither the scores nor the order of the models can be interpreted. Give a horizon up to that time."))
+  else if (length(eq) > 1L)
+    out <- c(out, paste0(length(eq), " models cannot be told apart by their prediction (near best = yes: at most one standard error from the best): ", paste(eq, collapse = "; "),
+                         ". Choose among them on the question, the assumptions and simplicity."))
+  else if (length(eq) == 1L)
+    out <- c(out, paste0("Best prediction: ", eq, if (sum(is.finite(tab$ibs_cv)) > 1L) "; the others are more than one standard error worse."
+                                                  else " (the only model with a cross-validated score)."))
+  far <- x@times[.sx_cmp("gt", x@times, max(x@time))]
+  if (length(far) && any(c("auc", "calibration", "d", "threshold") %in% x@measures))
+    out <- c(out, paste0("NOT RELIABLE: t = ", paste(vapply(far, format, ""), collapse = ", "), " is beyond the last observed time (", format(max(x@time)),
+                         "): the columns that are means over the times include it. Give times up to the last observed time."))
+  best_ipa <- suppressWarnings(max(tab$ipa_cv, na.rm = TRUE))
+  if (!late && is.finite(best_ipa) && best_ipa < 0.01)
+    out <- c(out, paste0("No model predicts clearly better than no covariates (largest IPA ", .num(.sx_ew("mul", 100, best_ipa), 1L), "%): the covariates carry little prognostic information here.",
+                         if (x@goal != "effect") " Compare the models on their effects (goal = \"effect\"), not on prediction."))
+  else if (!late && is.finite(best_ipa)) {
+    weak <- tab$model[tab$equivalent %in% TRUE & is.finite(tab$ipa_cv) & tab$ipa_cv <= 0]
+    if (length(weak))
+      out <- c(out, paste0("Predicts no better than no covariates (IPA 0 or below), although near the best: ", paste(weak, collapse = "; "),
+                           ". The difference from the best has a large standard error; it is not small."))
+  }
+  eqa <- tab[tab$equivalent %in% TRUE & is.finite(tab$delta_aic), , drop = FALSE]
+  if (!late && nrow(eqa) > 1L && any(eqa$delta_aic > 10))
+    out <- c(out, paste0("Among the models near the best, AIC clearly disfavours ", paste(eqa$model[eqa$delta_aic > 10], collapse = "; "),
+                         " (dAIC > 10): similar predictions, but a worse description of the data."))
+  ph_bad <- tab$model[tab$fitted & grepl("PH doubtful", tab$checks, fixed = TRUE)]
+  if (length(ph_bad))
+    out <- c(out, paste0("Proportional hazards are doubtful for ", paste(ph_bad, collapse = "; "), ": time_effects(x@fits[[\"", ph_bad[1L], "\"]]) shows how the effects change over time."))
+  if (any(grepl("sum of CIFs > 1", tab$checks, fixed = TRUE)))
+    out <- c(out, paste0("sum of CIFs > 1: for these subjects the model gives incidences of all causes that add up to more than 1, which is impossible; ",
+                         "do not use such a fit for their absolute risks (directcif(estimation = \"constrained\") keeps the sum at most 1)."))
+  if (x@type == "competing")
+    out <- c(out, paste0("Cause-specific models describe the rate of the event, Fine-Gray and direct models its cumulative incidence (the risk): for the effect of a covariate on the rate ",
+                         "use the first, on the risk the second", if (x@goal != "effect") " (goal = \"effect\" shows the effects in every model)", "."))
+  nf <- which(!tab$fitted)
+  if (length(nf)) out <- c(out, paste0("Not fitted: ", tab$model[nf], ": ", sub("[.]$", "", tab$checks[nf]), "."))
+  .scan_wrap(out)
+}
+
+# what the columns of the table are
+.scan_columns <- function(x, tab) {
+  m <- x@measures
+  .scan_wrap(c("IBS: error of the predicted risk, averaged over time (integrated Brier score; smaller is better).",
+    "from best (SE): IBS minus that of the best model, and its standard error over the folds; near best: at most one standard error.",
+    if ("brier" %in% m) "IPA %: gain over a prediction without covariates (larger is better; 0 = no gain, negative = worse).",
+    if ("auc" %in% m) "AUC: probability that a subject with the event by t has the higher predicted risk (0.5 = chance), mean over the times; iAUC: averaged over the whole range.",
+    if ("calibration" %in% m) "calib, ICI: mean absolute difference between predicted and observed risk, in ten risk groups and by a smooth curve, mean over the times (smaller is better).",
+    if (any(is.finite(tab$aic))) paste0("dAIC: AIC minus the smallest, for models with a full likelihood of the same data (",
+      if (x@type == "single") "parametric and cure models" else "parametric cause-specific, joint and constrained direct models", "); the others have no comparable likelihood (-).")))
 }
 
 S7::method(print, ModelScan) <- function(x, ...) { cat(.scan_lines(x, detail = FALSE), sep = "\n"); invisible(x) }
@@ -832,7 +887,20 @@ S7::method(as.data.frame, ModelScan) <- function(x, row.names = NULL, optional =
   v
 }
 
+# the note under the ranking: what the symbols, bars and line are
+.scan_note <- function(all_equal, interval, reference) {
+  said <- c("Filled circles: models within one standard error of the best", if (!all_equal) "open circles: the others",
+            if (interval) "bars: standard error of the difference from the best", if (reference) "dotted line: the best model")
+  paste0(paste(said, collapse = "; "), ".")
+}
+# long names of models for a legend: the middle is left out, because the ends tell the models apart; full names where two would be equal
+.scan_short <- function(s, n = 34L) {
+  k <- (n - 3L) %/% 2L
+  out <- ifelse(nchar(s) > n, paste0(substr(s, 1L, n - 3L - k), "...", substr(s, nchar(s) - k + 1L, nchar(s))), s)
+  if (anyDuplicated(out)) s else out
+}
 .scan_top <- function(x, top) {
+  if (!is.numeric(top) || length(top) != 1L || !is.finite(top) || top < 1 || top != trunc(top)) stop("top must be a whole number, 1 or larger", call. = FALSE)
   tab <- x@table[x@table$fitted & is.finite(x@table$ibs_cv), , drop = FALSE]
   utils::head(tab$model, top)
 }
@@ -842,12 +910,15 @@ S7::method(plot, ModelScan) <- function(x, which = c("ranking", "fit", "brier", 
                                         ylab = .sx_auto, caption = .sx_auto, ...) {
   .sx_check_args()
   which <- match.arg(which, several.ok = TRUE)
-  pal <- if (is.null(col)) c("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9") else rep_len(col, 6L)
+  pal <- if (is.null(col)) c("#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9") else col
+  if (is.numeric(top) && isTRUE(top > 6)) pal <- rep_len(pal, top) else pal <- rep_len(pal, 6L)
   op <- graphics::par(no.readonly = TRUE); on.exit(graphics::par(op))
   if (length(which) > 1L) graphics::par(mfrow = c(ceiling(length(which) / 2), min(2L, length(which))))
   base_mar <- c(if (isTRUE(legend)) 7 else 4.1, 4.1, 2.6, 1.1)
-  short <- function(s, n = 30L) ifelse(nchar(s) > n, paste0(substr(s, 1L, n - 3L), "..."), s)
-  lb <- .sx_text_set(list(title = NULL, sub = NULL, xlab = NULL, ylab = NULL), title, subtitle, xlab, ylab, caption)
+  short <- .scan_short
+  ranked <- x@table$equivalent[x@table$fitted & is.finite(x@table$ibs_cv)] %in% TRUE
+  note <- if (identical(which, "ranking") && length(ranked)) .scan_note(all(ranked), interval, reference)
+  lb <- .sx_text_set(list(title = NULL, sub = NULL, xlab = NULL, ylab = NULL), title, subtitle, xlab, ylab, caption, note)
   .sx_outer_open(lb)
   # the legend of each panel sits in the panel's own margin below the axis title (never over the data)
   leg <- function(pos, labels, ...) if (isTRUE(legend)) .sx_legend_below(short(labels), cex = 0.7, ncol = 2, ...)
@@ -862,7 +933,7 @@ S7::method(plot, ModelScan) <- function(x, which = c("ranking", "fit", "brier", 
       lo <- .sx_ew("sub", tab$ibs_cv, se); hi <- .sx_ew("add", tab$ibs_cv, se)
       lab <- short(tab$model, 34L)
       graphics::par(mar = c(4.1, min(16, max(6, max(nchar(lab)) * 0.42)), 2.6, 1.1))
-      .sx_canvas(list(...), tab$ibs_cv, seq_len(nrow(tab)), xlim = range(c(lo, hi)), yaxt = "n", pch = 19,
+      .sx_canvas(list(...), tab$ibs_cv, seq_len(nrow(tab)), xlim = range(c(lo, hi)), yaxt = "n", pch = ifelse(tab$equivalent %in% TRUE, 19, 1),
                      col = ifelse(tab$equivalent %in% TRUE, pal[1L], "grey40"), xlab = pick(xlab, "Integrated Brier score"),
                      ylab = if (is.null(ylab) || inherits(ylab, "sx_auto")) "" else ylab, main = "Ranking")
       if (interval) graphics::segments(lo, seq_len(nrow(tab)), hi, seq_len(nrow(tab)), col = "grey60")
@@ -902,9 +973,9 @@ S7::method(plot, ModelScan) <- function(x, which = c("ranking", "fit", "brier", 
         rk <- .scan_risk_any(x, x@fits[[mods[i]]], mods[i], t0)
         if (is.null(rk)) next
         cal <- tryCatch(calibration(x@time, x@status, rk[, 1L], t0, x@cause, 10L), error = function(e) NULL)
-        if (!is.null(cal)) graphics::points(cal$predicted, cal$observed, col = pal[i], pch = 14 + i, type = "b")
+        if (!is.null(cal)) graphics::points(cal$predicted, cal$observed, col = pal[i], pch = 15 + (i - 1L) %% 11L, lty = i + 1L, type = "b")
       }
-      leg("topleft", mods, col = pal[seq_along(mods)], pch = 14 + seq_along(mods))
+      leg("topleft", mods, col = pal[seq_along(mods)], pch = 15 + (seq_along(mods) - 1L) %% 11L, lty = seq_along(mods) + 1L)
     }
   }
   .sx_outer_close(lb)
@@ -916,7 +987,8 @@ S7::method(plot, ModelScan) <- function(x, which = c("ranking", "fit", "brier", 
   if (is.null(fit)) return(NULL)
   nd <- x@data
   cand <- .scan_candidates(x@type, x@cause, "full", 1e6L, TRUE, x@K)
-  cd <- Filter(function(c) c$name == name, cand)
+  own <- identical(x@table$family[match(name, x@table$model)], "user")      # a model of the user may have the name of a candidate
+  cd <- if (own) list() else Filter(function(c) c$name == name, cand)
   risk <- if (length(cd)) cd[[1L]]$risk else .scan_user_risk(x@type, x@cause)
   tryCatch(risk(fit, nd, tg), error = function(e) NULL)
 }
@@ -944,8 +1016,9 @@ report <- S7::new_generic("report", "x", function(x, file = NULL, ...) S7::S7_di
   sort(unname(full))
 }
 
+.html_text <- function(s) gsub(">", "&gt;", gsub("<", "&lt;", gsub("&", "&amp;", as.character(s))))
 .html_table <- function(df) {
-  esc <- function(s) gsub(">", "&gt;", gsub("<", "&lt;", gsub("&", "&amp;", as.character(s))))
+  esc <- .html_text
   h <- paste0("<tr>", paste0("<th>", esc(names(df)), "</th>", collapse = ""), "</tr>")
   b <- vapply(seq_len(nrow(df)), function(i) paste0("<tr>", paste0("<td>", esc(unlist(df[i, ])), "</td>", collapse = ""), "</tr>"), "")
   paste0("<table>", h, paste(b, collapse = ""), "</table>")
@@ -953,7 +1026,8 @@ report <- S7::new_generic("report", "x", function(x, file = NULL, ...) S7::S7_di
 
 S7::method(report, ModelScan) <- function(x, file = NULL, width = 7, height = 5, ...) {
   .sx_check_args()
-  if (is.null(file)) stop("file must be given, for example file = tempfile(fileext = \".html\")", call. = FALSE)
+  file <- .rp_file(file, width, height)
+  meas <- x@measures
   img <- function(which) {
     tf <- tempfile(fileext = ".png")
     grDevices::png(tf, width = width, height = height, units = "in", res = 110)
@@ -964,47 +1038,56 @@ S7::method(report, ModelScan) <- function(x, file = NULL, width = 7, height = 5,
     paste0("<img alt='", which, "' src='data:image/png;base64,", .b64(readBin(tf, "raw", file.info(tf)$size)), "'/>")
   }
   tab <- x@table
-  show <- data.frame(rank = ifelse(is.na(tab$rank), "-", tab$rank), model = tab$model, family = tab$family,
+  show <- data.frame(model = tab$model, family = tab$family, `near best` = .scan_near(tab),
                      IBS = .num(tab$ibs_cv, 4L), diff = .num(tab$diff_best, 4L), SE = .num(tab$se_diff, 4L),
-                     IPA = .num(tab$ipa_cv, 3L), AUC = .num(tab$auc_cv, 3L), calibration = .num(tab$calib_cv, 3L),
+                     `IPA %` = .num(.sx_ew("mul", 100, tab$ipa_cv), 1L), AUC = .num(tab$auc_cv, 3L), calibration = .num(tab$calib_cv, 3L),
                      `distance to non-parametric` = .num(tab$np_distance, 3L), dAIC = .num(tab$delta_aic, 1L),
                      checks = tab$checks, check.names = FALSE)
-  refs <- .scan_refs(c("graf1999", "gerds2006", "kattan2018", "blanche2013", "gerds2014", "hastie2009", "akaike1974", "burnham2002",
+  show <- show[, setdiff(names(show), c(if (!"brier" %in% meas) "IPA %", if (!"auc" %in% meas) "AUC", if (!"calibration" %in% meas) "calibration")), drop = FALSE]
+  refs <- .scan_refs(c("graf1999", "gerds2006", if ("brier" %in% meas) "kattan2018", if ("auc" %in% meas) c("blanche2013", "heagerty2005"),
+                         if ("calibration" %in% meas) c("gerds2014", "austin2020"), if ("d" %in% meas) "collett2015", if ("threshold" %in% meas) "heagerty2000",
+                         "hastie2009", "akaike1974", "burnham2002",
                          if (x@type == "competing") c("putter2007", "latouche2013"),
                          if (any(x@table$model == "coherent Fine-Gray")) .topics$cif_coherent,
                          if (!is.null(tryCatch(x@cluster_var, error = function(e) NULL))) c("clayton1978", "klein1992"),
                          # forests, penalised models and models of the user: the references of their own methods
                          unlist(lapply(x@fits[x@table$model[x@table$family %in% c("random forest", "penalised", "user")]],
                                        function(fit) if (inherits(fit, "S7_object")) tryCatch(.method_keys(fit), error = function(e) NULL)))))
+  scored <- c(paste0("the integrated Brier score over (0, ", format(signif(max(x@grid), 3L)), "] with inverse probability of censoring weights ",
+                     "(Graf et al. 1999; Gerds and Schumacher 2006)"),
+              if ("brier" %in% meas) "the index of prediction accuracy (IPA, 1 minus the ratio to the model without covariates; Kattan and Gerds 2018)",
+              if ("auc" %in% meas) "the time-dependent AUC (Blanche et al. 2013)",
+              if ("calibration" %in% meas) paste0("the calibration error (size-weighted mean absolute difference between predicted and observed risk in ",
+                                                  "ten risk groups; Gerds et al. 2014)"),
+              if ("d" %in% meas) "D and R2_D of Royston and Sauerbrei (Collett 2015, Section 3.12.1)",
+              if ("threshold" %in% meas) "the sensitivity, specificity and predictive values at the risk cutoffs (Heagerty et al. 2000)")
+  listed <- if (length(scored) == 1L) scored else paste(paste(scored[-length(scored)], collapse = ", "), "and", scored[length(scored)])
   methods <- paste0(
     "<p>Every candidate model was fitted to the full data and in ", x@folds, "-fold cross-validation (",
     if (is.null(tryCatch(x@cluster_var, error = function(e) NULL))) "folds stratified by event status"
     else paste0("folds of whole clusters of ", x@cluster_var, "; models with a shared gamma frailty predicted the risk of a ",
                 "subject from a new cluster, with the frailty integrated out"),
     "; seed ", x@seed, if (identical(x@rng, "core")) ", generator of the C++ core", "). Prediction was assessed on the pooled out-of-fold predictions of the probability of ",
-    if (x@type == "single") "the event" else paste0("cause ", x@cause), ": the integrated Brier score over (0, ",
-    format(signif(max(x@grid), 3L)), "] with inverse probability of censoring weights (Graf et al. 1999; Gerds and Schumacher 2006), ",
-    "the index of prediction accuracy (IPA, 1 minus the ratio to the model without covariates; Kattan and Gerds 2018), the ",
-    "time-dependent AUC (Blanche et al. 2013) and the calibration error (size-weighted mean absolute difference between ",
-    "predicted and observed risk in ten risk groups; Gerds et al. 2014) at t = ", paste(format(x@times), collapse = ", "), ". ",
+    if (x@type == "single") "the event" else paste0("cause ", x@cause), ": ", listed, if (any(c("auc", "calibration", "d", "threshold") %in% meas))
+      paste0(" at t = ", paste(format(x@times), collapse = ", ")), ". ",
     "The standard error of the difference from the best model is the standard deviation of the fold-wise differences ",
-    "divided by the square root of the number of folds; models within one standard error of the best were given rank 1 ",
+    "divided by the square root of the number of folds; models within one standard error of the best are marked as near the best ",
     "(one-standard-error rule; Hastie et al. 2009, Section 7.10). AIC (Akaike 1974) is reported only for the models with a full ",
     "likelihood of the same data. The distance to the non-parametric estimate is the largest absolute difference between the ",
     "average predicted risk and the ", if (x@type == "single") "Kaplan-Meier" else "Aalen-Johansen", " estimate on the evaluation grid.</p>")
   html <- c("<!DOCTYPE html><html><head><meta charset='utf-8'><title>SurvX model scan</title>",
             "<style>body{font-family:system-ui,sans-serif;max-width:1100px;margin:2em auto;color:#222;line-height:1.5}",
             "table{border-collapse:collapse;font-size:13px;margin:1em 0}th,td{border-bottom:1px solid #ddd;padding:4px 8px;text-align:right}",
-            "th:nth-child(2),td:nth-child(2),td:last-child,th:last-child{text-align:left}pre{background:#f6f6f6;padding:1em;overflow-x:auto}",
+            "th:nth-child(-n+2),td:nth-child(-n+2),td:last-child,th:last-child{text-align:left}pre{background:#f6f6f6;padding:1em;overflow-x:auto}",
             "img{max-width:100%}</style></head><body>",
             "<h1>Model scan</h1>", paste0("<p>SurvX ", as.character(utils::packageVersion("SurvX")), ", ", format(Sys.time(), "%Y-%m-%d %H:%M"), "</p>"),
-            "<h2>Summary</h2>", paste0("<pre>", paste(gsub("<", "&lt;", .scan_lines(x, detail = TRUE)), collapse = "\n"), "</pre>"),
+            "<h2>Summary</h2>", paste0("<pre>", paste(.html_text(.scan_lines(x, detail = TRUE)), collapse = "\n"), "</pre>"),
             "<h2>All models</h2>", .html_table(show),
             "<h2>Figures</h2>", img("ranking"), img("fit"), img("brier"), img("calibration"),
             if (!is.null(x@per_time)) c("<h2>Measures at each time</h2>", .html_table({
               pt <- x@per_time
               keep <- intersect(c("model", "time", "brier_cv", "brier_se_cv", "brier_diff_p_cv", "ipa_cv", "auc_cv", "auc_se_cv",
-                                  "calib_cv", "oe_cv", "ici_cv"), names(pt))
+                                  "calib_cv", "oe_cv", "ici_cv", "d_cv", "r2_d_cv"), names(pt))
               pt <- pt[, keep, drop = FALSE]
               for (nm in setdiff(keep, c("model", "time")))
                 pt[[nm]] <- if (nm == "brier_diff_p_cv") .pval(pt[[nm]]) else .num(pt[[nm]], if (startsWith(nm, "brier")) 4L else 3L)
@@ -1016,6 +1099,5 @@ S7::method(report, ModelScan) <- function(x, file = NULL, width = 7, height = 5,
             "<h2>References</h2>", paste0("<p>", refs, "</p>"),
             "</body></html>")
   writeLines(html, file, useBytes = TRUE)
-  message("report written to ", normalizePath(file, mustWork = FALSE))
-  invisible(file)
+  .rp_done(file)
 }

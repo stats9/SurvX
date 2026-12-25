@@ -32,11 +32,11 @@ independently with probability \code{p}.}
 \item{min, max}{limits of the uniform distribution (\code{min < max}).}
 
 \item{levels}{the labels of the categories, in the order of their probabilities (at least two); a single whole number \eqn{L \ge 2}{L >= 2}
-gives the labels \code{"1"}, ..., \code{"L"}. The first level is the reference level of a model (project rule 4).}
+(at most 1000000) gives the labels \code{"1"}, ..., \code{"L"}. The first level is the reference level of a model (project rule 4).}
 
 \item{prob}{probabilities of the categories (sum 1); default equal probabilities.}
 
-\item{values}{the covariate values, one per subject (the length must equal \code{n}); a factor, a logical or a number.}
+\item{values}{the covariate values, one per subject (the length must equal \code{n}): a factor, or logical, character or finite numeric values.}
 }
 \value{
 A specification object (class \code{sx_simcov}) to be placed in the list \code{covariates} of \code{\link{sim_surv}}.

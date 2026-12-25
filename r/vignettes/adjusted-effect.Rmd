@@ -57,9 +57,12 @@ plot(km(Event(years, death) ~ hormon, d), xlab = "Years", title = "Unadjusted su
 * **IPW**: weight each woman by the inverse of the probability of the treatment she received, from a treatment model;
 * **AIPTW**: combine both. It is consistent if either of the two models is right (Ozenne et al. 2020).
 
-```{r adjusted-code, eval = FALSE}
+```{r models}
 fit <- cox(Event(years, death) ~ hormon + age10 + meno + size + factor(grade) + log(nodes + 1), d)
 ps <- hormon ~ age10 + meno + size + factor(grade) + log(nodes + 1)
+```
+
+```{r adjusted-code, eval = FALSE}
 a <- adjusted_risk(fit, d, "hormon", times = c(5, 10), method = "all", ps_formula = ps, trim = 0.01,
                    B = 100, seed = 1)
 a
@@ -88,6 +91,22 @@ erratic (the AIPTW curve can even fall), so they are not to be read.
 *A sentence for a report:* "Standardised to the node-positive population, the 10-year risk of death was about 9
 percentage points lower with hormonal treatment than without it (g-formula, IPW and AIPTW agree), assuming no
 unmeasured confounding."
+
+## For which patients is the question asked?
+
+The answer above is for the whole population. The effect among those who were in fact treated (`"ATT"`), or among the
+patients for whom both decisions were common (`"overlap"`), are other questions:
+
+```{r estimand}
+for (who in c("ATE", "ATT", "overlap")) {
+  e <- adjusted_risk(fit, d, "hormon", times = 10, method = "ipw", ps_formula = ps, B = 0, estimand = who)
+  e <- as.data.frame(e, what = "contrast")
+  cat(sprintf("%-8s difference %.3f (95%% CI %.3f to %.3f)\n", who, e$difference, e$lower, e$upper))
+}
+```
+
+The differences are smaller among the treated and in the overlap, where no woman gets an extreme weight. The
+estimand is chosen from the question, not from the result.
 
 ## Does the effect differ between patients?
 
@@ -158,7 +177,8 @@ AIPTW is a sensible default: it survives one wrong model, at a small cost in pre
 
 * Important confounders are not recorded, as in the last scenario.
 * Treatment is (nearly) always or never given for some profiles: the printed range of propensity scores and the
-  trimming show this; then the question cannot be answered for those patients.
+  trimming show this; then the question cannot be answered for those patients. `estimand = "overlap"` answers it for the
+  patients whose treatment was open (Li, Morgan and Zaslavsky 2018), and `estimand = "ATT"` for those who were treated.
 * Treatment starts during follow-up or changes over time: the methods above are for a treatment fixed at time zero.
 * Covariates measured after the start of treatment must not be adjusted for.
 
@@ -167,13 +187,16 @@ AIPTW is a sensible default: it survives one wrong model, at a small cost in pre
 1. Write down the question as two hypothetical populations and a time horizon.
 2. Choose confounders from subject knowledge, before looking at outcomes.
 3. Fit the outcome model and give a treatment model in `ps_formula`; use `method = "all"`.
-4. Check balance and the range of propensity scores.
+4. Check balance and the range of propensity scores: `plot(x, which = "balance")` and `plot(x, which = "propensity")`.
 5. Use more bootstrap replicates (`B = 1000`) for a publication.
 
 ## References
 
 Cui Y, Kosorok MR, Sverdrup E, Wager S, Zhu R (2023). Estimating heterogeneous treatment effects with right-censored
 data via causal survival forests. *Journal of the Royal Statistical Society B* 85:179-211.
+
+Li F, Morgan KL, Zaslavsky AM (2018). Balancing covariates via propensity score weighting. *Journal of the American
+Statistical Association* 113:390-400.
 
 Ozenne BMH, Scheike TH, Staerk L, Gerds TA (2020). On the estimation of average treatment effects with
 right-censored time to event outcome and competing risks. *Biometrical Journal* 62:751-763.

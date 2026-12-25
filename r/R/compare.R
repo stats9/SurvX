@@ -5,6 +5,9 @@
 # predict survival (frailty models: for a new cluster)
 .cv_predict <- function(fit, nd, times, cause) {
   .cv_refuse(fit, cause)
+  if (!S7::S7_inherits(fit)) return(.assess_check(.sx_foreign_risk(fit, nd, times, cause), nrow(nd), times, ""))
+  if (S7::S7_inherits(fit, PseudoGLMFit) && fit@type == "survival")          # one type of event (.cv_refuse): the risk is one minus the survival
+    return(.assess_special(fit, nd, times, cause, "pseudo_glm()"))
   if (S7::S7_inherits(fit, CoxFit) || S7::S7_inherits(fit, ParSurvFit) || S7::S7_inherits(fit, CureFit) ||
       S7::S7_inherits(fit, FrailtyFit))
     return(.sx_ew("complement", as.matrix(stats::predict(fit, nd, times = times, type = "survival"))))
@@ -75,11 +78,12 @@
 .sx_fg_all_causes <- function(fit, K, sources, env, lab) {
   call <- fit@model_call
   call[[1L]] <- fg
-  call$formula <- stats::formula(fit)
+  call$formula <- attr(fit@terms, "sx_formula") %||% stats::formula(fit)       # with its strata(), cluster() and offset() terms
   call$data <- quote(.sx_train)
   again <- function(train, k) {
     e <- new.env(parent = env); assign(".sx_train", train, envir = e)
     cl <- call; cl$cause <- k
+    if (!is.null(fit@weights) && length(fit@weights) == nrow(train)) cl$weights <- fit@weights   # the values: weights = data$w names a variable of the caller
     suppressWarnings(eval(cl, e))
   }
   for (src in sources) {
@@ -108,8 +112,16 @@
   invisible(r)
 }
 
+# a forest of numbers, classes or pseudo-values predicts no risk of an event over time
+.sx_risk_forest <- function(fit, name = "")
+  if (S7::S7_inherits(fit, SurvXForest) && !fit@family %in% c("survival", "competing"))
+    stop(name, "a ", .rf_family_names[[fit@family]], " predicts no risk of an event over time; fit rforest() with Event(time, status) as the response and without pseudo_time",
+         call. = FALSE)
+
 # fits whose predict() would not give the risk of `cause` from the start of follow-up: stop with what to use instead
 .cv_refuse <- function(fit, cause) {
+  if (is.null(fit) || (is.atomic(fit) && !is.object(fit)) || is.function(fit) || is.data.frame(fit))
+    stop("the function of this model did not return a fitted model but an object of class '", class(fit)[1L], "'", call. = FALSE)
   if ((is.list(fit) && !is.object(fit)) || inherits(fit, "SurvXTest"))
     stop("the function of this model did not return a fitted model but a plain list (as logrank_test() does)", call. = FALSE)
   if (S7::S7_inherits(fit, LandmarkFit) || S7::S7_inherits(fit, LandmarkSuperFit) || S7::S7_inherits(fit, LandmarkSuperCSCFit) ||
@@ -118,16 +130,46 @@
          "evaluate a landmark supermodel with assess(fit, time = , status = , data = , landmark = )", call. = FALSE)
   if (S7::S7_inherits(fit, SurvXCausalForest))
     stop("a causal forest predicts the effect of a treatment, not the risk of an event; compare regression models or rforest()", call. = FALSE)
+  .sx_risk_forest(fit)
   if (S7::S7_inherits(fit, TimeEffects))
     stop("time_effects() describes how effects change with time; compare the model it was made from", call. = FALSE)
   if (S7::S7_inherits(fit, KMFit) || S7::S7_inherits(fit, AJFit))
     stop("km() and aj() give curves of groups, not a prediction for each subject; compare regression models", call. = FALSE)
-  if (S7::S7_inherits(fit, PseudoGLMFit) && fit@type != "cuminc")
-    stop("pseudo_glm(type = \"", fit@type, "\") does not model the risk of an event; use type = \"cuminc\"", call. = FALSE)
+  if (S7::S7_inherits(fit, PseudoGLMFit)) {
+    if (fit@type == "survival") .sx_pseudo_survival(fit)
+    else if (fit@type != "cuminc") stop("pseudo_glm(type = \"", fit@type, "\") does not model the risk of an event; use type = \"cuminc\"", call. = FALSE)
+  }
   if (S7::S7_inherits(fit, FineGrayFit) || S7::S7_inherits(fit, BinRegFit) || S7::S7_inherits(fit, PseudoGLMFit) ||
       S7::S7_inherits(fit, SurvXFGPath))
     .sx_same_cause(fit@cause, cause)
   if (S7::S7_inherits(fit, FrailtyFit) && !is.null(fit@fg_cause)) .sx_same_cause(fit@fg_cause, cause)
+}
+
+# the model was fitted to one type of event (competing events, if any, were censored or left out)
+.sx_one_type <- function(fit) {
+  if (S7::S7_inherits(fit)) {
+    st <- tryCatch(fit@status, error = function(e) NULL)
+    return(is.numeric(st) && length(st) > 0L && !any(st > 1))
+  }
+  if (inherits(fit, "rfsrc")) return(identical(fit$family, "surv"))
+  inherits(fit, c("coxph", "cph", "psm", "survreg", "flexsurvreg", "ranger")) && !inherits(fit, "coxphms")
+}
+.sx_one_type_text <- function(lab)
+  paste0(lab, ": the model was fitted with one type of event, but the outcome has competing events. A risk that treats them as censored is too high as a cumulative incidence of the ",
+         "cause (Austin et al. 2016); use csc(), fg() or directcif() with every type of event in Event(time, status)")
+.sx_pseudo_survival <- function(fit, pre = "")
+  if (!.sx_one_type(fit))
+    stop(pre, "pseudo_glm(type = \"survival\") models the survival free of any event; with competing events it does not give the risk of one cause: use type = \"cuminc\"", call. = FALSE)
+
+# An AUC whose whole interval is below 0.5: the predictions rank the subjects in the wrong direction. The usual reasons are survival probabilities
+# given as risks and a status coded 1 = censored, 2 = event
+.sx_below_half <- 0.499999            # an AUC of 0.5 (the same prediction for everybody) comes out as 0.5 up to rounding and is no wrong direction
+.sx_reversed_text <- function(lab, times, auc, upper) {
+  j <- which(is.finite(upper) & .sx_cmp("lt", upper, .sx_below_half))
+  if (!length(j)) return(NULL)
+  paste0(lab, ": the AUC at time ", paste(format(times[j]), collapse = ", "), " is ", paste(.num(auc[j], 3L), collapse = ", "), ", with its whole interval below 0.5: the subjects with the event ",
+         "have LOWER predicted risks than the others. Check that the predictions are risks and not survival probabilities (then give 1 - survival), and that status is coded ",
+         "0 = censored, 1, 2, ... = the causes")
 }
 
 # a model fitted for one cause cannot predict another one
@@ -185,16 +227,68 @@
 }
 
 # rows of a matrix of intervals chosen by confint(parm = )
-.sx_parm_rows <- function(out, parm) {
+.sx_parm_rows <- function(out, parm, what = "coefficient") {
+  if (is.logical(parm) && length(parm) == nrow(out) && !anyNA(parm)) parm <- which(parm)
+  if (is.numeric(parm) && length(parm) && !anyNA(parm) && all(parm < 0)) {               # all but these, as everywhere in R
+    if (!all(parm %in% -seq_len(nrow(out)))) stop("parm: there is no ", what, " '", parm[!parm %in% -seq_len(nrow(out))][1L], "'", call. = FALSE)
+    parm <- seq_len(nrow(out))[parm]
+  }
+  if (!length(parm)) stop("parm chooses no ", what, call. = FALSE)
   known <- if (is.character(parm)) parm %in% rownames(out) else parm %in% seq_len(nrow(out))
-  if (!all(known)) stop("parm: there is no coefficient '", parm[!known][1L], "'", call. = FALSE)
+  if (!all(known)) stop("parm: there is no ", what, " '", parm[!known][1L], "'", call. = FALSE)
   out[parm, , drop = FALSE]
+}
+
+# the checks of the data that compare_models() and model_scan() share. The dot of a formula is written out, so that every model gets the
+# same covariates in every training set; rows with a missing value in a variable are removed
+.sx_compare_data <- function(formula, data) {
+  if ("." %in% all.vars(formula)) formula <- .sx_undot(formula, data)
+  vars <- intersect(all.vars(formula), names(data))
+  list(formula = formula, data = data[stats::complete.cases(data[, vars, drop = FALSE]), , drop = FALSE])
+}
+.sx_compare_aligned <- function(n, data) {
+  if (n != nrow(data))
+    stop("a term of the formula has no value in ", nrow(data) - n, " row(s) where data has no missing value, for example the logarithm of a ",
+         "negative number: every model needs the same subjects, so remove these rows or make the variable a column of data", call. = FALSE)
+}
+.sx_compare_cause <- function(cause) {
+  if (!is.numeric(cause) || length(cause) != 1L || !is.finite(cause) || cause < 1 || cause != trunc(cause))
+    stop("cause must be a whole number, 1 or larger", call. = FALSE)
+  as.integer(cause)
+}
+# the list of models = : sx_model() objects, which name themselves, and named functions
+.sx_compare_models_arg <- function(models) {
+  if (inherits(models, "sx_model")) models <- list(models)
+  if (!is.list(models) || !length(models) || !all(vapply(models, is.function, logical(1))))
+    stop("models must be a list of sx_model() objects and functions function(formula, data)", call. = FALSE)
+  for (i in seq_along(models)) if (!is.primitive(models[[i]])) {
+    a <- names(formals(models[[i]]))
+    if (length(a) < 2L && !"..." %in% a)
+      stop("models: the function '", names(models)[i] %||% i, "' must have two arguments, function(formula, data): the formula of the comparison and the rows of a training set", call. = FALSE)
+  }
+  labs <- names(models) %||% rep("", length(models))
+  for (i in which(!nzchar(labs))) labs[i] <- attr(models[[i]], "sx_name") %||% ""
+  if (any(!nzchar(labs))) stop("models: give a name to every function in the list, such as list(\"my model\" = function(formula, data) ...)", call. = FALSE)
+  stats::setNames(models, labs)
+}
+.sx_compare_unique <- function(labs) {
+  if (anyDuplicated(labs)) stop("models: two models are named '", labs[anyDuplicated(labs)], "'; give them different names", call. = FALSE)
+}
+# times beyond the last observed time, as in assess(): computed and flagged, because no censoring weight can be estimated there
+# (Gerds and Schumacher 2006)
+.sx_compare_late <- function(times, time, fn, landmark = NULL) {
+  last <- .sx_reduce("max", as.double(time)); out <- times[times > last]
+  if (length(out))
+    warning(fn, ": UNRELIABLE VALUES at time ", paste(format(out), collapse = ", "), ": beyond the last observed time (", format(last),
+            if (!is.null(landmark)) ", counted from the landmark", "). No subject is under observation there, so the measures cannot be ",
+            "interpreted; give times up to ", format(last), call. = FALSE)
 }
 
 # folds 1..folds of cross-validation, the same in every function: stratified by the event status, or whole clusters when the
 # data are clustered (cluster() or frailty()). Stratified folds as used for survival and ordinal outcomes, e.g. Hornung (2020),
 # Journal of Classification 37:4-17; the stratification by status was adopted on 2026-12-15.
 .sx_cv_folds <- function(status, cluster, folds, seed) {
+  if (is.null(cluster) && length(status) < folds) stop("fewer subjects (", length(status), ") than folds (", folds, ")", call. = FALSE)
   if (!is.null(cluster)) .scan_folds_cluster(cluster, folds, seed) else .sx_folds(status, folds, seed)
 }
 
@@ -210,6 +304,7 @@
     why <- "could not be fitted"                       # the reason is kept: a model that cannot use strata() or offset() says so
     full <- tryCatch(cd$fit(formula, data), error = function(e) { why <<- paste0("could not be fitted: ", conditionMessage(e)); NULL })
     if (!is.null(full)) why <- "gives no predicted risk for every row of data at every time"
+    else if (why == "could not be fitted") why <- "could not be fitted: its function returned nothing"
     app <- if (is.null(full)) NULL else tryCatch(cd$risk(full, data), error = function(e) { why <<- paste0("could not predict: ", conditionMessage(e)); NULL })
     if (!ok(app, n)) return(list(fitted = FALSE, why = why, fit = NULL, app = NULL, pooled = NULL, failed = NA_integer_, not_converged = NA_integer_))
     pooled <- NULL; failed <- 0L; notconv <- 0L
@@ -218,7 +313,7 @@
       for (k in seq_len(folds)) {
         te <- fold == k
         fk <- tryCatch(suppressWarnings(cd$fit(formula, data[!te, , drop = FALSE])), error = function(e) NULL)
-        rk <- if (is.null(fk)) NULL else tryCatch(cd$risk(fk, data[te, , drop = FALSE]), error = function(e) NULL)
+        rk <- if (is.null(fk)) NULL else tryCatch(suppressWarnings(cd$risk(fk, data[te, , drop = FALSE])), error = function(e) NULL)
         if (!ok(rk, sum(te))) { failed <- failed + 1L; next }
         notconv <- notconv + !.scan_converged(fk)        # the predictions are kept and the fold is counted
         pooled[te, ] <- rk
@@ -310,6 +405,13 @@ sx_model <- function(model, ..., name = NULL) {
   structure(out, class = c("sx_model", "function"), sx_model = model, sx_args = args, sx_name = name %||% .sx_model_name(model, args))
 }
 
+# the model as it is written in a call, for the record of the settings
+.sx_model_code <- function(x) {
+  model <- attr(x, "sx_model"); a <- attr(x, "sx_args"); own <- !identical(attr(x, "sx_name"), .sx_model_name(model, a))
+  a <- vapply(c(if (own) list(name = attr(x, "sx_name")), a), function(v) paste(deparse(v), collapse = " "), "")
+  paste0("sx_model(", paste(c(dQuote(model, FALSE), if (length(a)) paste0(names(a), " = ", a)), collapse = ", "), ")")
+}
+
 #' @export
 print.sx_model <- function(x, ...) {
   a <- attr(x, "sx_args")
@@ -346,14 +448,16 @@ print.sx_model <- function(x, ...) {
 #' models (\code{anova()}).
 #' @param formula \code{Event(time, status) ~ covariates}, given to every model. \code{strata()}, \code{cluster()},
 #'   \code{offset()} and \code{frailty()} are passed on; a model that cannot use a term is left out with a warning.
-#' @param data a data frame. Rows with missing values in the variables of \code{formula} are removed.
+#' @param data a data frame. Rows with missing values in the variables of \code{formula} are removed (with \code{.}, of all columns).
 #' @param models a list of models: each element is \code{sx_model()} or a named \code{function(formula, data)} that returns a
-#'   fit with a \code{predict(fit, newdata, times, cause)} method giving the cumulative incidence. A name of the list replaces
+#'   model of this package, a model of another package that \code{\link{assess}} knows (\code{coxph}, \code{CauseSpecificCox}, \code{rfsrc}, ...), or any fit whose class has a
+#'   method \code{predict(fit, newdata, times, cause)} giving the cumulative incidence or is registered with \code{\link{assess_register}}
+#'   (see the section on models that are not of this package in \code{\link{assess}}). A name of the list replaces
 #'   the name of the model. \code{NULL} (default): direct models with a Gompertz baseline (PH and PO links, joint and
 #'   weighted), with two or more causes the constrained PH model with a Weibull \eqn{G}, the Fine-Gray model and the
 #'   cause-specific Cox model.
-#' @param times time horizons.
-#' @param cause cause of interest.
+#' @param times time horizons, positive; a time beyond the last observed time is computed with a warning, because it cannot be interpreted.
+#' @param cause cause of interest, a whole number.
 #' @param folds number of cross-validation folds (less than 2: apparent performance only). The folds are stratified by the
 #'   event status; with \code{cluster()} or \code{frailty()} they keep every cluster whole.
 #' @param seed seed of the fold assignment: a whole number, or \code{NULL} (default) to take the
@@ -365,7 +469,7 @@ print.sx_model <- function(x, ...) {
 #'   seeded by \code{seed} and leaves R's generator alone. The Python package uses the same core
 #'   generator, so the same \code{seed} gives the same draws there. The two choices give different
 #'   results.
-#' @param groups number of risk groups for the calibration error.
+#' @param groups number of risk groups for the calibration error, 2 or more.
 #' @param measures \code{"auto"} (default) or one or several of \code{"brier"} (Brier score with IPA), \code{"ibs"}
 #'   (integrated Brier score, needs two or more \code{times}), \code{"auc"} and \code{"calibration"} (calibration error,
 #'   O/E, ICI, E50, E90). \code{"auto"} takes all of them (\code{"ibs"} with two or more times) except \code{"d"}, which is asked
@@ -411,6 +515,9 @@ print.sx_model <- function(x, ...) {
 #'   \item{\code{model '...' is left out: it could not be fitted: ...}}{the model failed on the full data; the reason of its
 #'     function follows (for example a term it does not take, or a single-event model with competing risks).}
 #'   \item{\code{no model could be compared. ...}}{every model was left out; the message gives the reason for each.}
+#'   \item{\code{UNRELIABLE VALUES at time ...}}{a time beyond the last observed time; give times within the follow-up.}
+#'   \item{\code{a term of the formula has no value in ... row(s)}}{a transformation such as \code{log(x)} is not defined for some rows.}
+#'   \item{\code{fewer subjects than folds}, \code{fewer clusters than folds}}{give fewer \code{folds}.}
 #'   \item{\code{failed in k fold(s)}}{the model failed in some training sets; its cross-validated columns are \code{NA}.
 #'     Use fewer folds or a simpler model.}
 #'   \item{\code{not converged in k fold(s)}}{the predictions of those folds are used; check the model before relying on them.}
@@ -437,7 +544,8 @@ print.sx_model <- function(x, ...) {
 #' \code{\link{directcif}}, \code{\link{parsurv}}, \code{\link{cure}}, \code{\link{fg_path}} (\eqn{\lambda} chosen again in
 #' every training set) and \code{\link{rforest}}; it is also accepted by \code{model_scan(models = )}. A function may return
 #' a model of any package with a \code{predict(fit, newdata, times, cause)} method. The result has \code{print},
-#' \code{summary}, \code{plot}, \code{as.data.frame} and \code{\link{sx_references}}.
+#' \code{summary}, \code{plot}, \code{as.data.frame}, \code{\link{sx_references}} and \code{\link{report}(x, file)} (one HTML file with the summary,
+#' the figures, the cross-validated and apparent measures, the methods in words, the settings, the call and the references).
 #' @section Columns of the table:
 #' Every measure is computed twice, from the predictions of the full-data fit (apparent) and from the
 #' pooled out-of-fold predictions (columns ending in \code{_cv}): \code{brier}, \code{ipa}, \code{auc},
@@ -465,7 +573,9 @@ print.sx_model <- function(x, ...) {
 #' The printed differences are those from the model with the lowest Brier score. \code{as.data.frame(x, what = "differences")}
 #' gives every pair of models for the Brier score, the AUC and the integrated Brier score, cross-validated (\code{data = "cv"})
 #' and apparent: the difference (model minus the reference of the pair, the one with the lower Brier score), its standard
-#' error, the p-value of the paired test and the p-value adjusted for the number of pairs (Holm 1979). Measures of
+#' error, the p-value of the paired test and the p-value adjusted for the number of pairs (Holm 1979). Two models with the same
+#' predictions (for example \code{\link{cox}} and \code{\link{fg}} with one event type) differ by rounding only: a difference and a
+#' standard error of at most 1e-10 are set to 0, the p-value is missing and \code{the same} is printed. Measures of
 #' calibration have no test of a difference. When one model is a special case of another (the same family with more terms, or
 #' a more general distribution) and both have a likelihood, the likelihood-ratio test of the full-data fits is printed and is
 #' returned by \code{as.data.frame(x, what = "lr")}; use it for such pairs, because the paired tests of performance
@@ -507,7 +617,7 @@ print.sx_model <- function(x, ...) {
 #'
 #' All references: \code{sx_references("compare_models")}.
 #' @seealso
-#' \code{\link{model_scan}}, \code{\link{brier_score}}, \code{\link{assess}},
+#' \code{\link{model_scan}}, \code{\link{report}}, \code{\link{brier_score}}, \code{\link{assess}},
 #' \code{\link{decision_curve}}, \code{\link{directcif}}, \code{\link{fg}}, \code{\link{csc}},
 #' \code{vignette("prediction", "SurvX")}.
 #' @examples
@@ -524,6 +634,7 @@ print.sx_model <- function(x, ...) {
 #'                                    "my model" = function(f, d) csc(f, d)))
 #' cm
 #' as.data.frame(cm)
+#' report(cm, file = tempfile(fileext = ".html"))
 #' @export
 compare_models <- function(formula, data, models = NULL, times, cause = 1L, folds = 5L, seed = NULL, rng = c("R", "core"),
                            groups = 10L, measures = "auto", se = c("estimated", "conservative"),
@@ -536,31 +647,27 @@ compare_models <- function(formula, data, models = NULL, times, cause = 1L, fold
   measures <- .sx_check_measures(measures, c("brier", "ibs", "auc", "calibration", "d", "threshold"), "compare_models()")
   if ("threshold" %in% measures && is.null(cutoffs)) stop("compare_models(): measures = \"threshold\" needs cutoffs =, the predicted-risk values at which to read sensitivity, specificity, PPV and NPV (for example cutoffs = c(0.1, 0.2))", call. = FALSE)
   if (!is.null(cutoffs) && !"threshold" %in% measures) stop("compare_models(): cutoffs = is used only with measures = \"threshold\"", call. = FALSE)
-  if (!is.null(cutoffs) && (!is.numeric(cutoffs) || anyNA(cutoffs) || any(cutoffs < 0 | cutoffs > 1))) stop("compare_models(): cutoffs must be numbers between 0 and 1", call. = FALSE)
+  if (!is.null(cutoffs) && (!is.numeric(cutoffs) || !length(cutoffs) || anyNA(cutoffs) || any(cutoffs < 0 | cutoffs > 1))) stop("compare_models(): cutoffs must be numbers between 0 and 1", call. = FALSE)
+  if (groups < 2) stop("groups must be a whole number, 2 or larger", call. = FALSE)
+  cause <- .sx_compare_cause(cause)
   seed <- .resolve_seed(seed, rng, need = isTRUE(folds >= 2L))
   cl <- match.call()
   .sx_need_formula(formula, "compare_models()")
   if (missing(data) || !is.data.frame(data)) stop("data must be a data frame", call. = FALSE)
   if (missing(times) || !is.numeric(times) || !length(times) || any(!is.finite(times)) || any(times <= 0))
     stop("times: give the time horizons as positive numbers", call. = FALSE)
-  vars <- intersect(all.vars(formula), names(data))
-  data <- data[stats::complete.cases(data[, vars, drop = FALSE]), , drop = FALSE]
+  u <- .sx_compare_data(formula, data); formula <- u$formula; data <- u$data
   f <- .sx_frame(formula, data, what = "compare_models()", frailty_ok = TRUE, offset_ok = TRUE, specials_ok = TRUE, entry_ok = TRUE)
   late <- length(f$entry) && .sx_reduce("max", f$entry) > 0
   if (late && is.null(landmark))
     stop("compare_models(): with delayed entry the models are compared from a time s: give landmark = s; the subjects who entered by s ",
          "and are event-free at s are evaluated, on the risk in the window after s", call. = FALSE)
-  n <- length(f$time); K <- max(f$status); cause <- as.integer(cause)
-  if (n != nrow(data)) stop("could not align the response with the data", call. = FALSE)
-  if (length(cause) != 1L || is.na(cause) || cause < 1L || !any(f$status == cause)) stop("no events of cause ", cause, call. = FALSE)
+  n <- length(f$time); K <- max(f$status)
+  .sx_compare_aligned(n, data)
+  if (!any(f$status == cause)) stop("no events of cause ", cause, call. = FALSE)
   if (is.null(models)) models <- .sx_default_models(K)
-  if (inherits(models, "sx_model")) models <- list(models)
-  if (!is.list(models) || !length(models) || !all(vapply(models, is.function, logical(1))))
-    stop("models must be a list of sx_model() objects and functions function(formula, data)", call. = FALSE)
-  labs <- names(models) %||% rep("", length(models))
-  for (i in which(!nzchar(labs))) labs[i] <- attr(models[[i]], "sx_name") %||% ""
-  if (any(!nzchar(labs))) stop("models: give a name to every function in the list, such as list(\"my model\" = function(formula, data) ...)", call. = FALSE)
-  if (anyDuplicated(labs)) stop("models: two models are named '", labs[anyDuplicated(labs)], "'; give them different names", call. = FALSE)
+  models <- .sx_compare_models_arg(models); labs <- names(models)
+  .sx_compare_unique(labs)
   group <- f$frailty %||% f$cluster
   folds <- as.integer(folds)
   times <- sort(unique(as.double(times)))
@@ -588,6 +695,8 @@ compare_models <- function(formula, data, models = NULL, times, cause = 1L, fold
          paste0("Model '", labs, "' ", vapply(res, `[[`, character(1), "why"), collapse = ". "), call. = FALSE)
   for (m in seq_along(res)) if (!res[[m]]$fitted)
     warning("model '", labs[m], "' is left out: it ", res[[m]]$why, call. = FALSE)
+  if (any(f$status > 0L & f$status != cause)) for (m in seq_along(res)) if (res[[m]]$fitted && .sx_one_type(res[[m]]$fit))
+    warning(.sx_one_type_text(paste0("model '", labs[m], "'")), call. = FALSE)
   app <- lapply(res, `[[`, "app")
   cv <- if (folds >= 2L) lapply(res, function(r) if (r$fitted && r$failed == 0L) r$pooled) else NULL
   time <- f$time; status <- f$status
@@ -604,10 +713,15 @@ compare_models <- function(formula, data, models = NULL, times, cause = 1L, fold
     if (!is.null(group)) group <- group[keep]
     n <- length(keep)
   }
+  .sx_compare_late(times, time, "compare_models()", landmark)
   clc <- if (!is.null(group)) .assess_design(NULL, group, NULL, n, "compare_models")$cl
   # the censoring weights and, for se = "estimated", the model of the censoring distribution in the influence functions, as assess()
   cens <- if (se == "estimated") .assess_weights(NULL, time, status, NULL, times, cause, n, FALSE)$cens
   tab <- .assess_table(labs, time, status, times, cause, app, cv, groups, clc, cens, measures)
+  if ("auc" %in% measures) for (m in labs) {
+    j <- tab$model == m
+    if (!is.null(z <- .sx_reversed_text(paste0("model '", m, "'"), times, tab$auc[j], tab$auc_upper[j]))) warning(z, call. = FALSE)
+  }
   if ("d" %in% measures) tab <- .sx_d_columns(tab, labs, time, status, times, cause, app, cv, group)
   ibs <- if ("ibs" %in% measures) .sx_ibs_table(labs, time, status, times, cause, app, cv, clc, cens)
   thr <- if ("threshold" %in% measures) .sx_threshold_compare(labs, time, status, times, cause, app, cv, sort(unique(as.double(cutoffs))))
@@ -663,7 +777,7 @@ compare_models <- function(formula, data, models = NULL, times, cause = 1L, fold
     rows <- list()
     for (m in seq_along(labs)) for (j in seq_len(nt)) {
       v <- if (is.null(risks[[m]])) matrix(NA_real_, nq, 4L) else tryCatch(.sx_threshold_at(time, status, risks[[m]][, j], times[j], cause, NULL, NULL, cutoffs), error = function(e) matrix(NA_real_, nq, 4L))
-      pos <- if (is.null(risks[[m]])) rep(NA_real_, nq) else vapply(cutoffs, function(q) .sx_reduce("mean", as.double(.sx_cmp("ge", risks[[m]][, j], q))), numeric(1))
+      pos <- if (is.null(risks[[m]])) rep(NA_real_, nq) else vapply(cutoffs, function(q) .sx_ew("div", sum(.sx_cmp("ge", risks[[m]][, j], q)), length(time)), numeric(1))
       cols <- list(model = rep(labs[m], nq), time = rep(times[j], nq), cutoff = cutoffs)
       cols[[paste0("positive", suffix)]] <- pos
       for (s in 1:4) cols[[paste0(c("sensitivity", "specificity", "ppv", "npv")[s], suffix)]] <- v[, s]

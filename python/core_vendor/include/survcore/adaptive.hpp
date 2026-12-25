@@ -36,8 +36,8 @@ inline double fisher_cdf(double c, double w) { return c + std::pow(c, 1.0 / w) *
 // w1^2 and 1 (W&B sec. 6.2.4), so the level is the total upper crossing probability of the recursion of stage S5.
 inline double invnormal_level(double alpha1, double alpha0, double u, double w1, int r) {
   const double info[2] = {w1 * w1, 1.0};
-  const double a[2] = {alpha0 >= 1.0 ? -std::numeric_limits<double>::infinity() : qnorm_p(1.0 - alpha0), u};
-  const double b[2] = {alpha1 <= 0.0 ? std::numeric_limits<double>::infinity() : qnorm_p(1.0 - alpha1), u};   // alpha1 = 0: no early rejection
+  const double a[2] = {alpha0 >= 1.0 ? -std::numeric_limits<double>::infinity() : qnorm_up(alpha0), u};
+  const double b[2] = {alpha1 <= 0.0 ? std::numeric_limits<double>::infinity() : qnorm_up(alpha1), u};   // alpha1 = 0: no early rejection
   return gs::total_up(2, info, a, b, 0.0, r);
 }
 
@@ -68,15 +68,15 @@ struct GaussLegendre {
 inline double cef_circular(double p1, double alpha1, double alpha0) {
   if (p1 <= alpha1) return 1.0;
   if (p1 > alpha0) return 0.0;
-  const double u = qnorm_p(1.0 - alpha1), z1 = qnorm_p(1.0 - p1), d = u * u - z1 * z1;
-  return 1.0 - pnorm_std(std::sqrt(d > 0.0 ? d : 0.0));
+  const double u = qnorm_up(alpha1), z1 = qnorm_up(p1), d = u * u - z1 * z1;
+  return pnorm_up(std::sqrt(d > 0.0 ? d : 0.0));
 }
 
 // Level condition (6.9) of the circular conditional error function: alpha1 + int_{alpha1}^{alpha0} A(p1) dp1 = alpha. In the variable
 // z = u - s^2 the integrand is smooth (u^2 - z^2 = s^2 (2u - s^2)), composite Gauss-Legendre, 8 panels of 16 points.
 inline double circular_level(double alpha1, double alpha0) {
   static const GaussLegendre gl;
-  const double u = qnorm_p(1.0 - alpha1), z0 = qnorm_p(1.0 - alpha0), smax = std::sqrt(u - z0);
+  const double u = qnorm_up(alpha1), z0 = qnorm_up(alpha0), smax = std::sqrt(u - z0);
   const int panels = 8;
   double sum = 0.0;
   for (int pnl = 0; pnl < panels; ++pnl) {
@@ -84,7 +84,7 @@ inline double circular_level(double alpha1, double alpha0) {
     for (int i = 0; i < 16; ++i) {
       const double s = mid + half * gl.x[i], z = u - s * s;
       const double dens = 0.3989422804014327 * std::exp(-0.5 * z * z);
-      sum += half * gl.w[i] * 2.0 * s * dens * (1.0 - pnorm_std(s * std::sqrt(2.0 * u - s * s)));
+      sum += half * gl.w[i] * 2.0 * s * dens * (pnorm_up(s * std::sqrt(2.0 * u - s * s)));
     }
   }
   return alpha1 + sum;
@@ -169,24 +169,24 @@ inline int design_levels(int test, int mode, double alpha, double alpha0, double
       if (!(f(-6.0) > 0.0)) return -3;
       u = gs::root_decreasing(f, -6.0, 10.0, 1e-11);
     } else if (mode == 1) {
-      u = qnorm_p(1.0 - alpha);
+      u = qnorm_up(alpha);
       if (alpha0 >= 1.0) { out[0] = 0.0; out[1] = u; out[2] = alpha; return 0; }
       auto g = [&](double x) { return alpha - total(x, u); };
       if (g(top) > 0.0) return -3;
       a1 = gs::root_decreasing(g, eps, top, 1e-11);
     } else {
-      auto g = [&](double x) { return alpha - total(x, qnorm_p(1.0 - x)); };
+      auto g = [&](double x) { return alpha - total(x, qnorm_up(x)); };
       if (g(top) > 0.0) return -3;
       a1 = gs::root_decreasing(g, eps, top, 1e-11);
-      u = qnorm_p(1.0 - a1);
+      u = qnorm_up(a1);
     }
-    out[0] = a1; out[1] = u; out[2] = 1.0 - pnorm_std(u);
+    out[0] = a1; out[1] = u; out[2] = pnorm_up(u);
     return 0;
   }
   auto g = [&](double x) { return alpha - ad::circular_level(x, alpha0); };
   if (g(top) > 0.0 || !(g(eps) > 0.0)) return -3;
   const double a1 = gs::root_decreasing(g, eps, top, 1e-12);
-  out[0] = a1; out[1] = qnorm_p(1.0 - a1); out[2] = std::numeric_limits<double>::quiet_NaN();
+  out[0] = a1; out[1] = qnorm_up(a1); out[2] = std::numeric_limits<double>::quiet_NaN();
   return 0;
 }
 
@@ -202,10 +202,11 @@ inline double pvalue_stage(int test, double p1, double p2, double a1, double a0,
   if (!(p1 > a1 && p1 <= a0)) return p1;
   if (test == 0) {
     const double c = p1 * std::pow(p2, w);
+    if (c <= 0.0) return a1;                             // the limit c -> 0 (p-values below the smallest number)
     const double m = c < a1 ? a1 : (c > a0 ? a0 : c);
     return a1 + (m - a1) + std::pow(c, 1.0 / w) * power_integral(m, a0, w);
   }
-  const double u = w * qnorm_p(1.0 - p1) + std::sqrt(1.0 - w * w) * qnorm_p(1.0 - p2);
+  const double u = w * qnorm_up(p1) + std::sqrt(1.0 - w * w) * qnorm_up(p2);
   return invnormal_level(a1, a0, u, w, r);
 }
 
@@ -260,7 +261,7 @@ inline bool in_region(int test, double gamma, double rho1, double rho0, bool int
   if (std::isnan(p2)) return false;
   if (p1 > a0) return false;
   if (test == 0) return p1 * std::pow(p2, w) <= c;
-  return w * qnorm_p(1.0 - p1) + std::sqrt(1.0 - w * w) * qnorm_p(1.0 - p2) >= c;
+  return w * qnorm_up(p1) + std::sqrt(1.0 - w * w) * qnorm_up(p2) >= c;
 }
 
 // Repeated p-value (eq. (8.3)-(8.4)): the supremum of the levels gamma at which the outcome is outside the rejection region R_gamma (stage 1:
@@ -292,19 +293,21 @@ inline double repeated_pvalue(int test, double rho1, double rho0, bool intr, dou
 // a_{1,i} = 1 - Phi(z_{1-a1} - theta_i / se1), a_{0,i} likewise (eq. (8.8)); Q_i increases in theta_i.
 inline double bound_exact(int test, double gamma, double a1, double a0, double w, int r, double est1, double se1, double est2, double se2) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
-  const double p10 = 1.0 - pnorm_std((est1 - 0.0) / se1);
-  if (p10 <= a1 || p10 > a0) return est1 - qnorm_p(1.0 - gamma) * se1;
+  const double p10 = pnorm_up((est1 - 0.0) / se1);
+  if (p10 <= a1 || p10 > a0) return est1 - qnorm_up(gamma) * se1;
   if (std::isnan(est2) || std::isnan(se2)) return nan;
-  const double u1 = a1 <= 0.0 ? std::numeric_limits<double>::infinity() : qnorm_p(1.0 - a1);
-  const double u0 = a0 >= 1.0 ? -std::numeric_limits<double>::infinity() : qnorm_p(1.0 - a0);
+  const double u1 = a1 <= 0.0 ? std::numeric_limits<double>::infinity() : qnorm_up(a1);
+  const double u0 = a0 >= 1.0 ? -std::numeric_limits<double>::infinity() : qnorm_up(a0);
   auto Q = [&](double th) {
-    const double a1i = std::isinf(u1) ? 0.0 : 1.0 - pnorm_std(u1 - th / se1);
-    const double a0i = std::isinf(u0) ? 1.0 : 1.0 - pnorm_std(u0 - th / se1);
-    const double p1 = 1.0 - pnorm_std((est1 - th) / se1), p2 = 1.0 - pnorm_std((est2 - th) / se2);
-    return pvalue_stage(test, p1, p2, a1i, a0i, w, r);
+    const double a1i = std::isinf(u1) ? 0.0 : pnorm_up(u1 - th / se1);
+    const double a0i = std::isinf(u0) ? 1.0 : pnorm_up(u0 - th / se1);
+    const double z1 = (est1 - th) / se1, z2 = (est2 - th) / se2, p1 = pnorm_up(z1);
+    // inverse normal test: the statistic from the z-values themselves, since the p-values reach 0 and 1 far from the estimates
+    if (test == 1) return p1 > a1i && p1 <= a0i ? invnormal_level(a1i, a0i, w * z1 + std::sqrt(1.0 - w * w) * z2, w, r) : p1;
+    return pvalue_stage(test, p1, pnorm_up(z2), a1i, a0i, w, r);
   };
-  const double s = std::max(se1, se2), m = 0.5 * (est1 + est2);
-  const double lo = m - 20.0 * s, hi = m + 20.0 * s;
+  const double s = std::max(se1, se2);
+  const double lo = std::min(est1, est2) - 20.0 * s, hi = std::max(est1, est2) + 20.0 * s;
   auto f = [&](double th) { return gamma - Q(th); };
   if (!(f(lo) > 0.0 && f(hi) < 0.0)) return nan;
   return gs::root_decreasing(f, lo, hi, 1e-12);
@@ -320,23 +323,23 @@ inline int bound_repeated(int test, double gamma, double rho1, double rho0, bool
   double a1, a0, c;
   const int rc = family_levels(test, gamma, rho1, rho0, intr, w, r, &a1, &a0, &c);
   if (rc != 0) return rc;
-  *l1 = a1 <= 0.0 ? -std::numeric_limits<double>::infinity() : est1 - qnorm_p(1.0 - a1) * se1;
+  *l1 = a1 <= 0.0 ? -std::numeric_limits<double>::infinity() : est1 - qnorm_up(a1) * se1;
   if (std::isnan(est2) || std::isnan(se2)) return 0;
   double l0 = std::numeric_limits<double>::infinity();
-  if (a0 < 1.0) l0 = est1 - qnorm_p(1.0 - a0) * se1;
+  if (a0 < 1.0) l0 = est1 - qnorm_up(a0) * se1;
   double lq;
   if (test == 1) {                                      // eq. (8.10); w2 = sqrt(1 - w1^2), the weights of the combination test
     const double w2 = std::sqrt(1.0 - w * w), ww = w / se1 + w2 / se2;
     const double tt = (w / se1 * est1 + w2 / se2 * est2) / ww;
     lq = tt - c / ww;
   } else {                                              // Fisher: p_1,i p_2,i^w = c, decreasing in theta_i
-    const double s = std::max(se1, se2), m = 0.5 * (est1 + est2);
+    const double s = std::max(se1, se2);
     auto f = [&](double th) {
-      const double p1 = 1.0 - pnorm_std((est1 - th) / se1), p2 = 1.0 - pnorm_std((est2 - th) / se2);
+      const double p1 = pnorm_up((est1 - th) / se1), p2 = pnorm_up((est2 - th) / se2);
       return p1 * std::pow(p2, w) - c;                  // increasing in theta: negate for the decreasing root finder
     };
     auto g = [&](double th) { return -f(th); };
-    const double lo = m - 40.0 * s, hi = m + 40.0 * s;
+    const double lo = std::min(est1, est2) - 40.0 * s, hi = std::max(est1, est2) + 40.0 * s;
     lq = (g(lo) > 0.0 && g(hi) < 0.0) ? gs::root_decreasing(g, lo, hi, 1e-12) : nan;
   }
   *l2 = std::min(l0, lq);

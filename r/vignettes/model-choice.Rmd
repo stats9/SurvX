@@ -63,9 +63,10 @@ s
 plot(s)
 ```
 
-Read the column of standard errors of the differences before the ranking. Models marked with the same rank predict
-equally well; the choice among them rests on interpretation and assumptions. A column of checks flags doubtful
-assumptions: a model can rank high and still have them.
+Read the column `from best (SE)` before the order of the rows. Models marked `near best` cannot be told apart by their
+prediction; the choice among them rests on interpretation and assumptions. The last column flags doubtful assumptions: a model
+can predict well and still have them. Here three models are near the best, and the Cox model is one of them although proportional hazards
+are doubtful (document 14).
 
 ## Step 3: what does each variable add?
 
@@ -153,8 +154,9 @@ clinical trials.* University of Sheffield.
 Royston P, Altman DG (2013). External validation of a Cox prognostic model: principles and methods. *BMC Medical
 Research Methodology* 13:33.
 
+All sources of the methods: `sx_references(tv)`.
+
 ```{r session, eval = TRUE}
-sx_references(tv)
 sessionInfo()
 ```
 

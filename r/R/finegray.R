@@ -43,7 +43,7 @@
 #'   300; see Validation), at the cost of \code{B} refits. \code{"analytic"}: the exact infinitesimal jackknife of the
 #'   case weights (Zhang, Zhang and Fine 2011; Bellach et al. 2020), which includes the estimation of the
 #'   censoring, entry and all-cause distributions; with delayed entry it replaces the bootstrap at the cost of
-#'   one pass over the expanded rows; without delayed entry it equals \code{"robust"}. \code{"model"}: the
+#'   about one further iteration of the fit; without delayed entry it equals \code{"robust"}. \code{"model"}: the
 #'   inverse information of the weighted partial likelihood, kept for comparison; not valid for inference
 #'   in general. The robust and model-based variances are always stored in the fit.
 #' @param max_iter maximum number of Newton-Raphson iterations (default 50).
@@ -53,7 +53,9 @@
 #'   the same as repeated rows; a zero weight is the same as removing the row.
 #' @param censoring_strata a one-sided formula, for example \code{~ site} or \code{~ strata(site, sex)},
 #'   that defines the groups in which the censoring distribution (and, with delayed entry, the entry
-#'   distribution) are estimated. Default: the model \code{strata()} (or one pooled group).
+#'   distribution) are estimated. Default: the model \code{strata()} (or one pooled group). After the last observation of a
+#'   group its censoring distribution is unknown, and its subjects with a competing event leave the risk set, also with \code{censoring}
+#'   (as in \code{cmprsk::crr(cengroup = )}).
 #' @param censoring a one-sided formula, for example \code{~ age + sex}, giving the covariates of a Cox
 #'   regression model for the \emph{censoring time} (default \code{NULL}: the Kaplan-Meier estimate of the censoring
 #'   distribution, which assumes censoring does not depend on covariates). Use it when who is censored early depends on
@@ -158,16 +160,17 @@
 #' Without delayed entry and without any of these, \code{fg()} uses the fast forward-backward scan and the
 #' robust variance of Fine and Gray (1999) that includes the estimation of the censoring distribution.
 #' With delayed entry, \code{weights}, \code{strata()}, \code{cluster()}, \code{offset()} or
-#' \code{censoring_strata} the model is fitted by the unified estimator: the Fine-Gray data are expanded
+#' \code{censoring_strata} the model is fitted by the unified estimator: a weighted Cox model
 #' (subjects with a competing event stay in the risk set with weights from the censoring distribution \eqn{G},
 #' the entry distribution \eqn{H} and, for \code{"zhang"}, the all-cause survival, each estimated within
-#' its censoring group and with the case weights) and a weighted Cox model is fitted, stratified by the model
-#' strata, with the offset added to the linear predictor. Without delayed entry the same model is fitted by the
-#' forward-backward scan (no expanded data) and the robust variance is the Fine-Gray sandwich with the correction for the
+#' its censoring group and with the case weights), stratified by the model
+#' strata, with the offset added to the linear predictor. The data are not expanded: the weights are products of a function of time and of
+#' the subject, and the sums over the risk sets are running sums, so that the cost grows with \eqn{n \log n}, with delayed entry too.
+#' Without delayed entry the robust variance is the Fine-Gray sandwich with the correction for the
 #' estimated censoring distribution of each group, summed over clusters (checked against the numerical infinitesimal
-#' jackknife of the case weights in the tests). With delayed entry the standard errors are the sandwich of Lin and
+#' jackknife of the case weights in the tests). With delayed entry \code{variance = "robust"} is the sandwich of Lin and
 #' Wei (1989) summed over clusters (subjects when there is no \code{cluster()}), \emph{treating the estimated
-#' weights as known}; they can be too small, so use \code{variance = "bootstrap"} when it matters (the
+#' weights as known}; it can be too small, so the default there is \code{"analytic"}, with \code{"bootstrap"} for small samples (the
 #' bootstrap resamples whole clusters). The baseline of \code{predict()} is the one of x = 0 and offset 0 in
 #' each stratum; the variables of the offset (and of the strata) must be in \code{newdata}. Weights, strata,
 #' clusters and the censoring groups are extensions of the published methods, checked against
@@ -206,8 +209,14 @@
 #'
 #' @section Messages and common problems:
 #' \describe{
+#'   \item{\code{the Cox model for the censoring time cannot be estimated}}{the data have too few censored subjects for
+#'     the covariates of \code{censoring}, or a covariate separates them: use fewer covariates. Without any censored
+#'     subject the weights are 1 and no model is fitted.}
 #'   \item{\code{WARNING: the fit did NOT converge}}{usually a covariate with no events of the cause
 #'     in one of its levels (separation) or collinear covariates.}
+#'   \item{\code{a linear combination of the other covariates and strata}}{a covariate that is constant within
+#'     the strata (or equal to a stratum indicator) has no effect that can be estimated next to the baseline hazard of every
+#'     stratum; the whole model is refused. Remove the covariate, or the \code{strata()} term.}
 #'   \item{\code{no events of the requested type}}{\code{cause} does not occur in the data; check the
 #'     codes with \code{table(status)}.}
 #' }
@@ -536,6 +545,9 @@ fg <- function(formula, data, cause = 1L, variance = c("robust", "model", "boots
           as.integer(max_iter), as.double(tol), beta = double(p), var_model = double(p * p), var_robust = double(p * p),
           as.integer(analytic), var_analytic = double(p * p), as.integer(infl), infl = double(nc * p), cens_beta = double(max(pc, 1L)), cens_var = double(max(pc, 1L)^2),
           trunc_beta = double(max(pt, 1L)), trunc_var = double(max(pt, 1L)^2), trunc_weight = double(n), info_d = double(3), info_i = integer(4), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  if (pc && r$rc == -4L)
+    stop("fg(): the Cox model for the ", if (pt) "censoring or entry" else "censoring", " time cannot be estimated (too few censored subjects ",
+         "for its covariates, or separation); use fewer covariates in censoring", call. = FALSE)
   .sx_rc(r$rc, "fg")
   nm <- colnames(X)
   list(infl = if (infl) matrix(r$infl, nc, p, byrow = TRUE, dimnames = list(NULL, nm)),
@@ -608,9 +620,10 @@ S7::method(predict, FineGrayFit) <- function(object, newdata = NULL, times, se =
     .sx_rc(r$rc, "prediction")
     r$out
   }
+  at <- .sx_centred(object@X, object@coefficients, Xn); Xn <- at$Xn
   if (isTRUE(object@scan)) {
     n <- object@n; p <- length(object@coefficients)
-    r <- .C("SX_fg_baseline", as.integer(n), as.integer(p), object@time, object@status, .rm(object@X), object@cause,
+    r <- .C("SX_fg_baseline", as.integer(n), as.integer(p), object@time, object@status, .rm(at$X), object@cause,
             as.double(object@coefficients), time = double(n), cumhaz = double(n), m = integer(1), rc = integer(1),
             NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "baseline subdistribution hazard")
@@ -618,7 +631,7 @@ S7::method(predict, FineGrayFit) <- function(object, newdata = NULL, times, se =
     return(.matrix_rm(cif(Xn, .step_at(r$time[k], r$cumhaz[k], times, 0), NULL), nr, nt, list(NULL, paste0("t=", times))))
   }
   # unified estimator: the baseline of every model stratum at x = 0 and offset 0 (P2), the offset of the new rows from newdata (P1)
-  bh <- .fg_fit_baseline(object@time, object@status, object@X, object@coefficients, object@cause, object@entry, object@weights,
+  bh <- .fg_fit_baseline(object@time, object@status, at$X, object@coefficients, object@cause, object@entry, object@weights,
                          object@offset, object@strata, object@cens_group, object@entry_weights %||% "zhang", cens_z = object@cens_z, trunc_z = object@trunc_z)
   sn <- .sx_newstrata(object, newdata)
   on <- .sx_newoffset(object, newdata)
@@ -672,10 +685,10 @@ S7::method(predict, FineGrayFit) <- function(object, newdata = NULL, times, se =
 #'   distribution per cause, for example \code{c("weibull", "gompertz")}. Cox and parametric
 #'   baselines cannot be mixed.
 #' @param scale parametric baselines: \code{"PH"} or \code{"AFT"}, one value or one per cause;
-#'   default as in \code{\link{parsurv}}.
+#'   default as in \code{\link{parsurv}}. No effect with \code{baseline = "cox"}, but another word is refused.
 #' @param df,knots,cuts spline (\code{"rp"}) and piecewise exponential (\code{"pwexp"})
 #'   baselines, as in \code{\link{parsurv}}; by default knots and cut points are chosen from the
-#'   events of each cause.
+#'   events of each cause. Knots and cut points that are given hold for every cause; a list with one vector per cause is refused.
 #' @param max_iter,tol iteration limit and convergence tolerance.
 #' @param robust robust (sandwich) variance of Lin and Wei (1989) for every cause, with the Cox and
 #'   the parametric baselines; always used with \code{cluster()}. With a parametric baseline the
@@ -749,13 +762,19 @@ S7::method(predict, FineGrayFit) <- function(object, newdata = NULL, times, se =
 #'   \item{\code{baseline: 'cox' cannot be mixed with parametric distributions}}{choose all Cox or all
 #'     parametric baselines.}
 #'   \item{\code{at least one covariate is needed}}{for no covariates use \code{\link{aj}}.}
+#'   \item{\code{cause k: no events of this cause in the data}}{the causes are numbered 1, 2, ... up to the largest status, and one of
+#'     them does not occur; number the causes of the data without a gap.}
+#'   \item{\code{anova: model 1 is not nested in model 2}}{the models differ in the outcome, \code{cause_offset}, strata, ties, scale or
+#'     the knots of a cause; compare such models with \code{AIC()}. With a robust variance \code{anova} warns that the likelihood-ratio
+#'     test ignores the clusters.}
 #'   \item{\code{newdata must contain the variables of the offset of cause k (...)}}{a model with
 #'     \code{offset()} or \code{cause_offset} predicts only for new rows that have every offset variable;
 #'     an offset is never taken as 0 silently.}
 #'   \item{\code{newdata does not have the strata variable(s)} / \code{newdata has strata that are not in the data}}{a
 #'     stratified model predicts only for strata it was fitted to; give the strata variables in \code{newdata}.}
 #'   \item{\code{a linear combination of the other covariates and strata}}{a covariate that is constant within
-#'     the strata (or equal to a stratum indicator) cannot be estimated next to them; remove one of the two.}
+#'     the strata (or equal to a stratum indicator) cannot be estimated next to them; the whole model is refused, with the Cox and
+#'     the parametric baselines. Remove the covariate, or the \code{strata()} term.}
 #'   \item{\code{cumulative incidence: ... were limited to 1}}{the Cox models give a hazard increment so large that the
 #'     incidences of the causes together would pass 1; this happens where very few subjects are at risk (the latest event
 #'     times, or the first ones with delayed entry), for subjects with a high predicted risk. The increment is cut so that
@@ -893,12 +912,16 @@ csc <- function(formula, data, ties = c("efron", "breslow"), product_limit = TRU
   .sx_check_args()
   if (!missing(data)) data <- .sx_data(data)
   cl <- match.call(); ties <- match.arg(ties)
+  if (!is.character(baseline)) stop("baseline must be \"cox\" or the names of parametric distributions, one for all causes or one per cause", call. = FALSE)
   parametric <- any(baseline != "cox")
+  if (!is.null(scale) && !all(toupper(scale) %in% c("PH", "AFT"))) stop("scale must be \"PH\" or \"AFT\", one for all causes or one per cause", call. = FALSE)
   if (parametric && any(baseline == "cox")) stop("baseline: 'cox' cannot be mixed with parametric distributions", call. = FALSE)
   if (!is.logical(robust) || length(robust) != 1L || is.na(robust)) stop("robust must be TRUE or FALSE", call. = FALSE)
   f <- .sx_frame(formula, data, entry_ok = TRUE, what = "csc()", specials_ok = TRUE, offset_ok = TRUE)
+  if (max(f$status) < 1L) stop("no events", call. = FALSE)
   if (parametric) {
     co <- .sx_cause_offsets(cause_offset, if (missing(data)) NULL else data, f, max(f$status))
+    robust <- robust || !is.null(f$cluster)
     return(.pcsc(cl, f, baseline, scale, max_iter, tol, df, knots, cuts, co = co, robust = robust))
   }
   K <- max(f$status)
@@ -909,20 +932,28 @@ csc <- function(formula, data, ties = c("efron", "breslow"), product_limit = TRU
     sh <- f$offset; ck <- co$values[[k]]
     if (is.null(sh)) ck else if (is.null(ck)) sh else .sx_ew("add", sh, ck)
   }
-  models <- lapply(seq_len(K), function(k) {
-    st <- as.integer(f$status == k)
+  models <- lapply(seq_len(K), function(k) .sx_of_cause(k, {
+    st <- .sx_cause_events(f$status, k)
     ok <- off_k(k)
-    m <- .cox_fit(f$time, st, f$X, NULL, ties, 50L, tol, f$entry, f$strata, ok)
+    m <- .cox_fit(f$time, st, f$X, NULL, ties, max_iter, tol, f$entry, f$strata, ok)
     m$vcov_model <- m$vcov
     if (robust) m$vcov <- .cox_robust(m, f$time, st, f$X, NULL, ties, f$entry, f$strata, f$cluster, ok)
     m
-  })
+  }))
   names(models) <- paste0("cause", seq_len(K))
   CSCFit(model_call = cl, settings = .sx_settings(), terms = f$terms, xlevels = f$xlevels, contrasts = f$contrasts, models = models, K = as.integer(K),
          ties = ties, product_limit = isTRUE(product_limit), n = length(f$time), time = f$time, status = f$status, X = f$X,
          entry = f$entry, strata = f$strata, strata_levels = f$strata_levels, strata_vars = f$strata_vars,
          cluster = f$cluster, robust = robust, offset = f$offset, offset_terms = f$offset_terms,
          cause_offset = co$values, cause_offset_formulas = co$formulas)
+}
+
+# the fit of cause k: an error names the cause
+.sx_of_cause <- function(k, expr) tryCatch(expr, error = function(e) stop("cause ", k, ": ", conditionMessage(e), call. = FALSE))
+.sx_cause_events <- function(status, k) {
+  st <- as.integer(status == k)
+  if (!any(st == 1L)) stop("no events of this cause in the data; number the causes of the data 1, 2, ... without a gap", call. = FALSE)
+  st
 }
 
 # the core keeps the incidences of the causes together at 1 or below; say so when it had to
@@ -948,13 +979,18 @@ csc <- function(formula, data, ties = c("efron", "breslow"), product_limit = TRU
     }
     return(out)
   }
-  bh <- lapply(seq_len(K), function(k) .csc_baseline(object, k))
+  at <- .sx_centred(object@X, lapply(object@models, `[[`, "coefficients"), Xn); Xn <- at$Xn
+  bh <- lapply(seq_len(K), function(k) .csc_baseline(object, k, at$X))
   out <- matrix(0, nr, length(times), dimnames = list(NULL, paste0("t=", times)))
   tj <- sort(unique(unlist(lapply(bh, `[[`, "time"))))
   if (!nr || !length(tj)) return(out)
   sv <- if (is.null(sn)) integer(nr) else as.integer(sn)
   # hazard increments of every row on the common grid (zero where a stratum has no jump)
-  dHs <- lapply(seq_len(K), function(k) .sx_hazard_inc(bh[[k]], sv, tj, .sx_linpred(Xn, object@models[[k]]$coefficients, offs[[k]])))
+  lp <- .C("SX_limit_predictors", as.integer(K), as.integer(nr), lp = as.double(unlist(lapply(seq_len(K), function(k) .sx_linpred(Xn, object@models[[k]]$coefficients, offs[[k]])))),
+           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  .sx_rc(lp$rc, "linear predictors")
+  lp <- matrix(lp$lp, nr, K)
+  dHs <- lapply(seq_len(K), function(k) .sx_hazard_inc(bh[[k]], sv, tj, lp[, k]))
   if (is.finite(from)) {                     # landmark prediction: only the jumps after `from` count, S(. | from) starts there
     keep <- matrix(.sx_ew("add", .sx_cmp("gt", tj, from), 0), nr, length(tj), byrow = TRUE)
     dHs <- lapply(dHs, function(h) .sx_ew("mul", h, keep))
@@ -974,6 +1010,7 @@ S7::method(predict, CSCFit) <- function(object, newdata = NULL, times, cause = 1
   if (!missing(newdata)) newdata <- .sx_data(newdata)
   .sx_predict_args(list(...), "csc()", NULL, "type")
   .refuse_rmtl_type(list(...), "csc()")
+  if (cause > object@K) stop("cause ", cause, " does not occur in the data", call. = FALSE)
   Xn <- .sx_newX(object, newdata)
   # offsets of the new rows (P1: the variables must be in newdata); NULL for a cause without offset
   offs <- if (.csc_has_offset(object)) lapply(seq_len(object@K), function(k) .csc_offset(object, k, newdata)) else NULL

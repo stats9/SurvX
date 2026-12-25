@@ -11,7 +11,7 @@
 .sd_val <- function(v) {
   if (is.matrix(v)) return(paste0("matrix with rows (", paste(vapply(seq_len(nrow(v)), function(i) .sd_val(v[i, ]), ""), collapse = "), ("), ")"))
   if (is.numeric(v)) { s <- sprintf("%.15g", as.double(v)); if (!is.null(names(v))) s <- paste(names(v), s, sep = " = "); return(paste(s, collapse = ", ")) }
-  if (inherits(v, "formula")) return(paste(trimws(deparse(v)), collapse = " "))
+  if (inherits(v, "formula") || is.language(v)) return(paste(trimws(deparse(v)), collapse = " "))
   if (is.function(v)) return(paste(trimws(deparse(v)), collapse = " "))      # a user function is listed as its code
   paste(as.character(v), collapse = ", ")
 }
@@ -850,7 +850,7 @@ S7::method(plot, SurvXSimDescription) <- function(x, ...)
 # HTML report of a simulated data set: the description of sim_describe() and the summary of the data
 S7::method(report, SurvXSim) <- function(x, file = NULL, ...) {
   .sx_check_args()
-  if (is.null(file)) stop("file must be given, for example file = tempfile(fileext = \".html\")", call. = FALSE)
+  file <- .rp_file(file)
   esc <- function(s) gsub(">", "&gt;", gsub("<", "&lt;", gsub("&", "&amp;", s)))
   d <- .sim_description(x)
   body <- character(0)
@@ -872,5 +872,5 @@ S7::method(report, SurvXSim) <- function(x, file = NULL, ...) {
             body, "<h2>Parameters</h2>", .html_table(d$parameters), "<h2>Summary of the generated data</h2>", paste0("<pre>", esc(paste(data_summary, collapse = "\n")), "</pre>"),
             "<h2>References</h2>", paste0("<p>", esc(d$references), "</p>"), "</body></html>")
   writeLines(html, file, useBytes = TRUE)
-  invisible(file)
+  .rp_done(file)
 }

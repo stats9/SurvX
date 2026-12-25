@@ -13,7 +13,7 @@ from ._errors import InvalidInputError, check
 from ._lib import lib
 from ._reval import Env, evaluate
 from ._rlang import Call, FormulaError, Lit, Num, Str, Sym, call_name, deparse, parse_expression, parse_formula, symbols
-from ._rvalues import (Char, Factor, Matrix, as_factor, describe, droplevels, interaction, length, row_na, take)
+from ._rvalues import (Char, Factor, Matrix, as_factor, column_names, describe, droplevels, interaction, length, row_na, take)
 from .event import Event, Interval
 
 CONTRASTS = ("contr.treatment", "contr.poly")
@@ -23,7 +23,7 @@ CONTRASTS = ("contr.treatment", "contr.poly")
 class Terms:
     """What R's terms object holds: variables (the response first), the factors matrix, term labels, intercept, specials."""
 
-    def __init__(self, lhs, rhs, variables, factors, term_labels, order, intercept, specials, predvars=None):
+    def __init__(self, lhs, rhs, variables, factors, term_labels, order, intercept, specials, predvars=None, offset=()):
         self.lhs, self.rhs = lhs, rhs
         self.variables = list(variables)
         self.var_names = [v.name if isinstance(v, Sym) else deparse(v) for v in self.variables]   # model-frame names (no backticks on a symbol)
@@ -35,10 +35,11 @@ class Terms:
         self.response = 0 if lhs is None else 1
         self.specials = {k: list(v) for k, v in specials.items()}
         self.predvars = {} if predvars is None else dict(predvars)
+        self.offset = list(offset)                              # the variables that are offset() terms: in the frame, in no term
 
     def copy(self):
         return Terms(self.lhs, self.rhs, self.variables, self.factors.copy(), self.term_labels, self.order, self.intercept,
-                     self.specials, self.predvars)
+                     self.specials, self.predvars, self.offset)
 
 
 def _popcount(x):
@@ -56,27 +57,32 @@ def _trim(terms):
 
 def terms_formula(f, specials=(), data_names=None):
     """R's terms.formula for a parsed formula ``~`` call. `data_names` expands `.`."""
+    try:
+        return _terms_formula(f, specials, data_names)
+    except RecursionError:
+        raise FormulaError("the formula is too long (about 1000 terms can be written out): give a data set with the response and the covariates "
+                           "only and write 'response ~ .'") from None
+
+
+def _terms_formula(f, specials, data_names):
     lhs = f.args[0] if len(f.args) == 2 else None
     rhs = f.args[-1]
-    variables = []
+    variables, position = [], {}
     dot_vars = None
     if data_names is not None:
         skip = set(symbols(lhs)) if lhs is not None else set()
         dot_vars = [Sym(n) for n in data_names if n not in skip]
 
     def index_of(node):
-        for i, v in enumerate(variables):
-            if v == node:
-                return i
-        return -1
+        return position.get(node, -1)
 
     def install(node):
         if isinstance(node, (Str, Lit, Num)):
             raise FormulaError(f"invalid term in model formula: {deparse(node)}")
         i = index_of(node)
         if i < 0:
+            i = position[node] = len(variables)
             variables.append(node)
-            i = len(variables) - 1
         return i
 
     def is_dot(node):
@@ -117,8 +123,6 @@ def terms_formula(f, specials=(), data_names=None):
             extract(node.args[0])
         elif plain and name == "%in%":
             raise FormulaError("the operator %in% is not supported in SurvX formulas; write a:b or a/b")
-        elif name == "offset":
-            raise FormulaError(f"offset() is not supported in SurvX formulas: {deparse(node)}")
         else:
             install(node)
 
@@ -139,7 +143,13 @@ def terms_formula(f, specials=(), data_names=None):
         name, args = call_name(node), node.args
         plain = all(n is None for n in node.names)
         if plain and name == "+" and len(args) in (1, 2):
-            return _trim(sum((encode(a) for a in args), []))
+            parts = []                                          # a + b + c + ... is one sum: its terms are collected from the left, once
+            while isinstance(node, Call) and call_name(node) == "+" and len(node.args) == 2 and all(n is None for n in node.names):
+                parts.append(node.args[1])
+                node = node.args[0]
+            if isinstance(node, Call) and call_name(node) == "+" and len(node.args) == 1 and node.names[0] is None:
+                node = node.args[0]
+            return _trim([t for a in [node, *reversed(parts)] for t in encode(a)])
         if plain and name == "-" and len(args) in (1, 2):
             left = encode(args[0]) if len(args) == 2 else []
             state["parity"] = 1 - state["parity"]
@@ -171,23 +181,35 @@ def terms_formula(f, specials=(), data_names=None):
             return right
         return [1 << index_of(node)]
 
-    terms = _trim(encode(rhs))
+    offset = [i for i, v in enumerate(variables) if i >= (lhs is not None) and call_name(v) == "offset"]
+    terms = [t for t in _trim(encode(rhs)) if not any(t >> i & 1 for i in offset)]             # an offset is a variable but never (part of) a term
     if lhs is not None and any(t & 1 for t in terms):
         raise FormulaError(f"the response {deparse(lhs)} also appears on the right-hand side of the formula")
     terms.sort(key=_popcount)
     nv, nt = len(variables), len(terms)
     names = [deparse(v) for v in variables]
     factors = np.zeros((nv, nt), dtype=np.int8)
+    parts = [[i for i in range(t.bit_length()) if t >> i & 1] if t & (t - 1) else [t.bit_length() - 1] for t in terms]    # variables of every term
     for j, t in enumerate(terms):
-        for i in range(nv):
-            if t >> i & 1:
-                reduced = t & ~(1 << i)
-                inside = reduced == 0 or any((reduced & ~terms[k]) == 0 for k in range(j))
-                factors[i, j] = 1 if inside else 2
-    labels = [":".join(names[i] for i in range(nv) if t >> i & 1) for t in terms]
+        for i in parts[j]:
+            reduced = t & ~(1 << i)
+            inside = reduced == 0 or any((reduced & ~terms[k]) == 0 for k in range(j))
+            factors[i, j] = 1 if inside else 2
+    labels = [":".join(names[i] for i in p) for p in parts]
     sp = {s: [i for i, v in enumerate(variables) if call_name(v) == s] for s in specials}
+    if dot_vars:
+        whole = dot_vars[0]
+        for v in dot_vars[1:]:
+            whole = Call("+", [whole, v])
+        rhs = _expand_dots(rhs, whole)
     return Terms(lhs, rhs, variables, factors, labels, [_popcount(t) for t in terms], state["intercept"],
-                 {k: v for k, v in sp.items() if v})
+                 {k: v for k, v in sp.items() if v}, offset=offset)
+
+
+def refuse_offset(tt):
+    """R's .sx_no_offset: a function without offsets stops, since the design matrix would leave the offset out without a word."""
+    if tt.offset:
+        raise FormulaError(f"offset() is not supported in SurvX formulas: {deparse(tt.variables[tt.offset[0]])}")
 
 
 def drop_terms(tt, dropx):
@@ -197,7 +219,7 @@ def drop_terms(tt, dropx):
     if not labels:
         raise InvalidInputError("drop_terms: no term would remain")
     rhs = parse_expression(labels[0])
-    for lab in labels[1:]:
+    for lab in labels[1:] + [deparse(tt.variables[i]) for i in tt.offset]:
         rhs = Call("+", [rhs, parse_expression(lab)])
     if tt.intercept == 0:
         rhs = Call("-", [rhs, Num(1)])
@@ -205,6 +227,46 @@ def drop_terms(tt, dropx):
     new = terms_formula(f, specials=tuple(tt.specials))
     new.predvars = dict(tt.predvars)
     return new
+
+
+def _expand_dots(node, old, nested=False):
+    """`.` replaced by an expression, in parentheses where it stands inside another operator."""
+    if isinstance(node, Sym) and node.name == ".":
+        return Call("(", [old]) if nested and isinstance(old, Call) and call_name(old) in ("+", "-", "*", "/", ":", "^") else old
+    if isinstance(node, Call):
+        name = call_name(node)
+        return Call(node.fn, [_expand_dots(a, old, not (name == "+" and k == 0)) for k, a in enumerate(node.args)], node.names)
+    return node
+
+
+def written_out(node, names):
+    """A parsed formula with the dot written out as the other columns of the data."""
+    if "." not in symbols(node.args[-1]):
+        return node
+    left = symbols(node.args[0]) if len(node.args) == 2 else []
+    rest = [Sym(k) for k in names if k not in left]
+    if not rest:
+        return node
+    every = rest[0]
+    for k in rest[1:]:
+        every = Call("+", [every, k])
+    return Call("~", [*node.args[:-1], _expand_dots(node.args[-1], every)])
+
+
+def update_formula(old, new):
+    """stats::update.formula for formulas as texts: `.` is the old left or right side; the result is written from its terms."""
+    f0, f1 = parse_formula(old), parse_formula(new)
+    lhs0, rhs0 = (f0.args[0] if len(f0.args) == 2 else None), f0.args[-1]
+    lhs = lhs0 if len(f1.args) == 1 or lhs0 is not None and f1.args[0] == Sym(".") else f1.args[0]
+    rhs = _expand_dots(f1.args[-1], rhs0)
+    tt = terms_formula(Call("~", [lhs, rhs] if lhs is not None else [rhs]))
+    out = " + ".join([*tt.term_labels, *(deparse(tt.variables[i]) for i in tt.offset)]) or "1"
+    return (f"{deparse(lhs)} ~ " if lhs is not None else "~") + out + ("" if tt.intercept else " - 1")
+
+
+def formula_text(tt):
+    """The formula of a terms object as text (R: deparse(formula(tt)))."""
+    return (f"{deparse(tt.lhs)} ~ " if tt.lhs is not None else "~") + deparse(tt.rhs)
 
 
 def delete_response(tt):
@@ -215,20 +277,24 @@ def delete_response(tt):
         new.variables, new.var_names, new.var_labels = tt.variables[1:], tt.var_names[1:], tt.var_labels[1:]
         new.factors = tt.factors[1:, :]
         new.specials = {k: [i - 1 for i in v] for k, v in tt.specials.items()}
+        new.offset = [i - 1 for i in tt.offset]
     return new
 
 
 # ---------------------------------------------------------------------------------------------- model frame
 class ModelFrame:
-    def __init__(self, terms, names, columns, nrow, omitted):
+    """The variables on the rows used: ``rows`` are their numbers among the ``nrow_data`` rows of the data, ``omitted`` those with a missing value."""
+
+    def __init__(self, terms, names, columns, nrow, omitted, rows=None, nrow_data=None):
         self.terms, self.names, self.columns, self.nrow, self.omitted = terms, list(names), list(columns), nrow, omitted
+        self.rows, self.nrow_data = np.arange(nrow) if rows is None else rows, nrow if nrow_data is None else nrow_data
 
     def __getitem__(self, name):
         return self.columns[self.names.index(name)]
 
     def subset(self, keep):
         keep = np.asarray(keep, dtype=bool)
-        return ModelFrame(self.terms, self.names, [take(v, keep) for v in self.columns], int(keep.sum()), self.omitted)
+        return ModelFrame(self.terms, self.names, [take(v, keep) for v in self.columns], int(np.count_nonzero(keep)), self.omitted, self.rows[keep], self.nrow_data)
 
 
 def _frame_value(v, name):
@@ -271,7 +337,7 @@ def model_frame(tt, data, specials=False, train=True, na_action="omit", xlev=Non
             remap = np.array([xl.index(lv) for lv in xi.levels] or [0], dtype=np.int32)
             codes = np.where(xi.codes < 0, -1, remap[np.maximum(xi.codes, 0)])
             values[i] = Factor(codes, xl, xi.ordered)
-    omitted = np.empty(0, dtype=int)
+    omitted, total = np.empty(0, dtype=int), n
     if na_action == "omit" and values:
         bad = np.zeros(n, dtype=bool)
         for v in values:
@@ -279,10 +345,10 @@ def model_frame(tt, data, specials=False, train=True, na_action="omit", xlev=Non
         omitted = np.flatnonzero(bad)
         if bad.any():
             values = [take(v, ~bad) for v in values]
-            n = int((~bad).sum())
+            n = int(np.count_nonzero(~bad))
     out = tt.copy()
     out.predvars = dict(env.state) if train else dict(tt.predvars)
-    return ModelFrame(out, tt.var_names, values, n, omitted)
+    return ModelFrame(out, tt.var_names, values, n, omitted, np.delete(np.arange(total), omitted) if len(omitted) else np.arange(total), total)
 
 
 def x_levels(tt, mf):
@@ -405,7 +471,7 @@ def _no_entry(y, what):
                            "or remove 'entry' from Event()")
 
 
-def check_collinear(X, colnames, what="covariates", skip=()):
+def check_collinear(X, colnames, what="covariates", skip=(), strata=None):
     """R's .sx_check_collinear: columns that are constant or a linear combination of the others stop the fit."""
     skip = set(int(s) for s in skip)
     keep = [j for j in range(X.shape[1]) if j not in skip]
@@ -416,7 +482,8 @@ def check_collinear(X, colnames, what="covariates", skip=()):
         return
     n, p = Xk.shape
     out, ndep = np.zeros(p, dtype=np.int32), np.zeros(1, dtype=np.int32)
-    check(lib.sc_collinear(n, p, Xk, 1e-7, out, ndep), "collinearity check")
+    codes = None if strata is None else np.ascontiguousarray(strata, dtype=np.int32)
+    check(lib.sc_collinear_strata(n, p, Xk, codes, 0 if codes is None else int(codes.max()) + 1, 1e-7, out, ndep), "collinearity check")
     if not ndep[0]:
         return
     idx = [int(k) for k in out[: int(ndep[0])]]
@@ -432,18 +499,25 @@ def check_collinear(X, colnames, what="covariates", skip=()):
 
 
 def sx_frame(formula, data, entry_ok=False, what="this function", specials_ok=False, tt_ok=False, interval_ok=False,
-             frailty_ok=False):
+             frailty_ok=False, offset_ok=False, collinear_ok=False):
     """R's .sx_frame. Returns a Frame with time, status, X, colnames, assign (0-based term of each column), terms,
     xlevels, contrasts, mf, entry, time2 (interval-censored right end), strata (0-based codes), strata_levels,
-    strata_vars, cluster, cluster_var, tt_cols (0-based columns of the tt() terms), frailty and frailty_var."""
+    strata_vars, cluster, cluster_var, tt_cols (0-based columns of the tt() terms), frailty,
+    frailty_var, offset (the sum of the offset() terms) and offset_terms (their texts)."""
     f = parse_formula(formula)
     tt0 = terms_formula(f, specials=("strata", "cluster", "tt", "frailty"), data_names=Env(data).names)
+    if not offset_ok:
+        refuse_offset(tt0)
     sp = tt0.specials
     if "frailty" in sp and not frailty_ok:
-        raise FormulaError(f"frailty() (shared gamma frailty) is available in cox() and parsurv(), not in {what}")
+        raise FormulaError(f"frailty() (shared gamma frailty) is available in cox(), fg() and parsurv(), not in {what}")
     has_sp = any(k in sp for k in ("strata", "cluster", "frailty"))
-    if "frailty" in sp and any(k in sp for k in ("strata", "cluster", "tt")):
-        raise FormulaError("frailty() cannot be combined with strata(), cluster() or tt()")
+    if "frailty" in sp and "cluster" in sp:
+        raise FormulaError("frailty() cannot be combined with cluster(): the frailty is itself the cluster term, and no published derivation gives a robust variance "
+                           "around a model that already has one. Use frailty() alone (for fg(), variance = \"bootstrap\" resamples the clusters) or cluster() alone "
+                           "for a robust variance without a frailty.")
+    if "frailty" in sp and "tt" in sp:
+        raise FormulaError("frailty() cannot be combined with tt() (time-varying coefficients)")
     if ("strata" in sp or "cluster" in sp) and not specials_ok:
         raise FormulaError(f"strata() and cluster() are available in cox(), parsurv(), csc() and directcif() (cluster() also in cure()), not in {what}")
     if "tt" in sp and not tt_ok:
@@ -477,7 +551,7 @@ def sx_frame(formula, data, entry_ok=False, what="this function", specials_ok=Fa
                 continue
             for i in ix:
                 tm = [k for k in range(fac.shape[1]) if fac[i, k] > 0]
-                if any((fac[:, k] > 0).sum() > 1 for k in tm):
+                if any(np.count_nonzero(fac[:, k] > 0) > 1 for k in tm):
                     raise FormulaError(f"{nm}() cannot be part of an interaction")
                 dropped += tm
             if nm == "strata":
@@ -509,14 +583,176 @@ def sx_frame(formula, data, entry_ok=False, what="this function", specials_ok=Fa
         if any("tt(" in s and ":" in s for s in lab):
             raise FormulaError("tt() cannot be part of an interaction; write tt(x) on its own")
         tt_cols = np.flatnonzero(np.isin(assign, tt_terms))
-    check_collinear(X, colnames, skip=tt_cols)
+    if not collinear_ok:
+        what = "covariates" if strata is None else "covariates and strata"
+        check_collinear(X, colnames, what, skip=tt_cols, strata=strata)
+        if strata is not None:
+            for j in tt_cols:                              # x g(t) with x constant within the strata
+                check_collinear(X[:, [j]], [colnames[j]], what, strata=strata)
+    offset, offset_terms = _offset_of(tt0, mf)
     yv = y.values
-    return Frame(time=yv[:, 0].astype(np.float64), status=_ew.ew(_ew.ROUND, yv[:, 2 if is_ic else 1]).astype(np.int32), X=X,
-                 colnames=colnames, assign=assign, terms=tt, xlevels=x_levels(tt, mf), contrasts=ctr, mf=mf,
+    return Frame(time=yv[:, 0].astype(np.float64), status=yv[:, 2 if is_ic else 1].astype(np.int32), X=X,
+                 colnames=colnames, assign=assign, terms=tt, xlevels=x_levels(tt, mf), contrasts=ctr, mf=mf, kinds=_kinds(mf),
                  entry=yv[:, 2].astype(np.float64) if not is_ic and yv.shape[1] >= 3 else None,
                  time2=yv[:, 1].astype(np.float64) if is_ic else None,
                  strata=strata, strata_levels=strata_levels, strata_vars=strata_vars, cluster=cluster,
-                 cluster_var=cluster_var, tt_cols=tt_cols, frailty=frailty, frailty_var=frailty_var)
+                 cluster_var=cluster_var, tt_cols=tt_cols, frailty=frailty, frailty_var=frailty_var,
+                 offset=offset, offset_terms=offset_terms)
+
+
+def _offset_values(v, label):
+    """R's .sx_offset_check: one finite number per row, as an array."""
+    if isinstance(v, (bool, int, float, np.bool_, np.integer, np.floating)):
+        v = np.array([float(v)])
+    if isinstance(v, Factor) and v.logical:
+        v = np.where(v.codes < 0, np.nan, v.codes)
+    if isinstance(v, Matrix) and v.values.shape[1] == 1:
+        v = v.values[:, 0]
+    if not isinstance(v, np.ndarray) or v.ndim != 1 or v.dtype.kind not in "biuf":
+        raise FormulaError(f"offset() must be a numeric vector: {label}")
+    v = v.astype(np.float64)
+    if not np.isfinite(v).all():
+        raise FormulaError(f"offset() has missing or non-finite values; remove those rows or correct them: {label}")
+    return v
+
+
+def _added(parts):
+    """The sum of the offsets, formed in the core; None without any."""
+    out = None
+    for v in parts:
+        if v is not None:
+            out = v if out is None else np.atleast_1d(_ew.ew(_ew.ADD, out, v))
+    return out
+
+
+def _offset_of(tt, mf):
+    """R's .sx_offset_of: the sum of the offset() terms on the rows of the model frame, and the text of every term (ADR-011)."""
+    if not tt.offset:
+        return None, None
+    texts = [tt.var_names[i] for i in tt.offset]
+    return _added([_offset_values(mf[t], t) for t in texts]), texts
+
+
+def _recycled(v, n):
+    return v if len(v) == n else np.resize(v, n)
+
+
+def _rows_of(env):
+    return length(env.get(env.names[0])) if env.names else 0
+
+
+def sx_new_offset(frame, newdata):
+    """R's .sx_newoffset: the offset of new data; every variable of it must be there, never a silent 0. None for a fit without offset."""
+    if frame.offset_terms is None:
+        return None
+    if newdata is None:
+        return frame.offset
+    env, parts = Env(newdata, specials=True, train=False), []
+    for v in frame.offset_terms:
+        try:
+            x = evaluate(parse_expression(v), env)
+        except FormulaError as e:
+            raise FormulaError(f"newdata must contain the variables of {v} (the model has an offset): {e}") from None
+        parts.append(_recycled(_offset_values(x, v), _rows_of(env)))
+    return _added(parts)
+
+
+def _one_sided(f, label):
+    try:
+        f = parse_formula(f)
+    except (FormulaError, TypeError, InvalidInputError):
+        f = None
+    if f is None or len(f.args) != 1:
+        raise FormulaError(f"{label} must be a one-sided formula such as ~ o1")
+    return f.args[0]
+
+
+def sx_cause_offsets(cause_offset, data, frame, K):
+    """R's .sx_cause_offsets: {cause: formula} with one expression per cause. Returns (values, formulas), lists of K elements with None for a
+    cause without its own offset, the values on the rows of the model frame; (None, None) without cause_offset."""
+    if cause_offset is None:
+        return None, None
+    if not isinstance(cause_offset, dict) or not cause_offset:
+        raise FormulaError("cause_offset must be a dict with one one-sided formula per cause, for example {1: \"~ o1\", 2: \"~ log(w)\"}")
+    causes = []
+    for k in cause_offset:
+        whole = isinstance(k, (int, np.integer)) and not isinstance(k, bool) or isinstance(k, str) and k.isdecimal() and str(int(k)) == k
+        if not whole:
+            raise FormulaError("the names of cause_offset must be cause numbers (1, 2, ...)")
+        causes.append(int(k))
+    if len(set(causes)) < len(causes):
+        raise FormulaError("cause_offset: a cause is given twice")
+    if any(not 1 <= k <= K for k in causes):
+        raise FormulaError(f"cause_offset: the causes in the data are 1, ..., {K}")
+    values, formulas = [None] * K, [None] * K
+    omitted, n = frame.mf.omitted, len(frame.time) + len(frame.mf.omitted)
+    env = Env(data, specials=True)
+    for k, fm in zip(causes, cause_offset.values()):
+        label = f"cause_offset[{k}]"
+        node = _one_sided(fm, label)
+        text = deparse(node)
+        x = evaluate(node, env)
+        x = np.array([float(x)]) if isinstance(x, (bool, int, float, np.bool_, np.integer, np.floating)) else x
+        if length(x) == 1:
+            x = np.repeat(_offset_values(x, text), n)
+        if length(x) != n:
+            raise FormulaError(f"{label} has {length(x)} values but the data have {n} rows: {text}")
+        x = _offset_values(x, text)
+        values[k - 1], formulas[k - 1] = np.delete(x, omitted), "~" + text
+    return values, formulas
+
+
+def sx_new_cause_offset(formula, cause, newdata):
+    """R's .csc_cause_only for new data: the cause-specific offset of one cause from its formula (None without one)."""
+    if formula is None:
+        return None
+    node, env = _one_sided(formula, "cause_offset"), Env(newdata, specials=True, train=False)
+    text = deparse(node)
+    try:
+        x = evaluate(node, env)
+    except FormulaError as e:
+        raise FormulaError(f"newdata must contain the variables of the offset of cause {cause} ({text}): {e}") from None
+    return _recycled(_offset_values(x, text), _rows_of(env))
+
+
+def _absent(variables, env):
+    """The names used by the variables (texts of expressions) that the data do not have, in the order of their first use."""
+    used = [s for v in variables for s in _all_vars(parse_expression(v))]
+    return [s for s in dict.fromkeys(used) if s not in env.names]
+
+
+def _all_vars(node):
+    """base::all.vars: the names used as variables, not those of functions."""
+    if isinstance(node, Sym):
+        return [node.name]
+    if isinstance(node, Call):
+        return [s for a in node.args for s in _all_vars(a)]
+    return []
+
+
+def _kind(v):
+    """numeric (numbers and logicals) or the class that R names in its message."""
+    if isinstance(v, Factor):
+        return "logical" if v.logical else "ordered" if v.ordered else "factor"
+    if isinstance(v, Char):
+        return "character"
+    return "numeric"
+
+
+def _kinds(mf):
+    return {name: _kind(v) for name, v in zip(mf.names, mf.columns)}
+
+
+def _newdata_types(fitted, mf):
+    """R's .sx_newdata_types: a variable that was numeric at the fit is numeric in newdata, a categorical one categorical."""
+    for name, v in zip(mf.names, mf.columns):
+        if name not in fitted or name.startswith(("cluster(", "offset(", "frailty(", "strata(")):
+            continue
+        was, now = fitted[name], _kind(v)
+        if was == "numeric" and now not in ("numeric", "logical"):
+            raise FormulaError(f"newdata: '{name}' was numeric when the model was fitted and is {now} in newdata")
+        if was in ("factor", "ordered", "character") and now in ("numeric", "logical"):
+            raise FormulaError(f"newdata: '{name}' was categorical when the model was fitted and is {now} in newdata")
 
 
 def sx_new_strata(frame, newdata):
@@ -526,6 +762,9 @@ def sx_new_strata(frame, newdata):
     if newdata is None:
         return frame.strata
     env = Env(newdata, specials=True, train=False)
+    miss = _absent(frame.strata_vars, env)
+    if miss:
+        raise FormulaError(f"newdata does not have the strata variable(s): {', '.join(miss)} (the model has a separate baseline for each stratum)")
     sv = [evaluate(parse_expression(v), env) for v in frame.strata_vars]
     g = (sv[0] if len(sv) == 1 else interaction(sv, sep=", ")).labels()
     pos = {lv: i for i, lv in enumerate(frame.strata_levels)}
@@ -536,15 +775,39 @@ def sx_new_strata(frame, newdata):
     return code
 
 
+def some_rows(newdata):
+    """New data with at least one row, or None."""
+    if newdata is not None and not len(newdata[column_names(newdata)[0]]):
+        raise InvalidInputError("newdata has no rows")
+    return newdata
+
+
 def sx_new_x(frame, newdata):
     """R's .sx_newX: (X, column names) of new data without the intercept; the fitted X for newdata = None."""
     if newdata is None:
         return frame.X, frame.colnames
     tt = delete_response(frame.terms)
-    mf = model_frame(tt, newdata, specials=True, train=False, na_action="pass", xlev=frame.xlevels)
+    env = Env(newdata, specials=True, train=False)
+    own = [deparse(tt.variables[i]) for i in tt.offset]
+    miss = _absent(own, env)
+    if miss:
+        raise FormulaError(f"newdata must contain the variables of {', '.join(own)} (the model has an offset): missing " + ", ".join(f"'{v}'" for v in miss))
+    miss = _absent([deparse(v) for i, v in enumerate(tt.variables) if i not in tt.offset], env)
+    if miss:
+        raise FormulaError("newdata does not have the variable(s) of the model: " + ", ".join(f"'{v}'" for v in miss))
+    try:
+        mf = model_frame(tt, newdata, specials=True, train=False, na_action="pass", xlev=frame.xlevels)
+    except FormulaError as e:
+        if "has new level" in str(e):
+            raise FormulaError(f"newdata: {e} (a level that the model was not fitted to; the levels of the fit are in the 'xlevels' of the model)") from None
+        raise
+    _newdata_types(frame.kinds, mf)
     X, colnames, _, _ = model_matrix(tt, mf, contrasts_arg=frame.contrasts)
     if tt.intercept:
         X, colnames = X[:, 1:], colnames[1:]
+    bad = np.isinf(X).any(axis=0)                  # a missing value gives a missing prediction; an infinite one is refused, as in the data of a fit
+    if bad.any():
+        raise FormulaError("newdata has infinite values in " + ", ".join(f"'{c}'" for c, b in zip(colnames, bad) if b))
     return X, colnames
 
 
@@ -558,7 +821,12 @@ class Groups:
 def sx_groups(formula, data, what="this function", entry_ok=False):
     """R's .sx_groups: one grouping factor from the right-hand side of a formula such as Event(time, status) ~ arm."""
     f = parse_formula(formula)
-    tt = terms_formula(f, data_names=Env(data).names)
+    tt = terms_formula(f, specials=("strata", "cluster", "frailty", "tt"), data_names=Env(data).names)
+    refuse_offset(tt)
+    found = [k for k in ("strata", "cluster", "frailty", "tt") if tt.specials.get(k)]
+    if found:
+        raise FormulaError(f"{what} estimates one curve for each group on the right-hand side of the formula; {found[0]}() belongs to the regression models; "
+                           "write the variable itself")
     mf = model_frame(tt, data, specials=False, train=True)
     y = mf.columns[0] if mf.columns else None
     if isinstance(y, Interval):
@@ -575,8 +843,7 @@ def sx_groups(formula, data, what="this function", entry_ok=False):
     else:
         g = Factor(np.zeros(mf.nrow, dtype=np.int32), ["All patients"])
     g = as_factor(g)
-    if len(set(int(c) for c in g.codes if c >= 0)) < len(g.levels):
-        g = droplevels(g)
+    g = droplevels(g)
     yv = y.values
-    return Groups(yv[:, 0].astype(np.float64), _ew.ew(_ew.ROUND, yv[:, 1]).astype(np.int32), g,
+    return Groups(yv[:, 0].astype(np.float64), yv[:, 1].astype(np.int32), g,        # whole numbers: checked by Event()
                   yv[:, 2].astype(np.float64) if yv.shape[1] >= 3 else None)

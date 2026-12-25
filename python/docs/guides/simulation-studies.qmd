@@ -1,0 +1,106 @@
+---
+title: "12. Evaluating a method by simulation"
+order: 12
+---
+
+## The question
+
+In a randomised trial, does it matter for the estimated treatment effect whether a strong prognostic variable is in
+the model, and whether the model assumes a constant baseline hazard? One data set cannot answer this; a simulation
+study can.
+
+## The plan
+
+A study is planned before it is run, with its aims, data-generating mechanisms, estimands, methods and performance
+measures (Morris, White and Crowther 2019):
+
+* **Aim:** bias, coverage and power of the estimated log hazard ratio of treatment.
+* **Mechanisms:** Weibull event times with shape 1 (constant hazard) or 2; 100 or 400 subjects.
+* **Estimand:** the conditional log hazard ratio, -0.5.
+* **Methods:** Cox with the covariate, Cox without it, exponential model with it.
+* **Measures:** bias, coverage, rejection proportion, each with its Monte Carlo error.
+
+## A small run
+
+```{python}
+import numpy as np
+import pandas as pd
+import survx
+
+pd.set_option("display.width", 110, "display.max_columns", None)
+```
+
+```{python}
+def build(n, shape):
+    return {"n": n, "covariates": {"trt": survx.sim_binary(0.5), "x": survx.sim_normal()},
+            "causes": {"baseline": "weibull", "rate": 0.15, "shape": shape, "formula": "~ trt + x", "coef": [-0.5, 0.8]},
+            "censoring": survx.cens_uniform(2, 8)}
+
+sc = survx.expand_scenarios(n=[100, 400], shape=[1], build=build)
+methods = {"Cox, adjusted for x": {"fit": "cox", "formula": "Event(time, status) ~ trt + x"},
+           "Cox, without x": {"fit": "cox", "formula": "Event(time, status) ~ trt"}}
+print(survx.sim_study(sc, methods, nrep=20, rng=1, truth={"trt": -0.5}))
+```
+
+Twenty replicates are far too few: the Monte Carlo errors are as large as the effects of interest. The number of
+replicates is chosen so that the error of the key measure is small enough (for a coverage of 95% a Monte Carlo
+standard error of 0.7 points needs 1000 replicates).
+
+## The full study
+
+The script `r/vignettes/precompute/method_eval_sim.R` runs 1000 replicates of every combination on 4 processes. With `file=`
+finished replicates are saved and an interrupted run continues from them.
+
+```{python}
+s = pd.read_csv("../precomputed/method_eval_sim.csv")
+s[["scenario", "method", "bias", "bias_mcse", "coverage", "rejection"]].round(3)
+```
+
+```{python}
+#| echo: false
+#| fig-cap: "Coverage of the 95% intervals with their Monte Carlo errors."
+import matplotlib.pyplot as plt
+fig, ax = plt.subplots(figsize=(7.5, 4))
+x = {k: i for i, k in enumerate(s["scenario"].unique())}
+for j, (name, u) in enumerate(s.groupby("method", sort=False)):
+    se = np.sqrt(u["coverage"] * (1 - u["coverage"]) / u["nsim"])
+    ax.errorbar(u["scenario"].map(x) + (j - 1) * 0.18, u["coverage"], yerr=2 * se, fmt="o^s"[j], color=["#0072B2", "#D55E00", "#009E73"][j], capsize=3, label=name)
+ax.axhline(0.95, color="k", ls=":", lw=0.8); ax.set_xticks(list(x.values()), list(x)); ax.set_ylabel("coverage"); ax.set_ylim(0.6, 1)
+ax.legend(frameon=False, loc="lower left");
+```
+
+## What the study shows
+
+* **Leaving out a prognostic variable biases the conditional hazard ratio towards 1, even in a randomised trial**, and
+  lowers power. The hazard ratio is not collapsible: the model without `x` estimates a different quantity.
+* The **exponential model** is as good as Cox when the hazard is constant and badly biased when it is not (coverage
+  64% with 400 subjects): more data do not repair a wrong assumption.
+* The **adjusted Cox model** is unbiased with the planned coverage in every scenario.
+
+*A sentence for a report:* "Over 1000 replicates with 400 subjects, omitting the prognostic covariate biased the
+conditional log hazard ratio by 0.08 to 0.12 towards zero."
+
+## When not to rely on a simulation study
+
+* Its conclusions cover the mechanisms simulated.
+* A comparison is fair only if the estimand is the one each method claims to estimate; the difference seen for the
+  model without `x` is partly a difference of estimands, which is itself the point to report.
+* Report failures (`failures`): a method that only converges on easy data sets looks better than it is.
+
+## Using your own study
+
+1. Write the plan first, with the estimand and the number of replicates justified.
+2. Fix `rng`; use `file=` for long runs.
+3. Report Monte Carlo errors and failures.
+
+## References
+
+Morris TP, White IR, Crowther MJ (2019). Using simulation studies to evaluate statistical methods. *Statistics in
+Medicine* 38:2074-2102.
+
+Gail MH, Wieand S, Piantadosi S (1984). Biased estimates of treatment effect in randomized experiments with
+nonlinear regressions and omitted covariates. *Biometrika* 71:431-444.
+
+```{python}
+survx.show_versions();
+```

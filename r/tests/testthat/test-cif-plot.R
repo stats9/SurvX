@@ -26,6 +26,44 @@ test_that("bootstrap bands are reproducible and contain the estimate", {
   expect_true(all(b1$lower <= b1$cif & b1$cif <= b1$upper))
 })
 
+test_that("the subtitle of cif_plot() states the intervals and the band that are drawn", {
+  skip_if_not_installed("ggplot2")
+  d <- sim_cr(); f <- directcif(Event(time, status) ~ x + z, d); a <- aj(Event(time, status) ~ 1, d, band = "ep", B = 100, seed = 1)
+  said <- function(...) gsub("\n", " ", with_null_device(cif_plot(..., engine = "ggplot2"))$labels$subtitle)
+  expect_match(said(f, level = 0.9), "^Typical covariate values: .*, 90% pointwise intervals$")
+  expect_no_match(said(f, conf.int = FALSE), "intervals")
+  expect_match(said(list(model = f, aj = a)), "95% pointwise intervals; dotted: 95% simultaneous band \\(equal precision\\)$")
+  expect_no_match(said(list(model = f, aj = a), band = FALSE), "dotted")
+})
+
+test_that("the values written at mark.times are computed at these times", {
+  skip_if_not_installed("ggplot2")
+  d <- sim_cr(); f <- directcif(Event(time, status) ~ x + z, d); g <- fg(Event(time, status) ~ x + z, d); a <- aj(Event(time, status) ~ 1, d); at <- c(1.703, 0.61)
+  written <- function(x, ...) {
+    p <- with_null_device(cif_plot(x, mark.times = at, conf.int = FALSE, engine = "ggplot2", ...))
+    own <- Filter(function(l) inherits(l$geom, "GeomText"), p$layers)
+    expect_length(own, 1L)
+    own[[1L]]$data
+  }
+  for (x in list(f, g, a)) {
+    m <- written(x)
+    expect_equal(m$cif, cif_data(x, times = sort(at), conf.int = FALSE)$cif, tolerance = 1e-12)
+    expect_identical(m$text, sprintf("%.3f", m$cif))
+  }
+  m <- written(list(m = f, n = g), reference = TRUE, cause = 1)
+  expect_equal(m$cif[m$model == "Aalen-Johansen"], cif_data(a, times = sort(at), cause = 1)$cif, tolerance = 1e-12)
+  expect_no_error(with_null_device(cif_plot(list(m = f, a = a), mark.times = c(at, 1e6), layout = "overlay")))
+  expect_null(attr(with_null_device(cif_plot(f, mark.times = at)), "marked"))
+})
+
+test_that("the area above a stacked figure of some causes is not called free of events", {
+  d <- sim_cr(); f <- directcif(Event(time, status) ~ x + z, d)
+  expect_identical(SurvX:::.rest_text(1:2, 2L), "no event yet")
+  expect_identical(SurvX:::.rest_text(2L, 2L), "no event of these causes")
+  drawn <- with_null_device(cif_plot(f, layout = "stacked", cause = 1))
+  expect_null(attr(drawn, "rest"))
+})
+
 test_that("plots of every class draw without error", {
   d <- sim_cr(); nd <- data.frame(x = c(0, 1), z = 0); fm <- Event(time, status) ~ x + z
   f1 <- cox(Event(time, dead) ~ x + z, d); f2 <- fg(fm, d); f3 <- csc(fm, d); f4 <- directcif(fm, d)

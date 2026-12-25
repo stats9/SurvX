@@ -59,12 +59,14 @@ methods_used(fit)
 sx_references(fit)
 ```
 
-For the larger analyses (model selection, time-varying, adjusted and separable effects, simulated data) `report()`
-writes what was done and found as one text. It is a draft to be read and edited, not a finished result.
+For the larger analyses (time-varying, adjusted and separable effects, model guide, scan and comparison, assessment of
+predictions, simulated data) `report()` writes one HTML file with the summary, the figures, the tables, the methods in
+words, the settings and the references. It is a draft to be read and edited, not a finished result.
 
-```{r report}
+```{r report, eval = FALSE}
 te <- time_effects(fit, times = c(1, 3, 5), seed = 1)
-report(te, file = tempfile(fileext = ".html"))
+report(te)                                   # a temporary file, opened in the browser
+report(te, file = "time-effects.html")       # kept
 ```
 
 ## Why this package?
@@ -72,6 +74,8 @@ report(te, file = tempfile(fileext = ".html"))
 * **One computational core.** The numerical work is done by one C++ library, used by every function.
 * **Comparisons are recorded.** Results are compared with established R packages and with Monte Carlo studies with a
   known truth; the validation scripts are in the source repository, directory `validation/`.
+* **The same numbers in Python.** The Python package `survx` calls the same core with the same names of functions and
+  arguments.
 * **Data with known truth.** `sim_surv()` draws data for which the true risks are known, so that a method can be
   judged before it is trusted (documents 11 and 12).
 
@@ -95,7 +99,10 @@ effect.
 | Data with known truth | 11 |
 | Evaluating a method by simulation | 12 |
 | Which model, and what does each variable add? | 13 |
-| How was the package validated? | 14 |
+| When an effect changes over time | 14 |
+| Monitoring a trial and changing it on the way | 15 |
+| Coming from survival, cmprsk or riskRegression | 16 |
+| How was the package validated? | 17 |
 
 ## References
 

@@ -2,7 +2,7 @@
 //   fg_expand  - the weighted counting-process data of the Fine-Gray model with delayed entry
 //                (Geskus 2011): subjects with a competing event stay in the risk set with weights
 //                G(t) H(t) / {G(T-) H(T-)} from the censoring (G) and truncation (H) distributions;
-//   time_fix   - merging of times that differ only by rounding error (as survival's timefix);
+//   time_fix   - merging of times that differ only by rounding error (purpose of survival's timefix);
 //   sandwich   - the robust variance V (sum_c U_c U_c') V, with scores summed within clusters.
 #ifndef SURVCORE_EXPAND_HPP
 #define SURVCORE_EXPAND_HPP
@@ -10,7 +10,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
+#include <cstdint>
 #include <vector>
+#include "sandwich.hpp"
+#include "sorting.hpp"
 
 namespace survcore {
 
@@ -89,6 +93,18 @@ inline FGRows fg_expand(std::size_t n, const double* time, const int* status, co
   return out;
 }
 
+// The weights of the members of a group on a common binary grid of about 4e-16 of their sum, the resolution of the sum itself: every sum and
+// difference of them is then exact, so that an empty risk set has weight zero and "everyone at risk fails" gives a factor of zero whatever the
+// weights are (with a rounding residue in its place the later weights of the group would be arbitrary). Whole numbers are unchanged.
+inline std::vector<double> grid_weights(std::vector<double> w) {
+  double s = 0.0;
+  for (double x : w) s += x;
+  if (!(s > 0.0) || !std::isfinite(s)) return w;
+  const double u = std::ldexp(1.0, std::ilogb(s) - 50);
+  for (double& x : w) if (x > 0.0) x = std::fmax(u, std::nearbyint(x / u) * u);
+  return w;
+}
+
 // Weighted counts of sorted keys: lt(a) = sum of the weights of the keys < a, le(a) those <= a (prefix sums; with unit
 // weights the results are exact integers, so the unweighted case reproduces fg_expand bit for bit).
 struct WCum {
@@ -116,8 +132,11 @@ struct WCum {
 //           entry < t as the risk set of the score, as in the R2 prototype); the weight changes at every event time of the
 //           cause, so the extra rows of subject j are one row (prev, t] for each event time t of the cause after X_j.
 //           Weights and groups are an extension of the source.
+// Without delayed entry (entry null) the weights are always those of Fine & Gray (1999), G(t-)/G(X_j-), which is the form "geskus"
+// with H = 1: the kind only matters with entry, as in sc_fg_fit and sc_fg_psh_test (the two forms differ when times are tied).
 inline FGRows fg_expand_ext(std::size_t n, const double* time, const int* status, const double* entry, int cause, const double* v,
                             const int* grp, std::size_t ng, int kind) {
+  if (!entry) kind = 1;
   auto vw = [&](std::size_t i) { return v ? v[i] : 1.0; };
   std::vector<double> ent(n);
   for (std::size_t i = 0; i < n; ++i) ent[i] = entry ? entry[i] : 0.0;
@@ -139,11 +158,14 @@ inline FGRows fg_expand_ext(std::size_t n, const double* time, const int* status
     const std::vector<std::size_t>& mem = members[g];
     if (mem.empty()) continue;
     std::vector<double> ke, kt, wv, kc, wc, kl, wl, kv, wvv;      // entries, times, weights and the censoring / entry / event subsets
-    for (std::size_t i : mem) {
-      ke.push_back(ent[i]); kt.push_back(time[i]); wv.push_back(vw(i));
-      if (status[i] == 0) { kc.push_back(time[i]); wc.push_back(vw(i)); }
-      if (ent[i] > 0) { kl.push_back(ent[i]); wl.push_back(vw(i)); }
-      if (status[i] != 0) { kv.push_back(time[i]); wvv.push_back(vw(i)); }
+    for (std::size_t i : mem) wv.push_back(vw(i));
+    wv = grid_weights(wv);
+    for (std::size_t c = 0; c < mem.size(); ++c) {
+      const std::size_t i = mem[c];
+      ke.push_back(ent[i]); kt.push_back(time[i]);
+      if (status[i] == 0) { kc.push_back(time[i]); wc.push_back(wv[c]); }
+      if (ent[i] > 0) { kl.push_back(ent[i]); wl.push_back(wv[c]); }
+      if (status[i] != 0) { kv.push_back(time[i]); wvv.push_back(wv[c]); }
     }
     const WCum Wse(ke, wv), Wst(kt, wv), Wct(kc, wc), Wlt(kl, wl), Wev(kv, wvv);
     if (kind == 1) {
@@ -169,14 +191,16 @@ inline FGRows fg_expand_ext(std::size_t n, const double* time, const int* status
       std::vector<double> jumps = ct;
       jumps.insert(jumps.end(), lt.begin(), lt.end());
       std::sort(jumps.begin(), jumps.end()); jumps.erase(std::unique(jumps.begin(), jumps.end()), jumps.end());
+      // no weight after the last observation of the group, where its distributions are unknown (as "zhang", whose b(t) is 0 there)
+      const double end = std::min(tmax, *std::max_element(kt.begin(), kt.end()));
       for (std::size_t i : mem) {
-        if (status[i] == 0 || status[i] == cause || !(time[i] < tmax)) continue;
+        if (status[i] == 0 || status[i] == cause || !(time[i] < end)) continue;
         const double Ti = time[i];
         std::vector<double> cuts(1, Ti);
-        for (std::size_t j = count_le(jumps, Ti); j < jumps.size() && jumps[j] < tmax; ++j) cuts.push_back(jumps[j]);
+        for (std::size_t j = count_le(jumps, Ti); j < jumps.size() && jumps[j] < end; ++j) cuts.push_back(jumps[j]);
         const double den = G_left(Ti) * H_left(Ti);
         for (std::size_t c = 0; c < cuts.size(); ++c) {
-          const double b = c + 1 < cuts.size() ? cuts[c + 1] : tmax;
+          const double b = c + 1 < cuts.size() ? cuts[c + 1] : end;
           const double w = den > 0 ? G_right(cuts[c]) * H_after(cuts[c]) / den : 0.0;
           push(extra, static_cast<int>(i), cuts[c], b, 0, w * vw(i));
         }
@@ -222,39 +246,44 @@ inline FGRows fg_expand_ext(std::size_t n, const double* time, const int* status
   return out;
 }
 
-// R's mean(): long-double sum, then one correction pass
-// Mean by a long double sum and one correction pass, the definition of R's mean() (src/main/summary.c), so that the values agree.
-inline double r_mean(const std::vector<double>& x) {
-  long double s = 0;
-  for (double v : x) s += v;
-  s /= static_cast<long double>(x.size());
-  long double t = 0;
-  for (double v : x) t += v - s;
-  return static_cast<double>(s + t / static_cast<long double>(x.size()));
-}
-
 // v: all time values (non-finite ones are left alone); returns true when some values were merged
-// The rule for tied times is that of survival::aeqSurv (R package survival, timefix option): neighbouring distinct times are tied when
-// their difference, or the difference divided by the mean absolute time, is at most tol. Independent implementation.
+// Purpose as survival::aeqSurv (R package survival, vignette "Roundoff error and tied times"): times that are equal but for rounding error
+// become one time. Extension (ADR-039): aeqSurv ties neighbours whose difference is at most tol, or at most tol times the MEAN time, so that
+// distinct times are tied when all times are small or one is very large. Here the difference is compared with the size of the times
+// themselves, |a - b| <= tol max(|a|, |b|), against the first value of the tied run (a run cannot grow into a chain): the rule does not
+// depend on the unit of time or on the other times. An exact zero has no relative neighbourhood: a value is tied with it when it is at most
+// tol^(3/2) (1.8e-12 for the default) times the median distinct time, the size of the rounding error of differences of dates and ages.
 inline bool time_fix(std::size_t n, double* v, double tol) {
   std::vector<double> u;
+  u.reserve(n);
   for (std::size_t i = 0; i < n; ++i) if (std::isfinite(v[i])) u.push_back(v[i]);
-  std::sort(u.begin(), u.end()); u.erase(std::unique(u.begin(), u.end()), u.end());
+  sort_values(u);
+  // Nothing is merged when no neighbours that differ are within the tolerance of each other and no value is 0: seen in one pass without branches
   if (u.size() < 2) return false;
-  std::vector<double> au(u.size());
-  for (std::size_t k = 0; k < u.size(); ++k) au[k] = std::fabs(u[k]);
-  const double ma = r_mean(au);
-  std::vector<double> cuts(1, u[0]);
-  bool any = false;
+  int close = u[0] <= 0.0;
+  for (std::size_t k = 1; k < u.size(); ++k) close |= static_cast<int>(u[k] > u[k - 1]) & static_cast<int>(u[k] - u[k - 1] <= tol * u[k]);
+  if (!close) return false;
+  if (u[0] <= 0.0) u.erase(std::unique(u.begin(), u.end()), u.end());
+  if (u.size() < 2) return false;
+  const double zero = tol * std::sqrt(tol) * std::fabs(u[u.size() / 2]);
+  std::vector<double> moved, to;                      // the values that are replaced, ascending, and the first value of their tied run
+  double first = u[0];
   for (std::size_t k = 0; k + 1 < u.size(); ++k) {
-    const double du = u[k + 1] - u[k];
-    const bool tied = du <= tol || du / ma <= tol;
-    any = any || tied;
-    if (!tied) cuts.push_back(u[k + 1]);
+    if (u[k + 1] == u[k]) continue;
+    const double du = u[k + 1] - first, size = std::max(std::fabs(first), std::fabs(u[k + 1]));
+    if (du <= tol * size || (first == 0 && du <= zero)) { moved.push_back(u[k + 1]); to.push_back(first); }
+    else first = u[k + 1];
   }
-  if (!any) return false;
-  for (std::size_t i = 0; i < n; ++i)
-    if (std::isfinite(v[i])) v[i] = cuts[count_le(cuts, v[i]) - 1];
+  if (moved.empty()) return false;
+  // few values are moved: a table of their hash codes spares the others the search
+  const auto code = [](double x) { const double z = x + 0.0; std::uint64_t b; std::memcpy(&b, &z, sizeof b); return static_cast<std::size_t>((b * 0x9E3779B97F4A7C15u) >> 50); };
+  std::vector<char> seen(std::size_t(1) << 14, 0);
+  for (double x : moved) seen[code(x)] = 1;
+  for (std::size_t i = 0; i < n; ++i) {
+    if (!seen[code(v[i])] || !std::isfinite(v[i])) continue;
+    const std::size_t k = count_lt(moved, v[i]);
+    if (k < moved.size() && moved[k] == v[i]) v[i] = to[k];
+  }
   return true;
 }
 
@@ -269,11 +298,7 @@ inline void sandwich(std::size_t n, std::size_t p, const double* U, const int* c
     for (std::size_t j = 0; j < p; ++j) S[c * p + j] += U[i * p + j];
   }
   std::vector<double> M(p * p, 0.0), VM(p * p, 0.0);
-  for (std::size_t j = 0; j < p; ++j)
-    for (std::size_t k = 0; k < p; ++k) {
-      double s = 0; for (std::size_t c = 0; c < m; ++c) s += S[c * p + j] * S[c * p + k];
-      M[j * p + k] = s;
-    }
+  sum_outer(m, p, S.data(), M.data());
   for (std::size_t i = 0; i < p; ++i)
     for (std::size_t k = 0; k < p; ++k) {
       double s = 0; for (std::size_t j = 0; j < p; ++j) s += V[i * p + j] * M[j * p + k];

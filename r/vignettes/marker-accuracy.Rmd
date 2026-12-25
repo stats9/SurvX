@@ -51,12 +51,16 @@ printed cut-off was chosen and evaluated on the same patients, so it is optimist
 
 ## Is one marker better than another?
 
+Both markers were measured in the same patients. Given together, the comparison uses their correlation (DeLong, DeLong and
+Clarke-Pearson 1988; Blanche et al. 2013):
+
 ```{r compare}
-albumin <- roc_curve(-d$albumin, time = d$years, status = d$death, times = c(2, 5))
-roc_compare(bili, albumin)
+both <- roc_curve(list(bilirubin = d$bili, albumin = -d$albumin), time = d$years, status = d$death, times = c(2, 5))
+both
 ```
 
-At two years the areas are equal; at five years bilirubin is higher by about 0.10 (p = 0.01).
+At two years the areas are equal; at five years bilirubin is higher by 0.10 (95% CI 0.03 to 0.17, p = 0.004). `roc_compare()` compares two
+results from **different** samples.
 
 *A sentence for a report:* "Serum bilirubin separated patients who died within five years from the others with an
 area under the time-dependent ROC curve of 0.88 (95% CI 0.83 to 0.92), higher than that of albumin (0.78)."
@@ -121,11 +125,14 @@ knitr::kable(s, row.names = FALSE, digits = 4, caption = "Error of the estimated
 1. Fix the horizon from the clinical question.
 2. Look at censoring: if it depends on the marker or other variables, give `censoring = ~ ...`.
 3. Report the area with its interval, and sensitivity and specificity at a cut-off fixed in advance.
-4. Compare markers on the same subjects with `roc_compare()`.
+4. Compare markers on the same subjects by giving all of them to one call of `roc_curve()`.
 
 ## References
 
 Blanche P, Dartigues JF, Jacqmin-Gadda H (2013). *Statistics in Medicine* 32:5381-5397.
+
+DeLong ER, DeLong DM, Clarke-Pearson DL (1988). Comparing the areas under two or more correlated receiver operating
+characteristic curves: a nonparametric approach. *Biometrics* 44:837-845.
 
 Hand DJ, Till RJ (2001). A simple generalisation of the area under the ROC curve for multiple class classification
 problems. *Machine Learning* 45:171-186.

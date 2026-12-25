@@ -91,7 +91,7 @@ overall; a dfbeta row comparable to the standard error marks a subject that alon
     \code{as.data.frame(fit, what = "frailty")}.}
   \item{\code{residuals() is not defined for the result of km()} (and other estimators)}{residuals belong to
     regression models.}
-  \item{\code{'arg' should be one of ...}}{the type is not available for this model (for example
+  \item{\code{type must be one of ...}}{the type is not available for this model (for example
     Schoenfeld residuals of a parametric model).}
 }
 }

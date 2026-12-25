@@ -61,15 +61,20 @@ inline void tb_steps(std::size_t J, const double* lo, const double* hi, const do
   }
 }
 
+// A value of a curve within this distance of p counts as p: a product of factors 1 - d / Y that equals 1/2 is stored as 1/2 or a last digit
+// above it, and the time read off would then be the next one. The tolerance of survival::quantile.survfit, the square root of the machine
+// precision.
+inline constexpr double kEqualProb = 1.4901161193847656e-08;
+
 // first time at which a curve on (time, surv) drops to p, linear interpolation; NaN if never
 inline double tb_quantile(std::size_t m, const double* time, const double* surv, double p) {
   std::vector<double> t, s;
   for (std::size_t j = 0; j < m; ++j) if (std::isfinite(surv[j])) { t.push_back(time[j]); s.push_back(surv[j]); }
   for (std::size_t i = 0; i < s.size(); ++i) {
-    if (!(s[i] <= p)) continue;
+    if (!(s[i] <= p + kEqualProb)) continue;
     if (i == 0) return t[0];
     if (s[i - 1] == s[i]) return t[i];
-    return t[i - 1] + (s[i - 1] - p) / (s[i - 1] - s[i]) * (t[i] - t[i - 1]);
+    return t[i - 1] + std::fmin(1.0, (s[i - 1] - p) / (s[i - 1] - s[i])) * (t[i] - t[i - 1]);
   }
   return kNaN;
 }

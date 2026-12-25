@@ -21,7 +21,8 @@ term_value(
 \item{fit}{a model fitted by \code{\link{cox}}, \code{\link{fg}}, \code{\link{csc}}, \code{\link{parsurv}},
 \code{\link{directcif}} or with \code{frailty()}; or a named list of such models, which gives one block of rows for each. The model
 must have been fitted with \code{data = }, and the data must still exist where \code{term_value()} is called: the formula is
-changed through the call of the model.
+changed through the call of the model. They are looked for there and then where the formula of the model was written; data that
+were changed after the fit are refused.
 Models that are refused, each with a message naming the class and what to use instead: penalised models
 (\code{\link{fg_path}}: the penalty chooses the terms), cure models (two formulas; refit with the terms changed and compare with
 \code{\link{compare_models}}), landmark models (\code{landmark()} and its super models: fitted to stacked data of several landmark
@@ -38,14 +39,15 @@ appears only in this form.}
 \item{add}{\code{NULL} (default) adds nothing. Otherwise the terms to try, as text: \code{"z"}, \code{"x:z"}, \code{"strata(g)"},
 \code{"frailty(g)"}, \code{"cluster(g)"}, \code{"ns(x, 3)"}. Delayed entry and case weights are given by the name of a column of the
 data: \code{add = list("z", entry = "t0", weights = "w")}. With \code{drop = NULL} and \code{add} given, only the additions
-are tried; with both given, each drop and each addition is its own row.}
+are tried; with both given, each drop and each addition is its own row. An element adds terms only; several terms in one
+element (\code{"z + x:z"}) are tried together.}
 
 \item{measures}{\code{"auto"} (Brier score, integrated Brier score when there are two or more times, AUC and calibration) or
 any of \code{"brier"}, \code{"ibs"}, \code{"auc"}, \code{"calibration"}, \code{"d"}, as in \code{\link{compare_models}}.
 Only the Brier score, the integrated Brier score and the AUC have a paired difference.}
 
 \item{times}{the time horizons, in the time unit of the data, at which the prediction block is computed (positive numbers).
-\code{NULL} (default): the quartiles of the event times of the model.}
+\code{NULL} (default): the quartiles of the event times of the model (of the first one of a list, for all).}
 
 \item{folds}{number of folds of the cross-validation of the prediction block (default 5; whole clusters are kept together for
 clustered and frailty data). \code{0} gives the apparent values only: the model is judged on the data it was fitted to, which
@@ -53,7 +55,8 @@ always favours the larger model. One fold is refused.}
 
 \item{B}{number of bootstrap samples (subjects, or whole clusters) for an interval of the difference of the AIC of the model terms and for
 the interval and p-value of the difference of every coefficient (default 0: none; it is the only inference offered for the
-difference of a coefficient). Every sample refits the model and every change.}
+difference of a coefficient), otherwise at least 20. Every sample refits the model and every change; a cluster drawn twice
+is two clusters.}
 
 \item{by}{the measure that names the reference of the paired differences, as in \code{\link{compare_models}} (\code{"brier"},
 \code{"auc"} or \code{"ibs"}); by default the first of them that is computed.}
@@ -81,7 +84,7 @@ An S7 object of class \code{SurvXTermValue}. \code{print(x)} gives one summary t
   \code{level}, \code{n}. \code{plot(x, measure = )} and \code{autoplot(x, measure = )} draw the difference (base - new) of \code{"brier"},
   \code{"auc"}, \code{"ibs"}, \code{"aic"} or \code{"bic"} for every model term, with the arguments \code{interval}, \code{reference},
   \code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption} (default text, a string, or \code{NULL} to remove), \code{col}
-  and \code{lwd}.
+  and \code{lwd}; with several models the name of the model stands before each change.
 }
 \description{
 For each term of a fitted model, \code{term_value()} refits the model with the term removed (or with a term added) and reports four
@@ -130,7 +133,9 @@ is base - new; the p-value is that of the paired difference from the influence f
 the changes of the same measure and time. It exists for the Brier score, the AUC and the integrated Brier score; no test of a difference of
 calibration, D or R2_D is published, so that column is empty. A feature of the data design is not judged by prediction (the table says so),
 and a model that cannot be scored (delayed entry, for example) leaves the table empty with a note. A frailty model is scored for a new cluster
-(the marginal prediction), with folds of whole clusters.
+(the marginal prediction), with folds of whole clusters. A Cox, cause-specific Cox or Fine-Gray model without its last covariate has
+the likelihood of that model at \eqn{\beta = 0}{beta = 0} and is scored as the Kaplan-Meier or Aalen-Johansen estimate, the same risk for
+every subject.
 
 \strong{Table 3, coefficients (block \code{"inference"}).} Every coefficient of either model: estimate, standard error and Wald p-value of
 the model as fitted and of the model with the change, the difference of the estimates (base - new), and the difference divided by the
@@ -207,6 +212,11 @@ fact that the terms were chosen by looking at the data: a term kept because it s
   \item{"the weights of the model have n values for m rows of data"}{the weights do not match the data frame (rows with missing
     values were dropped in the fit): refit with complete data.}
   \item{"add: tt() needs the function tt = of cox()"}{a time-dependent term can be added only to a model fitted with \code{tt =}.}
+  \item{"the call of the model gives another model now ..."}{the data frame was changed after the fit, so that the first model of
+    every comparison would not be \code{fit}: fit the model again.}
+  \item{"add: '...' removes ...", "... is part of the outcome", "... is not a column of the data"}{an element of \code{add} is a term, or
+    several joined by \code{+}, made of columns of the data other than the outcome.}
+  \item{"prediction: ..."}{a warning of \code{compare_models()}, for example times after the last observed time.}
   \item{"change: one of ..."}{\code{print(x, change = )} was given a name that is not one of the changes.}
   \item{"... cannot be used: ..."}{the object is not a regression model with a formula (a penalised model, a forest, a cure model).}
 }

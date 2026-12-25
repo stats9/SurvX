@@ -1,6 +1,8 @@
 \name{cindex}
 \alias{cindex}
 \alias{print.SurvXConcordance}
+\alias{summary.SurvXConcordance}
+\alias{as.data.frame.SurvXConcordance}
 \title{Concordance index}
 \usage{
 cindex(
@@ -19,13 +21,18 @@ cindex(
 )
 
 \method{print}{SurvXConcordance}(x, digits = 4L, ...)
+
+\method{summary}{SurvXConcordance}(object, ...)
+
+\method{as.data.frame}{SurvXConcordance}(x, ...)
 }
 \arguments{
 \item{object}{a fitted model of the package, or a numeric risk score (higher = earlier event),
 one per subject of \code{time} and \code{status}.}
 
 \item{time, status}{follow-up time and status (0 = censored, 1..K = cause) when \code{object} is a
-score; for a fitted model the data it was fitted to (or \code{newdata}).}
+score: finite times from 0 and whole numbers, without missing values. Not given with a fitted model, which is evaluated on the
+outcome of its own data or of \code{newdata}.}
 
 \item{newdata}{for a fitted model (a numeric score takes none): data on which to compute C (default: the data of the fit;
 must contain the outcome variables).}
@@ -43,13 +50,15 @@ recommend a \code{tau} where follow-up is still adequate).}
 
 \item{times}{(a numeric score takes none) for a model without a linear predictor for the cause (Fine-Gray, cause-specific,
 direct, parametric and cure models), the risk score is the predicted risk at this one time;
-default: the median follow-up time. A Cox model uses its linear predictor.}
+default: the median follow-up time, or the time of the fit for \code{\link{cifreg_binom}} and \code{\link{pseudo_glm}} at one
+time. A Cox model uses its linear predictor.}
 
 \item{level}{confidence level.}
 
 \item{weights}{case weights, one per subject (a vector, or a column of \code{newdata}): the pair weight is multiplied by the weights of both subjects, as in the data set in which each subject is repeated \code{weights[i]} times; the censoring distribution is estimated with the weights.}
 
-\item{cluster}{clusters of dependent subjects (a vector, or a column of \code{newdata}): the standard error then sums the jackknife influences within clusters.}
+\item{cluster}{clusters of dependent subjects (a vector, or a column of \code{newdata}): the standard error then sums the jackknife influences within clusters.
+Rows of \code{newdata} with a missing value in a variable of the model are left out, with their weights and clusters.}
 
 \item{tied_censoring}{subject censored at the time \eqn{T_i} of a case: \code{"control"} (default) compares it with the
 case (it was event-free at \eqn{T_i}; with \code{method = "uno"} the pair weight is \eqn{1/\hat G(T_i-)^2}), as
@@ -123,6 +132,9 @@ proportional; Uno's version removes that dependence up to \code{tau}.
   \item{\code{cindex() needs a regression model ...}}{a curve or table was passed instead of a model.}
   \item{\code{give newdata (the data of the fit could not be found)}}{the data used for the fit no longer exists under its
     name; pass it as \code{newdata}.}
+  \item{\code{the score is missing or infinite for ... subjects}}{no subject is left out silently: remove them first.
+    For a model, a covariate far outside the data or a separated effect can give an infinite score.}
+  \item{\code{time and status belong to a numeric score}}{with a fitted model give \code{newdata} instead.}
   \item{\code{times must be one time}}{the score of a model without a linear predictor is its risk at one time.}
   \item{\code{concordance} is \code{NA} with 0 pairs}{no pair is comparable: no event of the cause, or \code{tau} lies
     before the first event.}
@@ -133,8 +145,8 @@ A value below 0.5 usually means that the score is oriented the wrong way: a high
 \section{Works with}{
 
 Fitted models of the package (\code{\link{cox}}, \code{\link{fg}}, \code{\link{csc}}, \code{\link{directcif}},
-\code{\link{parsurv}}, \code{\link{cure}}) or any numeric score. The result has \code{print()} and
-\code{\link{sx_references}}; it is not a model and has no \code{plot()} or \code{predict()}. \code{\link{assess}} with
+\code{\link{parsurv}}, \code{\link{cure}}) or any numeric score. The result has \code{print()}, \code{summary()},
+\code{as.data.frame()} (one row), \code{nobs()} and \code{\link{sx_references}}; it is not a model and has no \code{plot()} or \code{predict()}. \code{\link{assess}} with
 \code{measures = "cindex"} reports the same index next to the other measures; for risks at a time use \code{\link{auc_t}}.
 }
 

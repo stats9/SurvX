@@ -10,14 +10,23 @@
 [![License: GPL (>= 3)](https://img.shields.io/badge/license-GPL%20(%3E%3D%203)-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 <!-- badges: end -->
 
-**Survival analysis, competing risks, prediction and trial design in one R package, with every result traced to the
-literature and checked against the established reference packages.**
+**Survival analysis, competing risks, prediction and trial design in R (`SurvX`) and in Python (`survx`), with every
+result traced to the literature and checked against the established reference packages.**
 
 SurvX answers the questions that time-to-event data raise (does a treatment change survival, how likely is each
 kind of event for this patient, how good is the prediction, how large must the trial be) with one formula
-interface, one style of output and one numerical engine. The engine is a C++17 core without external libraries;
-the R layer is built on [S7](https://rconsortium.github.io/S7/) classes and supports the usual generics
-(`print`, `summary`, `coef`, `vcov`, `confint`, `predict`, `plot`, `AIC`, `update`, ...).
+interface, one style of output and one numerical engine. The engine is a C++17 core without external libraries, and both languages call it:
+the 105 functions have the same names, arguments, defaults and printed output, and give the same numbers. In R the results are
+[S7](https://rconsortium.github.io/S7/) objects with the usual generics (`print`, `summary`, `coef`, `vcov`, `confint`, `predict`, `plot`, `AIC`, `update`, ...);
+in Python these are methods (`fit.summary()`, `fit.predict()`, `fit.plot()`, ...).
+
+| | R | Python |
+| --- | --- | --- |
+| Package | `SurvX` | `survx` |
+| Install | [from GitHub](#r) (CRAN: planned) | [from GitHub](#python) (PyPI: planned) |
+| Introduction | `vignette("overview", "SurvX")` | `survx.guide("overview")` |
+| Guides | [18 vignettes](#vignettes-and-notebooks) | [19 Jupyter notebooks](#vignettes-and-notebooks) |
+| Help | `?fg`; table from questions to functions: `?SurvX` | `help(survx.fg)`; table from questions to functions: `help(survx)` |
 
 ## What is in it
 
@@ -34,12 +43,12 @@ the R layer is built on [S7](https://rconsortium.github.io/S7/) classes and supp
 
 ## Why SurvX
 
-- **Right answers.** Each estimator was compared with the reference implementation of the same method on the data sets that ship
-  with those packages (36 real data sets, 22 comparisons, [below](#accuracy-and-speed-against-the-reference-packages)). Differences
-  are at the level of the arithmetic (1e-13 for closed-form estimators), or are explained.
-- **Fast.** The same fit is 2 to 100 times faster than the reference for most competing-risks, parametric, frailty and
-  prediction tasks, and several hundred thousand times faster than `cmprsk::crr` for Fine-Gray regression at n = 100,000. A few tasks are not faster; the
-  [table](#accuracy-and-speed-against-the-reference-packages) lists them.
+- **Right answers.** Each estimator was compared with the reference implementation of the same method: 22 tasks on the 36 real data sets that ship with the R
+  packages, and 29 comparisons with the [Python packages](#python-accuracy-and-speed). Differences are at the level of the arithmetic (1e-13 for closed-form
+  estimators) or of the convergence of the optimiser, or they are explained.
+- **The same in R and Python.** 630 numbers of two complete analyses were computed in both languages; the largest relative difference is 4e-11.
+- **Fast.** For most competing-risks, parametric, frailty and prediction tasks the same fit takes a small part of the time of the reference; a Fine-Gray model with a
+  robust variance for 100,000 subjects takes 0.06 seconds. A few tasks are not faster; the [tables](#comparison-with-other-packages) show them.
 - **Cited.** Every estimator, variance and test has a published source, named in the output and in `sx_references()`. Anything
   beyond the literature is marked as such ([Methods original to SurvX](#methods-original-to-survx)).
 - **Stable.** Invalid input stops with a message that names the argument; collinear covariates are refused, not silently
@@ -52,13 +61,13 @@ the R layer is built on [S7](https://rconsortium.github.io/S7/) classes and supp
 
 ## Contents
 
-- [Installation](#installation)
-- [Quick start](#quick-start)
+- [Installation](#installation): [R](#r), [Python](#python)
+- [Quick start](#quick-start): [R](#quick-start-in-r), [Python](#quick-start-in-python)
 - [All functions](#all-functions)
-- [Figures](#figures)
-- [Accuracy and speed against the reference packages](#accuracy-and-speed-against-the-reference-packages)
+- [Comparison with other packages](#comparison-with-other-packages): [what each package offers](#what-each-package-offers), [R](#r-accuracy-and-speed), [Python](#python-accuracy-and-speed)
 - [What is only in SurvX](#what-is-only-in-survx)
-- [Vignettes](#vignettes)
+- [Vignettes and notebooks](#vignettes-and-notebooks)
+- [Figures](#figures)
 - [The direct models](#the-direct-models)
 - [Interpreting the output](#interpreting-the-output)
 - [Cumulative incidence plots](#cumulative-incidence-plots)
@@ -66,13 +75,15 @@ the R layer is built on [S7](https://rconsortium.github.io/S7/) classes and supp
 - [Objects and methods](#objects-and-methods)
 - [Methods and references by function](#methods-and-references-by-function)
 - [Methods original to SurvX](#methods-original-to-survx)
-- [Python](#python)
+- [R and Python side by side](#r-and-python-side-by-side)
 - [Limits](#limits)
 - [Citation](#citation) and [License](#license)
 
 ---
 
 ## Installation
+
+### R
 
 ```r
 # development version from GitHub (needs a C++17 compiler: Rtools on Windows, Xcode command line tools on macOS)
@@ -87,10 +98,27 @@ The only required R package is S7 (>= 1.0.1). survival, cmprsk, riskRegression, 
 supply data for the examples and are the references of the tests. ggplot2 is needed only for `engine = "ggplot2"` and `autoplot()`.
 From a source archive: `R CMD INSTALL SurvX_<version>.tar.gz`.
 
+### Python
+
+Python 3.12 or later. Until the first release on PyPI the package is built from this repository, which needs a C++17 compiler (Visual Studio Build Tools
+on Windows, `xcode-select --install` on macOS, `g++` on Linux); CMake and Ninja are fetched by pip.
+
+```sh
+pip install "git+https://github.com/stats9/SurvX.git#subdirectory=python"
+
+# with data frames, figures and the scikit-learn interface
+pip install "survx[pandas,plot,sklearn] @ git+https://github.com/stats9/SurvX.git#subdirectory=python"
+```
+
+Only NumPy is required. Data may be a dict of columns, a pandas or a polars data frame; figures need matplotlib. Check the installation with
+`python -c "import survx; survx.show_versions()"`, and start with `survx.guide()`.
+
 ## Quick start
 
 The examples use the `mgus2` data of the survival package: 1,384 patients with monoclonal gammopathy, followed for progression to a plasma cell
 malignancy (cause 1) or death without progression (cause 2).
+
+### Quick start in R
 
 ```r
 library(SurvX)
@@ -102,15 +130,37 @@ d <- na.omit(data.frame(time = m$time, status = m$status, sex = m$sex,
 d <- d[d$time > 0, ]
 
 aj(Event(time, status) ~ sex, d)                                # Aalen-Johansen and Gray's test
-fit <- directcif(Event(time, status) ~ sex + age + hgb + mspike, d,
-                 baseline = "gompertz", link = "PH")             # direct model, all causes
+fit <- csc(Event(time, status) ~ sex + age + hgb + mspike, d)  # a Cox model for the rate of every cause
 fit                                                             # report for clinical readers
-predict(fit, newdata = data.frame(sex = "F", age = 0, hgb = 0, mspike = 1),
-        times = c(60, 120, Inf), cause = 1, se = TRUE)          # Inf = long-run risk (plateau)
-cif_plot(fit, newdata = data.frame(sex = c("F", "M"), age = 0, hgb = 0, mspike = 1),
-         labels = c("female", "male"))
-compare_models(Event(time, status) ~ sex + age + hgb + mspike, d, times = c(50, 100))
+patients <- data.frame(sex = c("F", "M"), age = 0, hgb = 0, mspike = 1)
+predict(fit, patients, times = c(60, 120), cause = 1)           # absolute risks of progression
+cif_plot(fit, newdata = patients, labels = c("female", "male"))
+compare_models(Event(time, status) ~ sex + age + hgb + mspike, d, times = c(50, 100), seed = 1)
 ```
+
+### Quick start in Python
+
+```python
+import pandas as pd
+import survx
+
+m = pd.read_csv("https://raw.githubusercontent.com/stats9/SurvX/main/python/docs/data/mgus2.csv")
+progressed = m["pstat"] == 1
+m["time"] = m["ptime"].where(progressed, m["futime"])                    # months
+m["status"] = progressed.where(progressed, 2 * m["death"]).astype(int)   # 0 censored, 1 progression, 2 death
+m["age"], m["hgb"] = m["age"] - 70, m["hgb"] - 13
+d = m.loc[m["time"] > 0, ["time", "status", "sex", "age", "hgb", "mspike"]].dropna()
+
+print(survx.aj("Event(time, status) ~ sex", d))                 # Aalen-Johansen and Gray's test
+fit = survx.csc("Event(time, status) ~ sex + age + hgb + mspike", d)   # a Cox model for the rate of every cause
+print(fit)                                                      # report for clinical readers
+patients = pd.DataFrame({"sex": ["F", "M"], "age": 0, "hgb": 0, "mspike": 1})
+print(fit.predict(patients, times=[60, 120], cause=1))          # absolute risks of progression
+survx.cif_plot(fit, newdata=patients, labels=["female", "male"]).save("risks.pdf")
+print(survx.compare_models("Event(time, status) ~ sex + age + hgb + mspike", d, times=[50, 100], rng=1))
+```
+
+### The response and the covariates
 
 `Event(time, status)` is the response. `status` is 0 for a censored observation and 1, ..., K for the cause of failure; with K = 1 this is
 ordinary survival data. **Covariates** work as in `lm()` and `survival::coxph()`: factor and character columns become indicator
@@ -120,7 +170,8 @@ covariates so that the baseline is the incidence of a typical patient.
 
 ## All functions
 
-Every function has a help page with the sections *when to use it*, *arguments*, *how to read the result*, *how to check the assumptions*,
+The functions have the same names in R and Python (`survx.km()`, `survx.fg()`, ...); what is a method in Python is listed under
+[R and Python side by side](#r-and-python-side-by-side). Every function has a help page with the sections *when to use it*, *arguments*, *how to read the result*, *how to check the assumptions*,
 *examples* and *references*. `?SurvX` has a table from research questions to functions.
 
 ### Outcomes and data
@@ -192,7 +243,7 @@ Every function has a help page with the sections *when to use it*, *arguments*, 
 
 | Function | Purpose |
 | --- | --- |
-| `adjusted_risk()` | adjusted risks and contrasts: standardisation, IPW, AIPTW, bootstrap |
+| `adjusted_risk()` | adjusted risks and contrasts: standardisation, IPW, AIPTW, bootstrap; for all subjects, the treated, the controls, or by overlap and matching weights |
 | `separable_effects()` | separable direct and indirect effects with competing events |
 | `causal_forest()`, `average_effect()` | effects of a treatment that differ between subjects |
 
@@ -242,87 +293,190 @@ and every layer and text (title, subtitle, axis labels, caption) can be switched
 
 <p align="center"><img src="man/figures/compare.png" width="75%" alt="Cross-validated Brier score of seven models at two time horizons"/></p>
 
-## Accuracy and speed against the reference packages
+## Comparison with other packages
 
-The comparison (replication script and results to accompany the journal article) runs 22 tasks, each against the reference implementation of the same
-method, on **36 real data sets that ship with the reference packages** (survival, pec, timereg, riskRegression, flexsurv, randomForestSRC,
-icenReg, interval, casebase, mstate, rstpm2 and others) and on resamples of them up to n = 100,000. Both sides get the same data, the same
-settings and only the fitting call is timed (minimum of 5 timings for calls under 30 seconds). Machine: AMD64 (AuthenticAMD, Family 25), 16 cores; R 4.6.2; reference packages: SurvX 1.0.0, survival 3.8.13, cmprsk 2.2.12, flexsurv 2.4.0, flexsurvcure 1.3.3, riskRegression 2026.3.11, frailtyEM 1.0.2, icenReg 2.0.16, randomForestSRC 3.10.0, prodlim 2026.3.11.
+### What each package offers
 
-### Accuracy
+A tick is a call that was run on a small data set; an empty cell means that no public function for the task was found in the named version. The packages have
+other strengths that are not tasks of this table, and the last rows name what SurvX does not do.
 
-The largest relative difference over the data sets. For closed-form estimators it is at the level of the arithmetic; for fitted models it is the
-convergence tolerance of the optimiser.
+**R packages.** The column riskRegression includes prodlim; the Fine-Gray model of survival is `finegray()` followed by `coxph()`, that of mstate `crprep()`.
 
-<p align="center"><img src="man/figures/accuracy.svg" width="90%" alt="Largest relative difference to the reference package for 22 tasks"/></p>
+<!-- table: features R -->
+| Task | **SurvX** | survival | cmprsk | riskRegression | mets | mstate | flexsurv | dcurves |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| Cumulative incidence (Aalen-Johansen) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |
+| &nbsp;&nbsp;with delayed entry | ✓ | ✓ |  | ✓ | ✓ | ✓ |  |  |
+| Gray's test | ✓ |  | ✓ |  |  |  |  |  |
+| Incidence from cause-specific Cox models | ✓ | ✓ |  | ✓ |  | ✓ |  |  |
+| Fine-Gray regression | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |  |
+| &nbsp;&nbsp;with delayed entry | ✓ | ✓ |  |  | ✓ | ✓ |  |  |
+| &nbsp;&nbsp;with strata and clusters | ✓ | ✓ |  |  | ✓ |  |  |  |
+| Direct parametric model of the incidence | ✓ |  |  |  |  |  |  |  |
+| Parametric survival regression | ✓ | ✓ |  |  |  |  | ✓ |  |
+| Interval-censored times | ✓ | ✓ |  |  |  |  | ✓ |  |
+| Standardised (adjusted) absolute risks | ✓ |  |  | ✓ | ✓ |  |  |  |
+| Brier score and AUC with competing risks | ✓ |  |  | ✓ |  |  |  |  |
+| Calibration curve with competing risks | ✓ |  |  | ✓ |  |  |  |  |
+| Decision curve with competing risks | ✓ |  |  |  |  |  |  | ✓ |
+| Cross-validated comparison with paired tests | ✓ |  |  | ✓ |  |  |  |  |
+| Guidance on the choice of a model | ✓ |  |  |  |  |  |  |  |
+| Simulation that returns the true incidences | ✓ |  |  |  |  |  |  |  |
+| Time-dependent covariates in the Cox model | ✓ | ✓ |  |  |  |  |  |  |
+| Penalised spline terms in the Cox model |  | ✓ |  |  |  |  |  |  |
+| Multi-state models beyond competing risks |  | ✓ |  |  |  | ✓ | ✓ |  |
 
-| Task | Reference | Real data sets | Largest relative difference | Verdict |
-| --- | --- | --- | --- | --- |
-| Fine-Gray: coefficients and variance | `cmprsk::crr` | 9 | 1.4e-07 | 9 agree |
-| Aalen-Johansen cumulative incidence | `cmprsk::cuminc` | 9 | 1.2e-15 | 9 agree |
-| Gray test statistic | `cmprsk::cuminc` | 9 | 2.1e-15 | 9 agree |
-| Gompertz PH: log-likelihood | `flexsurv::flexsurvreg` | 20 | 2.1e-07 | 20 agree |
-| Royston-Parmar (3 df): log-likelihood | `flexsurv::flexsurvspline` | 20 | 4.5e-06 | 20 agree |
-| Mixture cure (Weibull): log-likelihood | `flexsurvcure::flexsurvcure` | 18 | 3.8e-02 | 14 agree, 3 SurvX higher likelihood, 1 reference failed |
-| Cox, gamma frailty: coefficients | `frailtyEM::emfrail` | 4 | 3.8e-05 | 4 agree |
-| Turnbull NPMLE: log-likelihood | `icenReg::ic_np` | 3 | 7.9e-15 | 3 agree |
-| Random survival forest: out-of-bag error | `randomForestSRC::rfsrc` | 16 | 2.5e-01 | 16 reported |
-| Cause-specific Cox: predicted incidence | `riskRegression::CSC` | 9 | 8.2e-09 | 9 reported |
-| Brier score and time-dependent AUC | `riskRegression::Score` | 28 | 2.1e-14 | 28 agree |
-| Harrell concordance | `survival::concordance` | 20 | 2.1e-16 | 20 agree |
-| Cox, cluster-robust variance | `survival::coxph` | 4 | 2.9e-10 | 4 agree |
-| Cox: coefficients, variance, log-likelihood | `survival::coxph` | 24 | 9.0e-09 | 24 agree |
-| Log-rank statistic | `survival::survdiff` | 24 | 7.3e-14 | 24 agree |
-| Kaplan-Meier: survival | `survival::survfit` | 24 | 1.1e-15 | 24 agree |
-| RMST and its SE | `survival::survfit` | 20 | 9.0e-16 | 20 agree |
-| Nelson-Aalen cumulative hazard | `survival::survfit (ctype = 1)` | 20 | 0.0e+00 | 20 agree |
-| Cox: predicted survival | `survival::survfit.coxph` | 20 | 9.7e-09 | 20 agree |
-| Interval-censored Weibull AFT: log-likelihood | `survival::survreg` | 3 | 1.6e-15 | 3 agree |
-| Log-normal AFT: log-likelihood | `survival::survreg` | 20 | 4.4e-15 | 20 agree |
-| Weibull AFT: log-likelihood, coefficients | `survival::survreg` | 24 | 2.0e-09 | 24 agree |
+Versions: SurvX 1.0.1, survival 3.8.13, cmprsk 2.2.12, riskRegression 2026.3.11, mets 1.3.12, mstate 0.3.3, flexsurv 2.4.0, dcurves 0.5.1.
+<!-- end of table -->
 
-Where there is a difference it has a reason: for the mixture cure model SurvX reaches a *higher* log-likelihood than `flexsurvcure` on three
-data sets (by 8, 29 and 43 log-likelihood units: the optimiser of `flexsurvcure` stops early; restarted from its own estimates with Nelder-Mead it climbs
-to the SurvX value), and `flexsurvcure` fails on one data set (singular Hessian). `flexsurv::flexsurvreg` cannot start a Gompertz fit on times counted in days, so
-the Gompertz comparison uses time divided by its median on both sides.
+**Python packages.** General packages for survival data and for competing risks. Special packages have single tasks as well: dcurves (decision curves), zepid, causallib,
+econml and pytmle (causal effects, pytmle also with competing risks), gsdesign (group-sequential designs).
 
-### Speed
+<!-- table: features Python -->
+| Task | **survx** | lifelines | scikit-survival | statsmodels | surpyval | comprisk | pycmprsk |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| Kaplan-Meier estimate and log-rank test | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |
+| Cox regression | ✓ | ✓ | ✓ | ✓ | ✓ |  |  |
+| &nbsp;&nbsp;with a shared frailty | ✓ |  |  |  | ✓ |  |  |
+| Parametric survival regression | ✓ | ✓ |  |  | ✓ |  |  |
+| Interval-censored times | ✓ | ✓ |  |  | ✓ |  |  |
+| Mixture cure model with covariates | ✓ |  |  |  | ✓ |  |  |
+| Cumulative incidence (Aalen-Johansen) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Gray's test | ✓ |  |  |  | ✓ | ✓ | ✓ |
+| Cause-specific Cox models | ✓ |  |  |  | ✓ | ✓ |  |
+| Fine-Gray regression | ✓ |  |  |  | ✓ | ✓ | ✓ |
+| &nbsp;&nbsp;with delayed entry | ✓ |  |  |  | ✓ |  |  |
+| &nbsp;&nbsp;with a lasso penalty | ✓ |  |  |  | ✓ | ✓ |  |
+| Direct parametric model of the incidence | ✓ |  |  |  |  |  |  |
+| Adjusted (standardised) absolute risks with competing risks | ✓ |  |  |  |  |  |  |
+| Brier score and AUC with competing risks | ✓ |  |  |  | ✓ | ✓ |  |
+| Calibration with competing risks | ✓ |  |  |  |  | ✓ |  |
+| Decision curve with competing risks | ✓ |  |  |  |  |  |  |
+| Random forest for competing risks | ✓ |  |  |  | ✓ | ✓ |  |
+| Causal survival forest | ✓ |  |  |  |  |  |  |
+| Group-sequential design | ✓ |  |  |  | ✓ |  |  |
+| Adaptive two-stage design with its analysis | ✓ |  |  |  |  |  |  |
+| Guidance on the choice of a model | ✓ |  |  |  |  |  |  |
+| Simulation that returns the true incidences | ✓ |  |  |  |  |  |  |
+| Multi-state models beyond competing risks |  |  |  |  | ✓ |  |  |
+| Recurrent events |  |  |  |  | ✓ |  |  |
 
-Ratio of the time of the reference to the time of SurvX (above 1: SurvX is faster), over the real data sets.
+Versions: survx 0.1.0, lifelines 0.30.3, scikit-survival 0.28.0, statsmodels 0.15.0, surpyval 0.34, comprisk 0.13.1, pycmprsk 1.0.0.
+<!-- end of table -->
+
+### R: accuracy and speed
+
+22 tasks, each against the reference implementation of the same method, on **36 real data sets that ship with the reference packages** and on resamples of them up
+to n = 10,000. Both sides get the same data and settings, and only the fitting call is timed (minimum of repeated runs; Windows, AMD processor with 16 threads, R 4.6.2). A
+fit agrees when the relative difference is below 1e-8 (closed form) or 1e-4 (iterative). *Times faster* is the time of the reference divided by that of SurvX: below 1 the
+reference is faster. The scripts and results of this run (December 2026) accompany the journal article.
+
+<!-- table: accuracy R -->
+| Task | Reference | Data sets that agree | Largest relative difference | Times faster, median | Range | At the largest n |
+| --- | --- | :-: | :-: | :-: | :-: | :-: |
+| Aalen-Johansen cumulative incidence | `cmprsk::cuminc` | 9 of 9 | 1e-15 | 1.3 | 0.98 to 2.8 | 5.9 (n = 10,000) |
+| Fine-Gray: coefficients and variance | `cmprsk::crr` | 9 of 9 | 1e-07 | 17 | 3.4 to 88 | 6,863 (n = 10,000) |
+| Gray test statistic | `cmprsk::cuminc` | 9 of 9 | 2e-15 | 16 | 14 to 30 | 16 (n = 10,000) |
+| Gompertz PH: log-likelihood | `flexsurv::flexsurvreg` | 20 of 20 | 2e-07 | 10 | 5 to 18 | 32 (n = 10,000) |
+| Royston-Parmar (3 df): log-likelihood | `flexsurv::flexsurvspline` | 20 of 20 | 4e-06 | 37 | 30 to 61 | 55 (n = 10,000) |
+| Mixture cure (Weibull): log-likelihood | `flexsurvcure::flexsurvcure` | 13 of 18 | 4e-05 | 24 | 1.8 to 97 | 60 (n = 10,000) |
+| Cox, gamma frailty: coefficients | `frailtyEM::emfrail` | 4 of 4 | 4e-05 | 104 | 80 to 224 | 1,162 (n = 10,000) |
+| Turnbull NPMLE: log-likelihood | `icenReg::ic_np` | 3 of 3 | 4e-15 | 0.52 | 0.51 to 0.6 | 1.1 (n = 10,000) |
+| Random survival forest: out-of-bag error | `randomForestSRC::rfsrc` | reported, not judged | 2e-01 | 3.3 | 1.6 to 10 | 7.3 (n = 3,000) |
+| Brier score and time-dependent AUC | `riskRegression::Score` | 28 of 28 | 2e-14 | 56 | 16 to 82 | 16 (n = 10,000) |
+| Cause-specific Cox: predicted incidence | `riskRegression::CSC` | reported, not judged | 8e-09 | 7 | 6.3 to 8 | 5.8 (n = 10,000) |
+| Cox, cluster-robust variance | `survival::coxph` | 4 of 4 | 3e-10 | 1.2 | 1.1 to 1.7 | 3.5 (n = 10,000) |
+| Cox: coefficients, variance, log-likelihood | `survival::coxph` | 24 of 24 | 9e-09 | 1.4 | 1 to 3.1 | 2.3 (n = 10,000) |
+| Cox: predicted survival | `survival::survfit.coxph` | 20 of 20 | 1e-08 | 3.1 | 1.5 to 7.8 | 15 (n = 10,000) |
+| Harrell concordance | `survival::concordance` | 20 of 20 | 2e-16 | 4.3 | 3.3 to 8.5 | 6.8 (n = 10,000) |
+| Interval-censored Weibull AFT: log-likelihood | `survival::survreg` | 3 of 3 | 2e-15 | 0.76 | 0.74 to 1.3 | 1.9 (n = 10,000) |
+| Kaplan-Meier: survival | `survival::survfit` | 24 of 24 | 1e-15 | 1 | 0.82 to 2.2 | 3.2 (n = 10,000) |
+| Log-normal AFT: log-likelihood | `survival::survreg` | 20 of 20 | 4e-15 | 1.1 | 0.57 to 2.1 | 1.7 (n = 10,000) |
+| Log-rank statistic | `survival::survdiff` | 24 of 24 | 7e-14 | 14 | 9.7 to 22 | 19 (n = 10,000) |
+| Nelson-Aalen cumulative hazard | `survival::survfit (ctype = 1)` | 20 of 20 | 0 | 1.1 | 0.45 to 4.9 | 5.3 (n = 10,000) |
+| Restricted mean survival time and SE | `survival::survfit` | 20 of 20 | 9e-16 | 11 | 5 to 28 | 29 (n = 10,000) |
+| Weibull AFT: log-likelihood, coefficients | `survival::survreg` | 24 of 24 | 2e-09 | 1.4 | 0.71 to 2.6 | 2.2 (n = 10,000) |
+<!-- end of table -->
 
 <p align="center"><img src="man/figures/speed_ratio.svg" width="90%" alt="Speed ratio of SurvX against the reference package for 22 tasks"/></p>
 
-| Task | Reference | Median | Range (real data) | At the largest n | SurvX seconds at largest n |
-| --- | --- | --- | --- | --- | --- |
-| Fine-Gray: coefficients and variance | `cmprsk::crr` | 13 | 2.9 to 86.3 | 7.4e+05 (n = 100,000) | 0.08 |
-| Aalen-Johansen cumulative incidence | `cmprsk::cuminc` | 1.1 | 0.74 to 2.06 | 3.81 (n = 100,000) | 0.0867 |
-| Gray test statistic | `cmprsk::cuminc` | 14 | 12 to 22.5 | 9 (n = 100,000) | 0.0233 |
-| Gompertz PH: log-likelihood | `flexsurv::flexsurvreg` | 8 | 3.6 to 14.9 | 14.3 (n = 100,000) | 0.44 |
-| Royston-Parmar (3 df): log-likelihood | `flexsurv::flexsurvspline` | 30 | 26 to 57.6 | 48.4 (n = 100,000) | 0.56 |
-| Mixture cure (Weibull): log-likelihood | `flexsurvcure::flexsurvcure` | 51 | 3.1 to 136 | 86.1 (n = 100,000) | 0.98 |
-| Cox, gamma frailty: coefficients | `frailtyEM::emfrail` | 87 | 65 to 161 | 1.03e+03 (n = 10,000) | 0.14 |
-| Turnbull NPMLE: log-likelihood | `icenReg::ic_np` | 0.4 | 0.37 to 0.435 | 1.27 (n = 100,000) | 0.22 |
-| Random survival forest: out-of-bag error | `randomForestSRC::rfsrc` | 2.7 | 1.7 to 8.19 | 8.35 (n = 1,000) | 0.34 |
-| Cause-specific Cox: predicted incidence | `riskRegression::CSC` | 6.4 | 6.1 to 6.96 | 4.3 (n = 100,000) | 0.165 |
-| Brier score and time-dependent AUC | `riskRegression::Score` | 48 | 10 to 69.2 | 3.18 (n = 100,000) | 0.044 |
-| Harrell concordance | `survival::concordance` | 4.2 | 3.1 to 4.85 | 4.2 (n = 100,000) | 0.0333 |
-| Cox, cluster-robust variance | `survival::coxph` | 1 | 0.99 to 1.45 | 2 (n = 100,000) | 0.1 |
-| Cox: coefficients, variance, log-likelihood | `survival::coxph` | 1.2 | 0.87 to 2.39 | 1.9 (n = 100,000) | 0.195 |
-| Log-rank statistic | `survival::survdiff` | 9.7 | 7.3 to 16.7 | 5.65 (n = 100,000) | 0.046 |
-| Kaplan-Meier: survival | `survival::survfit` | 0.8 | 0.64 to 1.24 | 1.48 (n = 100,000) | 0.115 |
-| RMST and its SE | `survival::survfit` | 9.4 | 4.4 to 24.5 | 18.3 (n = 100,000) | 0.0191 |
-| Nelson-Aalen cumulative hazard | `survival::survfit (ctype = 1)` | 0.98 | 0.4 to 3.06 | 3 (n = 100,000) | 0.1 |
-| Cox: predicted survival | `survival::survfit.coxph` | 3.2 | 1.4 to 6.9 | 16.2 (n = 100,000) | 0.23 |
-| Interval-censored Weibull AFT: log-likelihood | `survival::survreg` | 0.68 | 0.64 to 1.17 | 1.71 (n = 100,000) | 0.31 |
-| Log-normal AFT: log-likelihood | `survival::survreg` | 0.74 | 0.49 to 1 | 1.02 (n = 100,000) | 0.58 |
-| Weibull AFT: log-likelihood, coefficients | `survival::survreg` | 1.1 | 0.57 to 1.92 | 1.53 (n = 100,000) | 0.45 |
+<p align="center"><img src="man/figures/accuracy.svg" width="90%" alt="Largest relative difference to the reference package for 22 tasks"/></p>
+
+For the mixture cure model SurvX reaches a *higher* log-likelihood than `flexsurvcure` on four data sets (by 2, 8, 29 and 43 units: its optimiser stops early; restarted
+from its own estimates with another optimiser it climbs to the value of SurvX), and `flexsurvcure` fails on one (singular Hessian). These four are the point 4e-2 in the figure; on the data sets that agree it is 4e-5. Random survival forests draw different trees,
+so their out-of-bag errors are reported and not judged.
+
+**The Fine-Gray model against every separate implementation in R:**
+
+<!-- table: Fine-Gray -->
+| Seconds for one fit, three covariates | n = 300 | n = 1,000 | n = 3,000 | n = 10,000 | n = 30,000 | n = 100,000 |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: |
+| `SurvX::fg` | 0.0016 | 0.0019 | 0.0031 | 0.0072 | 0.018 | 0.063 |
+| `cmprsk::crr` | 0.013 | 0.23 | 4.6 | 155 | not run | not run |
+| `mets::cifregFG` | 0.011 | 0.016 | 0.032 | 0.09 | 0.25 | 1.1 |
+| `survival::finegray + coxph` | 0.012 | 0.1 | 1.2 | not run | not run | not run |
+| `fastcmprsk::fastCrr (no variance)` | 0.003 | 0.0058 | 0.014 | 0.045 | 0.12 | 0.4 |
+<!-- end of table -->
 
 <p align="center"><img src="man/figures/scaling.svg" width="90%" alt="Time against the sample size for six tasks, SurvX and the reference package"/></p>
 
-**Where SurvX is not faster.** On small data sets (a few hundred subjects) Kaplan-Meier, interval-censored Weibull, log-normal regression and the Turnbull estimator take 1 to 2 ms, about 0.3 ms longer than `survival` and `icenReg`. The difference does not grow with n: it is the cost of the R layer (building the model frame and the result object, and recording the settings of every fit, which `methods_used()`, `update()` and `report()` read). At n = 100,000 SurvX is as fast (log-normal) or faster (Kaplan-Meier 1.5 times, interval Weibull 1.7 times, Turnbull 1.3 times, 0.22 s against 0.28 s).
+**Where SurvX is not faster.** For a few hundred subjects Kaplan-Meier, Nelson-Aalen and the parametric models of `survival` take about as long, one to two milliseconds,
+and the interval-censored Weibull model and the Turnbull estimator longer: the result object with its record of settings costs a fraction of a millisecond per fit, whatever n. `icenReg` is faster up to a few thousand subjects.
 
-Random survival forests are compared on the out-of-bag error, which is reported but not judged: the two implementations draw different random trees. The
-Brier score, AUC and incidence predictions of `riskRegression` and `survival::survfit` agree with SurvX to 1e-8 or better.
+### Python: accuracy and speed
+
+The Python functions against the published packages with the same method. The difference is the largest absolute one over all sizes and quantities (estimates, standard errors, statistics);
+the times are for the largest data set of the comparison.
+
+<!-- table: accuracy Python -->
+| Function | Package | Largest difference | n | survx (ms) | Package (ms) | Times faster |
+| --- | --- | :-: | :-: | :-: | :-: | :-: |
+| `km()` | lifelines | 7e-14 | 50,000 | 9.0 | 29.1 | 3.2 |
+| `km()` | scikit-survival | 0 | 50,000 | 8.8 | 56.5 | 6.4 |
+| `km()` | statsmodels | 4e-14 | 50,000 | 8.5 | 1.7 | 0.2 |
+| `rmst()` | lifelines | 3e-13 | 50,000 | 1.4 | 28.7 | 20 |
+| `logrank_test()` | lifelines | 3e-14 | 50,000 | 5.0 | 105.3 | 21 |
+| `logrank_test()` | scikit-survival | 9e-13 | 50,000 | 5.4 | 983.8 | 182 |
+| `logrank_test(strata=)` | statsmodels | 3e-13 | 50,000 | 5.5 | 15.8 | 2.9 |
+| `gray_test()` | pycmprsk | 9e-15 | 50,000 | 10.3 | 44.4 | 4.3 |
+| `cox()` | lifelines | 2e-08 | 50,000 | 24.0 | 2,106.3 | 88 |
+| `cox()` | scikit-survival | 9e-15 | 50,000 | 24.4 | 1,923.8 | 79 |
+| `cox()` | statsmodels | 9e-09 | 50,000 | 24.2 | 10,427.1 | 431 |
+| `cox()`, delayed entry | lifelines | 1e-08 | 5,000 | 3.4 | 1,508.6 | 444 |
+| `csc()` | comprisk | 2e-10 | 50,000 | 30.6 | 79.2 | 2.6 |
+| `fg()` | comprisk | 7e-10 | 50,000 | 47.1 | 200.8 | 4.3 |
+| `fg()` | pycmprsk | 9e-11 | 5,000 | 4.5 | 12,022.9 | 2,672 |
+| `aj()` | scikit-survival | 6e-17 | 50,000 | 39.2 | 161.5 | 4.1 |
+| `parsurv()`, Weibull | lifelines | 5e-06 | 50,000 | 39.0 | 217.7 | 5.6 |
+| `parsurv()`, log-normal | lifelines | 1e-05 | 50,000 | 40.1 | 1,007.8 | 25 |
+| `turnbull()` | lifelines | 3e-06 | 1,000 | 0.5 | 12.1 | 24 |
+| `pseudo_glm()` | survml | 1e-06 | 2,000 | 9.7 | 2,741.3 | 283 |
+| `cindex()` | scikit-survival | 0 | 5,000 | 0.6 | 108.0 | 180 |
+| `cindex()`, causes | comprisk | 0 | 50,000 | 8.6 | 9.9 | 1.2 |
+| `brier_score()` | comprisk | 2e-15 | 50,000 | 16.5 | 29.6 | 1.8 |
+| `auc_t()` | comprisk | 1e-13 | 50,000 | 19.5 | 30.3 | 1.6 |
+| `calibration()` | comprisk | 3e-15 | 50,000 | 3.2 | 111.9 | 35 |
+| `decision_curve()` | dcurves | 1e-14 | 5,000 | 0.9 | 1,784.7 | 1,983 |
+| `roc_curve()` | scikit-survival | 8e-14 | 50,000 | 20.8 | 261.3 | 13 |
+| `roc_curve()`, binary | scikit-learn | 8e-15 | 50,000 | 5.8 | 7.5 | 1.3 |
+| `gs_design()` | gsdesign | 1e-16 | 30 | 4.6 | 9.3 | 2 |
+<!-- end of table -->
+
+Where the numbers differ, the reason was shown by a separate calculation:
+
+<!-- table: differences Python -->
+| Function | Package | Largest difference | Reason |
+| --- | --- | :-: | --- |
+| `aj()` | lifelines | 2e-02 | lifelines moves tied times by random amounts |
+| `aj(variance = "aalen")` | comprisk | 9e-04 | comprisk uses the variance for data without ties also with ties |
+| `cox(robust = True)` | lifelines | 3e-04 | the robust variance of lifelines ignores tied times; equal without ties |
+| `fixed_time_test()` | lifelines | 5e-04 | lifelines tests log(-log S), SurvX the difference of S |
+| `brier_score()` | scikit-survival | 3e-03 | censoring weights at the event time instead of just before it; equal when the events are moved 1e-6 earlier |
+| `auc_t()` | scikit-survival | 4e-04 | as for the Brier score |
+| `cindex()`, causes | pycrr | 4e-03 | pycrr counts every subject with the same time as a later one |
+| `brier_score()`, causes | pycrr | 1e-01 | pycrr leaves out the subjects with a competing event |
+| `gray_test()` | pycrr | 1e-01 | another statistic than that of Gray (1988) |
+<!-- end of table -->
 
 ## What is only in SurvX
 
@@ -338,27 +492,34 @@ To our knowledge, and from the packages compared here (please tell us if we miss
   one event type, competing risks and clustered data.
 - **A single package for design, analysis and simulation**: the simulator returns the true curves, so every method in the package can be evaluated against known truth.
 
-## Vignettes
+## Vignettes and notebooks
 
-Fifteen vignettes, each starting from a question, with interpretation, limitations and references:
+Each starts from a question and has the interpretation, the limitations and the references. In R they are vignettes, `vignette("group-effect", "SurvX")`; in Python the same documents, with
+code and results of Python, are Jupyter notebooks that are part of the package: `survx.guide()` lists them, `survx.guide("group-effect")` opens one, and
+`survx.guide("group-effect", folder="survx-guides")` copies it with its data, to be run and changed. They can also be read
+[here on GitHub](../python/src/survx/guides).
 
-| Vignette | Question |
-| --- | --- |
-| `vignette("overview", "SurvX")` | 0. What does SurvX do, and why? |
-| `vignette("group-effect", "SurvX")` | 1. Does a group or treatment change survival? |
-| `vignette("absolute-risk", "SurvX")` | 2. Absolute risk when events compete |
-| `vignette("directcif", "SurvX")` | 3. A parametric model of the incidence of every cause |
-| `vignette("adjusted-effect", "SurvX")` | 4. The adjusted effect of a treatment |
-| `vignette("prediction", "SurvX")` | 5. How good is the prediction for a new patient? |
-| `vignette("marker-accuracy", "SurvX")` | 6. How accurate is a marker? |
-| `vignette("incomplete-data", "SurvX")` | 7. Incomplete data: delayed entry, intervals, clusters |
-| `vignette("beyond-follow-up", "SurvX")` | 8. Beyond the follow-up: parametric and cure models |
-| `vignette("many-covariates", "SurvX")` | 9. Many covariates and non-linear effects |
-| `vignette("trial-design", "SurvX")` | 10. Designing a trial |
-| `vignette("known-truth", "SurvX")` | 11. Data with known truth |
-| `vignette("simulation-studies", "SurvX")` | 12. Evaluating a method by simulation |
-| `vignette("model-choice", "SurvX")` | 13. Which model should I use, and what does each variable add? |
-| `vignette("validation", "SurvX")` | 14. Validation |
+| Name | Question | Python |
+| --- | --- | --- |
+| `overview` | 0. What does SurvX do, and why? | [notebook](../python/src/survx/guides/overview.ipynb) |
+| `group-effect` | 1. Does a group or treatment change survival? | [notebook](../python/src/survx/guides/group-effect.ipynb) |
+| `absolute-risk` | 2. Absolute risk when events compete | [notebook](../python/src/survx/guides/absolute-risk.ipynb) |
+| `directcif` | 3. A parametric model of the incidence of every cause | [notebook](../python/src/survx/guides/directcif.ipynb) |
+| `adjusted-effect` | 4. The adjusted effect of a treatment | [notebook](../python/src/survx/guides/adjusted-effect.ipynb) |
+| `prediction` | 5. How good is the prediction for a new patient? | [notebook](../python/src/survx/guides/prediction.ipynb) |
+| `marker-accuracy` | 6. How accurate is a marker? | [notebook](../python/src/survx/guides/marker-accuracy.ipynb) |
+| `incomplete-data` | 7. Incomplete data: delayed entry, intervals, clusters | [notebook](../python/src/survx/guides/incomplete-data.ipynb) |
+| `beyond-follow-up` | 8. Beyond the follow-up: parametric and cure models | [notebook](../python/src/survx/guides/beyond-follow-up.ipynb) |
+| `many-covariates` | 9. Many covariates and non-linear effects | [notebook](../python/src/survx/guides/many-covariates.ipynb) |
+| `trial-design` | 10. Designing a trial | [notebook](../python/src/survx/guides/trial-design.ipynb) |
+| `known-truth` | 11. Data with known truth | [notebook](../python/src/survx/guides/known-truth.ipynb) |
+| `simulation-studies` | 12. Evaluating a method by simulation | [notebook](../python/src/survx/guides/simulation-studies.ipynb) |
+| `model-choice` | 13. Which model should I use, and what does each variable add? | [notebook](../python/src/survx/guides/model-choice.ipynb) |
+| `changing-effect` | 14. When an effect changes over time | [notebook](../python/src/survx/guides/changing-effect.ipynb) |
+| `monitoring` | 15. Monitoring a trial and changing it on the way | [notebook](../python/src/survx/guides/monitoring.ipynb) |
+| `other-packages` | 16. Coming from survival, cmprsk or riskRegression (Python: from lifelines, scikit-survival or R) | [notebook](../python/src/survx/guides/other-packages.ipynb) |
+| `validation` | 17. Validation (Python: 18) | [notebook](../python/src/survx/guides/validation.ipynb) |
+| `scikit-learn` | 17. Survival models in scikit-learn pipelines (Python only) | [notebook](../python/src/survx/guides/scikit-learn.ipynb) |
 
 ## The direct models
 
@@ -627,7 +788,7 @@ Where SurvX goes beyond the literature (new baselines, estimation variants), thi
 | `cure()` | mixture and non-mixture (promotion time) cure models, maximum likelihood | Boag (1949); Berkson & Gage (1952); Farewell (1982); Yakovlev & Tsodikov (1996); Chen, Ibrahim & Sinha (1999); Lambert et al. (2007) |
 | `fg()` with delayed entry | censoring and truncation weights; robust variance with the weights taken as known, or bootstrap | Geskus (2011); Lin & Wei (1989); Efron & Tibshirani (1993) |
 | `cox()` with `tt()`, `tt_effect()` | time-varying coefficients by splitting at the event times | Therneau & Grambsch (2000) |
-| `Event(timefix = TRUE)` | times equal up to rounding error are tied, as `survival::aeqSurv()` | Therneau, vignette "Roundoff error and tied times" of survival |
+| `Event(timefix = TRUE)` | times equal up to rounding error (relative to the times themselves) are tied; purpose of `survival::aeqSurv()` | Therneau, vignette "Roundoff error and tied times" of survival |
 | `residuals()` | martingale, deviance, Cox-Snell, Schoenfeld and scaled Schoenfeld residuals | Cox & Snell (1968); Schoenfeld (1982); Therneau, Grambsch & Fleming (1990) |
 | `ph_test()` | score test of proportional hazards with a time function g(t), exact form of `survival::cox.zph` | Grambsch & Therneau (1994); Therneau & Grambsch (2000) |
 | `sx_references()` | full references of the methods behind any result | — |
@@ -654,7 +815,7 @@ Where SurvX goes beyond the literature (new baselines, estimation variants), thi
 | `anova()` | likelihood-ratio test of nested models | Wilks (1938) |
 | `cif_plot()` bands for Fine-Gray / CSC | nonparametric bootstrap of subjects | Efron & Tibshirani (1993) |
 | `time_effects()` | score test of proportional hazards per term with Holm adjustment; log, step (change point by profile likelihood), spline in log time and user forms compared by AIC/BIC; refit on data split at the event times; bootstrap of the whole procedure | Grambsch & Therneau (1994); Holm (1979); Hess (1994); Gray (1992); Buchholz & Sauerbrei (2011) |
-| `adjusted_risk()` | g-formula (standardisation) and inverse probability of treatment weighting with stabilised weights; weighted Kaplan-Meier / Aalen-Johansen; balance by standardised mean differences | Robins (1986); Cole & Hernan (2004); Neumann & Billionnet (2016); Austin & Stuart (2015); Hernan & Robins (2020) |
+| `adjusted_risk()` | g-formula (standardisation) and inverse probability of treatment weighting with stabilised weights; weighted Kaplan-Meier / Aalen-Johansen; balance by standardised mean differences | Robins (1986); Cole & Hernan (2004); Neumann & Billionnet (2016); Austin & Stuart (2015); Hernan & Robins (2020); target populations: Li, Morgan & Zaslavsky (2018); Li & Li (2019); Li & Greene (2013); Mao, Li & Greene (2019) |
 | `turnbull()` | NPMLE on the innermost intervals; EM-ICM algorithm; Kuhn-Tucker check; logrank test with Finkelstein scores and permutational variance | Turnbull (1976); Peto (1973); Wellner & Zhan (1997); Groeneboom & Wellner (1992); Jongbloed (1998); Gentleman & Geyer (1994); Finkelstein (1986); Fay & Shaw (2010) |
 | `parsurv()` / `directcif()` with `Interval()` | full likelihood S(L) - S(R) (F_k(R) - F_k(L) for competing risks) | Lindsey & Ryan (1998); Sun (2006); Hudgens, Satten & Longini (2001) |
 | `frailty()` in `cox()`, `parsurv()` | shared gamma frailty, marginal likelihood; Breslow baseline profiled out by EM; profile likelihood variance; half chi-square test | Clayton (1978); Klein (1992); Nielsen et al. (1992); Murphy & van der Vaart (2000); Self & Liang (1987); Duchateau & Janssen (2008) |
@@ -815,19 +976,27 @@ These choices still need independent assessment. Please cite the package when yo
 - [icenReg](https://CRAN.R-project.org/package=icenReg) and [interval](https://CRAN.R-project.org/package=interval): interval-censored data
 - [frailtyEM](https://CRAN.R-project.org/package=frailtyEM), [parfm](https://CRAN.R-project.org/package=parfm) and [frailtypack](https://CRAN.R-project.org/package=frailtypack): frailty models
 
-## Python
+## R and Python side by side
 
-The same C++ core is available from Python (`python/`, package `survx`, Python >= 3.12) with the same function names, arguments and printed output as the
-R package. The port is **not complete yet**: `Event`, `Interval`, `logrank_test`, `gray_test`, `rmst`, `brier_score`, `auc_t` and `calibration` are
-available; the other functions follow, and a function is added only when it is complete. See [python/README.md](../python/README.md).
+Both packages call the same C++ library. What differs is the language:
 
-```sh
-pip install "git+https://github.com/stats9/SurvX.git#subdirectory=python"
-```
+| | R | Python |
+| --- | --- | --- |
+| A model | `fg(Event(time, status) ~ age + strata(center), d)` | `survx.fg("Event(time, status) ~ age + strata(center)", d)` |
+| Results | `summary(fit)`, `coef(fit)`, `confint(fit)` | `fit.summary()`, `fit.coef()`, `fit.confint()` |
+| Report | `fit` | `print(fit)` |
+| Data frame of a result | `as.data.frame(fit)` | `fit.to_frame()` (pandas) |
+| Prediction | `predict(fit, newdata, times = 5)` | `fit.predict(newdata, times=5)` |
+| Figure | `plot(fit)`, `autoplot(fit)` (ggplot2) | `fit.plot()` (matplotlib), `.save("figure.pdf")` |
+| Names with a dot | `conf.int`, `p.value` | `conf_int`, `p_value` |
+| Random numbers | `seed = 1`, or the generator of the session | `rng=1` or a `numpy.random.Generator`; required |
+| The same random numbers in both | `rng = "core", seed = 1` | `rng=1` |
+| Machine learning pipelines | | `survx.sklearn`: estimators and scorers for `Pipeline`, `cross_val_score()` and `GridSearchCV` |
+
+More about the Python package: [python/README.md](../python/README.md).
 
 ## Limits
 
-- The Python front end covers only part of the R functions (above).
 - Random forests are not the same computation as `randomForestSRC` (different random trees), so only the error is compared, not identical numbers.
   Use `rng = "core"` with a whole-number `seed` for results that are the same in R and Python.
 - A fit is refused, with a message, when covariates are collinear; no coefficient is dropped silently.

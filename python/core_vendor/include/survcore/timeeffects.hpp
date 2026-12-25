@@ -249,7 +249,7 @@ inline void cum_predict(int mode, std::size_t nr, std::size_t m, const double* t
       for (std::size_t j = 0; j < m; ++j) { H += dH[i * m + j]; path[j] = H; }
       for (std::size_t q = 0; q < nt; ++q) {
         const double h = kk[q] > 0 ? path[kk[q] - 1] : 0.0;
-        out[i * nt + q] = mode == 0 ? std::exp(-h) : 1.0 - std::exp(-h);
+        out[i * nt + q] = mode == 0 ? std::exp(-h) : -std::expm1(-h);
       }
       if (mode == 0) for (std::size_t q = 0; q < nt; ++q) if (kk[q] == 0) out[i * nt + q] = 1.0;
       continue;

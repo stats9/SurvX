@@ -64,3 +64,12 @@ test_that("the base64 encoder of report() is correct", {
   expect_identical(SurvX:::.b64(charToRaw("M")), "TQ==")
   expect_identical(SurvX:::.b64(charToRaw("hello world")), "aGVsbG8gd29ybGQ=")
 })
+
+test_that("the printed ranking is in the order of the score and explains itself", {
+  set.seed(8); d <- data.frame(x = rnorm(250), z = rnorm(250)); d$time <- rexp(250, exp(0.6 * d$x)); d$status <- rbinom(250, 1, 0.7)
+  sc <- model_scan(Event(time, status) ~ x + z, d, depth = "quick", folds = 3, seed = 1, rng = "core"); ok <- sc@table[is.finite(sc@table$ibs_cv), ]
+  expect_false(is.unsorted(ok$ibs_cv)); out <- paste(capture.output(print(sc)), collapse = "\n")
+  for (k in c("near best", "from best (SE)", "IPA %", "Reading", "Columns", "one standard error")) expect_match(out, k, fixed = TRUE)
+  late <- suppressWarnings(model_scan(Event(time, status) ~ x, d, depth = "quick", folds = 3, seed = 1, rng = "core", horizon = 1000))
+  out <- paste(capture.output(print(late)), collapse = "\n"); expect_match(out, "NOT RELIABLE", fixed = TRUE); expect_false(grepl("Best prediction", out, fixed = TRUE))
+})

@@ -1,9 +1,19 @@
 # the outcome, the predicted risks and the horizon of a performance measure; `status` may be NULL (checked elsewhere)
+# the observed outcome of the measures: finite times from 0 and status codes 0 (censored), 1, 2, ..., one for each time
+.sx_check_outcome <- function(fn, time, status) {
+  if (!is.numeric(time) || !length(time) || !all(is.finite(time)) || any(time < 0))
+    stop(fn, ": time must be non-negative finite numbers without missing values, one per subject", call. = FALSE)
+  if (!(is.numeric(status) || is.logical(status)) || length(status) != length(time) || anyNA(status) || any(status != trunc(status) | status < 0))
+    stop(fn, ": status must be whole numbers, 0 for censored, one for each element of time (", length(time), "), without missing values", call. = FALSE)
+  invisible(NULL)
+}
+
 .sx_check_horizon <- function(fn, time, status, risk, t) {
   n <- length(time)
   if (length(risk) != n || length(status) != n) stop(fn, ": time, status and risk must have one value per subject", call. = FALSE)
   if (!is.numeric(time) || anyNA(time) || any(!is.finite(time)) || any(time < 0)) stop(fn, ": time must be non-negative finite numbers without missing values", call. = FALSE)
   if (anyNA(status)) stop(fn, ": status has missing values; remove those subjects first", call. = FALSE)
+  .sx_check_outcome(fn, time, status)
   if (!is.numeric(risk) || anyNA(risk) || any(risk < 0 | risk > 1))
     stop(fn, ": risk must be probabilities in [0, 1] without missing values (the risk of the event, or the cumulative incidence of the cause, by time t)", call. = FALSE)
   if (!is.numeric(t) || length(t) != 1L || !is.finite(t) || t <= 0) stop(fn, ": t must be one positive finite time", call. = FALSE)
@@ -50,7 +60,8 @@
 #' @param groups number of risk groups for calibration.
 #' @param smoother (\code{calibration()}) the smooth calibration curve behind the ICI: \code{"spline"} (default), the regression model of
 #'   Austin, Harrell and van Klaveren (2020), or \code{"pseudo"}, jackknife pseudo-values averaged over neighbourhoods of the predicted risk
-#'   (Gerds, Andersen and Kattan 2014), which assumes no form of the calibration curve (see Details).
+#'   (Gerds, Andersen and Kattan 2014), which assumes no form of the calibration curve (see Details). \code{"none"} leaves the curve out:
+#'   only the groups, the calibration error and the observed/expected ratio are computed, which takes a fraction of the time with large data.
 #' @param bandwidth (\code{calibration()} with \code{smoother = "pseudo"}) size of the neighbourhoods, a number in (0, 1] on the scale of the
 #'   empirical distribution of the predicted risks: 0.1 takes the subjects within 10\% of the ordered predictions on either side.
 #'   \code{NULL} (default): the direct plug-in choice (Sheather and Jones 1991); 1 gives one point, calibration in the large.
@@ -139,6 +150,8 @@
 #'   \item{Warning \code{t = ... is beyond the last observed time}}{no subject is followed that long; the value has no meaning.}
 #'   \item{A value \code{NaN}}{no subject has had the event by \code{t} (AUC, IPA), or nobody is left without it (AUC).}
 #'   \item{\code{calibration: 'bandwidth' belongs to smoother = "pseudo"}}{remove \code{bandwidth} or choose that smoother.}
+#'   \item{\code{calibration: 'band' is the band of the smooth calibration curve}}{\code{smoother = "none"} has no curve; remove
+#'     \code{band} or choose another smoother.}
 #'   \item{\code{calibration: smoother = "pseudo" is not defined for case weights}}{use \code{smoother = "spline"}.}
 #' }
 #' A risk that is high for the subjects without the event gives an AUC below 0.5: check that the survival probability was not
@@ -169,7 +182,8 @@
 #'   data frame of the predicted and calibrated risks, ordered by predicted risk (\code{NULL} when the
 #'   calibration model cannot be fitted, for example when all predicted risks are equal). With
 #'   \code{smoother = "pseudo"}, \code{"smooth"} has a column \code{pseudo} (the pseudo-values) and
-#'   there are two further attributes, \code{"smoother"} and \code{"bandwidth"} (the value used).
+#'   there are two further attributes, \code{"smoother"} and \code{"bandwidth"} (the value used). With \code{smoother = "none"},
+#'   \code{"smooth"} is \code{NULL}, \code{"ici"}, \code{"e50"} and \code{"e90"} are \code{NA}.
 #' @references
 #' Graf E, Schmoor C, Sauerbrei W, Schumacher M (1999) Assessment and comparison of prognostic
 #'   classification schemes for survival data. Statistics in Medicine 18:2529-2545.
@@ -243,7 +257,7 @@ brier_score <- function(time, status, risk, t, cause = 1L, se = FALSE, weights =
           brier = double(1), null = double(1), ipa = double(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "brier_score")
   out <- c(brier = r$brier, brier_null = r$null, ipa = r$ipa)
-  if (isTRUE(se)) out <- c(out, se = unname(.sx_assess(time, status, list(risk), t, cause, cens = if (se_type == "estimated") list(type = 1L))$a["brier_se", 1L, 1L]))
+  if (isTRUE(se)) out <- c(out, se = unname(.sx_assess(time, status, list(risk), t, cause, mask = 1L, cens = if (se_type == "estimated") list(type = 1L))$a["brier_se", 1L, 1L]))
   out
 }
 
@@ -265,14 +279,14 @@ auc_t <- function(time, status, risk, t, cause = 1L, se = FALSE, level = 0.95, w
           auc = double(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "auc_t")
   if (!isTRUE(se)) return(r$auc)
-  a <- .sx_assess(time, status, list(risk), t, cause, level = level, cens = cens)$a[, 1L, 1L]
+  a <- .sx_assess(time, status, list(risk), t, cause, level = level, mask = 2L, cens = cens)$a[, 1L, 1L]
   c(auc = r$auc, se = unname(a["auc_se"]), lower = unname(a["auc_lower"]), upper = unname(a["auc_upper"]))
 }
 
 #' @rdname brier_score
 #' @export
 calibration <- function(time, status, risk, t, cause = 1L, groups = 10L, level = 0.95, weights = NULL, cluster = NULL,
-                        band = 0L, seed = NULL, rng = c("R", "core"), smoother = c("spline", "pseudo"), bandwidth = NULL) {
+                        band = 0L, seed = NULL, rng = c("R", "core"), smoother = c("spline", "pseudo", "none"), bandwidth = NULL) {
   .sx_check_args()
   given <- !is.null(seed)
   n <- length(time)
@@ -280,31 +294,38 @@ calibration <- function(time, status, risk, t, cause = 1L, groups = 10L, level =
   if (!is.numeric(groups) || length(groups) != 1L || is.na(groups) || groups < 2L) stop("calibration: groups must be a whole number >= 2", call. = FALSE)
   smoother <- match.arg(smoother)
   if (!is.null(bandwidth)) {
-    if (smoother != "pseudo") stop("calibration: 'bandwidth' belongs to smoother = \"pseudo\"; the spline smoother has fixed knots", call. = FALSE)
+    if (smoother != "pseudo") stop("calibration: 'bandwidth' belongs to smoother = \"pseudo\"", if (smoother == "spline") "; the spline smoother has fixed knots", call. = FALSE)
     if (!is.numeric(bandwidth) || length(bandwidth) != 1L || is.na(bandwidth) || bandwidth <= 0 || bandwidth > 1)
       stop("calibration: 'bandwidth' must be one number in (0, 1], a share of the subjects ordered by predicted risk", call. = FALSE)
   }
   if (smoother == "pseudo" && !is.null(weights))
     stop("calibration: smoother = \"pseudo\" is not defined for case weights (jackknife pseudo-values of weighted data have no published form); ",
          "use smoother = \"spline\", which accepts 'weights'", call. = FALSE)
+  if (smoother == "none" && !is.null(band) && band > 0L)
+    stop("calibration: 'band' is the band of the smooth calibration curve, which smoother = \"none\" leaves out; use smoother = \"spline\" or \"pseudo\"", call. = FALSE)
   des <- .assess_design(weights, cluster, NULL, n, "calibration"); cw <- des$w; cl <- des$cl
   r <- .C("SX_calibration", as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.double(risk), as.double(t),
           as.integer(groups), pred = double(groups), obs = double(groups), size = double(groups), error = double(1),
           m = integer(1), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "calibration")
   k <- seq_len(r$m)
-  a <- .sx_assess(time, status, list(risk), t, cause, groups, level, cw = cw, cl = cl)$a[, 1L, 1L]
-  o <- order(risk)
-  if (smoother == "pseudo") {
+  a <- .sx_assess(time, status, list(risk), t, cause, groups, level, mask = 28L, cw = cw, cl = cl)$a[, 1L, 1L]   # observed/expected only: the groups are above, the curve is fitted below
+  if (smoother == "none") {
+    sm <- list(rc = 1L); smooth <- NULL
+    a[c("ici", "e50", "e90")] <- NA_real_
+  } else if (smoother == "pseudo") {
+    o <- order(risk)
     sm <- .sx_pseudo_calibration(time, status, risk, t, cause, bandwidth)
     smooth <- if (sm$rc == 0L) data.frame(predicted = as.double(risk)[o], observed = sm$observed[o], pseudo = sm$pseudo[o]) else NULL
     bandwidth <- sm$out[4L]
     a[c("ici", "e50", "e90")] <- sm$out[1:3]
   } else {
+    o <- order(risk)
     sm <- .C("SX_smooth_calibration", as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.double(risk),
              as.double(t), observed = double(n), out = double(3), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw), 0L, double(1), double(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     if (sm$rc < 0L) .sx_rc(sm$rc, "calibration")
     smooth <- if (sm$rc == 0L) data.frame(predicted = as.double(risk)[o], observed = sm$observed[o]) else NULL
+    a[c("ici", "e50", "e90")] <- ifelse(is.nan(sm$out), NA_real_, sm$out)
   }
   bd <- NULL
   if (!is.null(band) && band > 0L && sm$rc == 0L) {
@@ -319,6 +340,7 @@ calibration <- function(time, status, risk, t, cause = 1L, groups = 10L, level =
   out <- structure(data.frame(group = k, n = r$size[k], predicted = r$pred[k], observed = r$obs[k]), error = r$error,
                    oe = unname(a[c("oe", "oe_lower", "oe_upper")]), ici = unname(a["ici"]), e50 = unname(a["e50"]), e90 = unname(a["e90"]),
                    smooth = smooth, band = bd)
+  # not with smoother = "none": attr(x, "smooth") matches names in part and would return the text
   if (smoother == "pseudo") { attr(out, "smoother") <- smoother; attr(out, "bandwidth") <- bandwidth }
   if (!is.null(bd)) attr(out, "seed") <- band_seed else seed <- NULL
   .sx_record(out, "calibration", environment(), c("time", "status", "risk", "weights", "cluster"), given)

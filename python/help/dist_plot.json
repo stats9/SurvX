@@ -3,21 +3,22 @@
   "title": "Plots for choosing a distribution and checking a fitted model",
   "aliases": "dist_plot",
   "description": "With a formula: the classic linearising plots of the non-parametric (Nelson-Aalen)\ncumulative hazard, by group; a straight line in a panel indicates the distribution\nof that panel. With a fitted model: the Cox-Snell residual plot.\n\n*Use it when* a distribution for 'parsurv' is to be chosen before fitting (formula),\nor the overall fit of a 'parsurv', 'cox' or 'csc' model is to be checked afterwards\n(fitted model). 'hazard_plot' compares fitted and non-parametric hazards directly;\n'ph_test' checks proportional hazards.",
-  "usage": "dist_plot(\n  x,\n  data = NULL,\n  cause = 1L,\n  col = NULL,\n  lwd = 1.5,\n  legend = TRUE,\n  reference = TRUE,\n  title = .sx_auto,\n  subtitle = .sx_auto,\n  xlab = .sx_auto,\n  ylab = .sx_auto,\n  caption = .sx_auto,\n  cex = 0.85,\n  engine = c(\"base\", \"ggplot2\"),\n  ...\n)",
+  "usage": "dist_plot(\n  x,\n  data = NULL,\n  cause = 1L,\n  col = NULL,\n  lty = NULL,\n  lwd = 1.5,\n  legend = TRUE,\n  reference = TRUE,\n  title = .sx_auto,\n  subtitle = .sx_auto,\n  xlab = .sx_auto,\n  ylab = .sx_auto,\n  caption = .sx_auto,\n  cex = 0.85,\n  engine = c(\"base\", \"ggplot2\"),\n  ...\n)",
   "arguments": {
     "x": "a formula 'Event(time, status) ~ 1' or '~ group', or a model fitted by 'parsurv',\n'cox' or 'csc' (Cox or parametric baseline).",
-    "data": "a data frame (with a formula).",
-    "cause": "the cause for competing risks data (cause-specific hazard).",
+    "data": "a data frame, with a formula only.",
+    "cause": "the cause for competing risks data (cause-specific hazard) or for a model of 'csc'.",
     "col": "colours of the groups.",
+    "lty": "line types of the groups (recycled); when not given, every group has its own.",
     "lwd": "line width of the curves.",
-    "legend": "show the legend of the groups (formula).",
-    "reference": "draw the line of identity (fitted model).",
+    "legend": "show the legend of the groups (formula; no effect with a fitted model).",
+    "reference": "draw the line of identity (fitted model; no effect with a formula).",
     "title,subtitle,xlab,ylab,caption": "the texts of the figure: the package text when not given, a string to replace it,\n'NULL' to remove it ('xlab' and 'ylab' then apply to every panel). 'caption' is a\nnote under the figure.",
     "cex": "character expansion.",
     "engine": "'\"base\"' (default, no dependencies) or '\"ggplot2\"', which needs 'ggplot2' and\nreturns an ordinary 'ggplot' object with the same content and texts.",
     "...": "passed to 'plot.default'."
   },
-  "details": "Panels for a formula, with \\hat H the Nelson-Aalen estimate and \\hat S = e^{-\\hat\nH}:\n\nexponential\n     \\hat H(t) against t: a straight line through the origin.\n\nWeibull\n     \\log \\hat H(t) against \\log t: a straight line (slope = shape; parallel lines\n     across groups indicate proportional hazards).\n\nlog-normal\n     Phi^{-1}(1 - \\hat S(t)) against \\log t: a straight line.\n\nlog-logistic\n     \\log\\{(1 - \\hat S)/\\hat S\\} against \\log t: a straight line (parallel lines\n     indicate proportional odds).\n\nFor a fitted model, the Nelson-Aalen cumulative hazard of the Cox-Snell residuals\n(with the event indicators) is plotted against the residuals. If the model fits, the\nresiduals behave like a censored sample from the unit exponential distribution and\nthe curve follows the line of identity.",
+  "details": "Panels for a formula, with \\hat H the Nelson-Aalen estimate and \\hat S = e^{-\\hat\nH}:\n\nexponential\n     \\hat H(t) against t: a straight line through the origin.\n\nWeibull\n     \\log \\hat H(t) against \\log t: a straight line (slope = shape; parallel lines\n     across groups indicate proportional hazards).\n\nlog-normal\n     Phi^{-1}(1 - \\hat S(t)) against \\log t: a straight line.\n\nlog-logistic\n     \\log\\{(1 - \\hat S)/\\hat S\\} against \\log t: a straight line (parallel lines\n     indicate proportional odds).\n\nFor a fitted model, the Nelson-Aalen cumulative hazard of the Cox-Snell residuals\n(with the event indicators) is plotted against the residuals. If the model fits, the\nresiduals behave like a censored sample from the unit exponential distribution and\nthe curve follows the line of identity. With delayed entry the residual is the\ncumulative hazard from the entry to the end of follow-up. Case weights of the model\nenter the residuals through the fit; the Nelson-Aalen estimate itself counts every\nsubject once. Residuals that differ by rounding error only are tied, by the rule for\ntimes ('timefix' of 'Event').\n\nA group with events at fewer than two different times has no curve and is left out\nwith a warning.",
   "value": "invisibly, the plotted data.",
   "sections": {
     "Interpreting the plot": "With a formula: look for the panel in which the points lie closest to a straight\nline; that distribution is a good candidate for 'parsurv'. Parallel lines across\ngroups in the Weibull panel indicate proportional hazards; in the log-logistic\npanel, proportional odds. With a fitted model: Cox-Snell residuals that follow the\nidentity line support the model; a curve that bends away shows lack of fit, usually\nin the tail first.",
@@ -26,5 +27,5 @@
   "references": "Klein JP, Moeschberger ML (2003) Survival Analysis: Techniques for Censored and\nTruncated Data, 2nd ed. Springer, Sections 12.2-12.5.\n\nCollett D (2015) Modelling Survival Data in Medical Research, 3rd ed. CRC Press,\nChapter 5.\n\nCox DR, Snell EJ (1968) A general definition of residuals. Journal of the Royal\nStatistical Society, Series B 30:248-275.\n\nAll references: 'sx_references(\"dist_plot\")'.",
   "seealso": "'hazard_plot', 'hazard_np', 'residuals.SurvX', 'parsurv'.",
   "examples": "set.seed(5)\nd <- data.frame(time = rweibull(300, 1.5, 3), status = 1, arm = rep(c(\"A\", \"B\"), 150))\ndist_plot(Event(time, status) ~ arm, d)\ndist_plot(parsurv(Event(time, status) ~ arm, d))",
-  "links": ["parsurv", "cox", "csc", "hazard_plot", "ph_test", "SurvX-figures", "hazard_np", "residuals.SurvX"]
+  "links": ["parsurv", "cox", "csc", "hazard_plot", "ph_test", "Event", "SurvX-figures", "hazard_np", "residuals.SurvX"]
 }

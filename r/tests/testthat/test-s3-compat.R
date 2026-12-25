@@ -56,6 +56,7 @@ test_that("result objects that are not regression fits stop with a precise messa
                rmtl = rmtl(Event(time, status) ~ x, data = d, tau = 1),
                risk = risk_input(runif(nrow(d), 0, 0.5), times = 1),
                assessed = assess(risk_input(runif(nrow(d), 0, 0.5), times = 1), time = d$time, status = d$status, measures = "brier"),
+               assessed_binary = assess(plogis(d$z), outcome = d$ev, measures = "brier"),
                hazard = hazard_np(Event(time, ev) ~ x, data = d),
                phtest = ph_test(cox(Event(time, ev) ~ x + z, data = d)),
                phtest_fg = ph_test(fg(Event(time, status) ~ x + z, data = d)),
@@ -78,7 +79,7 @@ test_that("result objects that are not regression fits stop with a precise messa
     if (!(nm == "rmtl" && identical(g, stats::vcov))) expect_error(g(objs[[nm]]), "is not defined for the result of", info = nm)   # vcov() of rmtl() is the covariance of the areas
   expect_error(predict(objs$hazard), "is not defined for the result of")
   expect_error(predict(objs$separable), "is not defined for the result of separable_effects")
-  expect_error(as.data.frame(objs$hazard), "is not defined for the result of")
+  expect_named(as.data.frame(objs$hazard), c("group", "cause", "time", "hazard", "se", "lower", "upper"))
   expect_error(predict(objs$linktest), "is not defined for the result of link_test")
   expect_error(update(objs$linktest), "is not defined for the result of link_test")
   expect_error(plot(objs$linktest), "plot\\(\\) is not defined for the result of link_test")
@@ -213,7 +214,7 @@ test_that("the result of model_guide() answers the usual S3 generics or stops wi
   expect_error(assess(g, data = d, times = 1), "model_guide")
   expect_error(adjusted_risk(g, d, "x"), "model_guide|SurvXModelGuide")
   expect_error(time_effects(g), "SurvXModelGuide")
-  expect_error(report(g), "no report")
+  expect_message(report(g, tempfile(fileext = ".html")), "report written")
   expect_error(cindex(g), "carries no outcome")
   expect_error(compare_models(Event(time, ev) ~ x, d, models = list(a = g), times = 1), "must be a list")
   expect_true(all(grepl("", utils::capture.output(sx_references(g)))))
@@ -386,4 +387,11 @@ test_that("arguments of the wrong kind are refused by name", {
   expect_error(cure(f, d, cure = 1), "one-sided formula")
   expect_error(parsurv(f, d, scale = list()), "scale must be text")
   expect_error(hazard_np(f, d, grid = c(1, 2)), "grid must be")
+})
+
+test_that("weights() gives the case weights of a model and is refused by name for other results", {
+  set.seed(2); d <- data.frame(t = rexp(80), e = rbinom(80, 1, 0.7), x = rnorm(80), w = runif(80, 1, 2))
+  expect_equal(as.numeric(weights(cox(Event(t, e) ~ x, d, weights = d$w))), d$w); expect_null(weights(cox(Event(t, e) ~ x, d)))
+  expect_error(weights(assess(cox(Event(t, e) ~ x, d), times = 0.5)), "weights[(][)] is not defined for the result of assess")
+  expect_error(weights(km(Event(t, e) ~ 1, d)), "is not defined for the result of")
 })

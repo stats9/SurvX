@@ -1,7 +1,8 @@
-// Royston-Sauerbrei D and R2_D of a prognostic index, and values of a time-dependent ROC curve at given thresholds (R9, step S3).
+// Royston-Sauerbrei D and R2_D of a prognostic index, and values of a time-dependent ROC curve at given thresholds.
 // Sources: D and R2_D: Collett (2015), Modelling Survival Data in Medical Research, 3rd ed., sec. 3.12.1: normal scores
 // z_(i) = Phi^-1{(i - 3/8)/(n + 1/4)} of the ordered prognostic index, kappa = sqrt(8/pi), D = kappa * (coefficient of the scores in
-// the Cox model), R2_D = D^2 / (D^2 + pi^2/6). Royston & Sauerbrei (2004, Stat Med 23:723-748) is cited only (stated in Collett).
+// the Cox model), R2_D = V / (V + pi^2/6) with V = (D / kappa)^2, the variation of the index: Collett scales by sqrt(pi/8) before he forms
+// R2_D, and calls the scaled value D; survival::royston has both numbers. Royston & Sauerbrei (2004, Stat Med 23:723-748) is cited only (stated in Collett).
 // Extensions (project rule 10(c)): tied values of the index take the average rank before the score is formed (Collett does not treat
 // ties); the interval of R2_D is the transform of the limits of |D| (R2_D is monotone in |D|; zero when the interval of D holds 0).
 // Values of the curve at a threshold: the points of the curve of sc_roc_cd / sc_roc_cd_extra list the thresholds that occur in the
@@ -35,16 +36,16 @@ inline std::vector<double> normal_scores(const double* x, int n) {
 }
 
 // row of the curve for the threshold q: the point with the smallest threshold >= q (the curve runs from the highest threshold down;
-// the first point has threshold +Inf: nobody positive); out = sens, spec, ppv, npv. The predictive values are not the ppv, npv columns of
-// the curve (ratios of weighted to unweighted counts, outside [0, 1] under censoring weights) but Bayes' rule from sensitivity, specificity and the
-// prevalence p = weighted cases / (weighted cases + weighted controls) = ppv[m-1] / (ppv[m-1] + npv[0]) of the curve (the share of subjects who
+// the first point has threshold +Inf: nobody positive); out = sens, spec, ppv, npv. The predictive values follow
+// Bayes' rule from sensitivity, specificity and the prevalence p = weighted cases / (weighted cases + weighted controls) = ppv[m-1] / (ppv[m-1] + npv[0]) of the curve (the share of subjects who
 // have the event of interest by t among those with a known status; Zheng, Cai, Pepe, Levy (2008), eqs. (3)-(4) with the weighted estimate of the
 // prevalence; the curve of roc_surv.hpp has the same quantities).
 inline void roc_values_at(int m, const double* thr, const double* sens, const double* spec, const double* ppv, const double* npv, double q,
                           double* out) {
   int best = 0;
+  const double from = lowest_reaching(q);
   for (int k = 0; k < m; ++k)
-    if (thr[k] >= q && thr[k] <= thr[best]) best = k;
+    if (thr[k] >= from && thr[k] <= thr[best]) best = k;
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double p = ppv[m - 1] / (ppv[m - 1] + npv[0]);
   const double se = sens[best], sp = spec[best];

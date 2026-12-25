@@ -151,9 +151,17 @@
 #' \describe{
 #'   \item{\code{WARNING: the fit did NOT converge}}{shown in the print with the reason. Usual
 #'     causes: a covariate that perfectly separates events from non-events (its HR tends to 0 or
-#'     infinity; check a cross-table of the covariate against status), collinear covariates
-#'     (\code{information matrix not positive definite}), or covariates on a very large scale
-#'     (rescale them). Do not use the standard errors of such a fit.}
+#'     infinity; check a cross-table of the covariate against status) or very few events. The scale
+#'     of a covariate is not a cause: the fit works in scaled and, where needed, centred and
+#'     orthogonal coordinates. Do not use the standard errors of such a fit.}
+#'   \item{\code{reason: a parameter is diverging or drifts on a flat likelihood}}{the
+#'     likelihood has no finite maximum for a covariate, or is almost flat, although the search
+#'     has ended: the hazard ratio and its standard error are only the values at which it stopped. The print
+#'     then has the line \code{NOTE: the search ended, but an estimate is not reliable}. With a robust standard error the
+#'     Wald test of such a coefficient can look highly significant; it has no meaning.}
+#'   \item{\code{a linear combination of the other covariates and strata}}{a covariate that is constant within
+#'     the strata (or equal to a stratum indicator) has no effect that can be estimated next to the baseline hazard of every
+#'     stratum; the whole model is refused. Remove the covariate, or the \code{strata()} term.}
 #'   \item{\code{cox() needs a 0/1 status}}{the data have several event types; use
 #'     \code{\link{csc}} or \code{\link{fg}}.}
 #'   \item{\code{entry must be smaller than time for every subject}}{rows with zero or negative
@@ -328,6 +336,9 @@ cox <- function(formula, data, ties = c("efron", "breslow"), weights = NULL, rob
     omit <- attr(f$mf, "na.action")
     if (!is.null(omit)) weights <- weights[-omit]
     if (length(weights) != n) stop("weights must have one value per row of data", call. = FALSE)
+    if (!is.numeric(weights)) stop("weights must be numeric", call. = FALSE)
+    if (!all(is.finite(weights) & weights >= 0)) stop("weights must be finite and not negative", call. = FALSE)
+    if (!any(weights > 0)) stop("all weights are zero", call. = FALSE)
   }
   robust <- isTRUE(robust) || !is.null(f$cluster)
   if (length(f$tt_cols)) {
@@ -441,8 +452,8 @@ cox <- function(formula, data, ties = c("efron", "breslow"), weights = NULL, rob
   data.frame(time = r$time[k], cumhaz = r$cumhaz[k], stratum = r$stratum[k])
 }
 
-.cox_baseline <- function(object) {
-  .cox_baseline_raw(object@coefficients, object@time, object@status, object@X, object@weights, object@ties,
+.cox_baseline <- function(object, X = object@X) {
+  .cox_baseline_raw(object@coefficients, object@time, object@status, X, object@weights, object@ties,
                     object@entry, object@strata, object@offset)
 }
 
@@ -577,8 +588,17 @@ cox <- function(formula, data, ties = c("efron", "breslow"), weights = NULL, rob
 #'     shape parameters needs them in \code{newdata}.
 #'   \item "... is not available for a model with time-varying coefficients (tt())": the effect of a
 #'     \code{tt()} term depends on time; \code{\link{tt_effect}} reports it at chosen times.
-#'   \item "newdata does not have the variable(s) of the model: 'x'" names the missing columns;
+#'   \item "newdata does not have the variable(s) of the model: 'x'" names the missing columns. Every variable
+#'     of the model that was a column of the data of the fit must be a column of \code{newdata}; a variable of the
+#'     same name in the workspace is not used. Other names in the formula, such as the constant \code{k} of
+#'     \code{I(age - k)}, are read where the formula was written, and "newdata has ... row(s) but ..." says that
+#'     such a variable has another length than \code{newdata};
 #'     "newdata: factor ... has new level ..." names a level that the fit did not see.
+#'   \item A missing covariate in \code{newdata} gives a missing prediction. The figures (\code{plot()}, \code{autoplot()}) and
+#'     \code{\link{cif_data}} stop with "newdata has missing values in row(s) ...", because a curve needs every covariate.
+#'   \item "the prediction cannot be computed: the covariates are far from 0" (models with \code{frailty()} terms): the baseline
+#'     hazard refers to covariate values of 0; use \code{I(year - 2000)}, say, in the formula and fit again. The predictions of the
+#'     other models do not depend on the origin of a covariate.
 #' }
 #' @section Works with:
 #' Fits of \code{\link{cox}}, \code{\link{csc}}, \code{\link{fg}}, \code{\link{directcif}},
@@ -686,7 +706,8 @@ S7::method(predict, CoxFit) <- function(object, newdata = NULL, times = NULL, ty
   on <- .sx_newoffset(object, newdata)                 # NULL without an offset(); an error if newdata lacks its variables (P1)
   if (type == "lp") return(.sx_linpred(Xn, object@coefficients, on))
   if (is.null(times)) stop("times are needed for type = \"survival\"", call. = FALSE)
-  bh <- .cox_baseline(object)
+  at <- .sx_centred(object@X, object@coefficients, Xn); Xn <- at$Xn
+  bh <- .cox_baseline(object, at$X)
   sn <- .sx_newstrata(object, newdata)
   H <- if (is.null(sn)) .step_at(bh$time, bh$cumhaz, times, 0)
        else t(vapply(seq_len(nrow(Xn)), function(i) .cumhaz_at(bh, times, rep(sn[i], length(times))), numeric(length(times))))
@@ -766,7 +787,7 @@ tt_effect <- function(fit, times = NULL, level = 0.95) {
   .sx_check_args()
   if (!S7::S7_inherits(fit, CoxFit) || is.null(fit@tt)) stop("fit must be a cox() model with tt() terms", call. = FALSE)
   if (is.null(times)) times <- .sx_quantile(fit@time[fit@status == 1L], c(0.25, 0.5, 0.75), type = 1L)
-  if (any(times <= 0)) stop("times must be positive: the functions of time in tt() are evaluated at event times, which are above zero", call. = FALSE)
+  if (any(times <= 0 | !is.finite(times))) stop("times must be positive, finite numbers: the functions of time in tt() are evaluated at event times, which are above zero", call. = FALSE)
   b <- fit@coefficients; V <- fit@vcov; nm <- names(b)
   funs <- if (is.function(fit@tt$fun)) rep(list(fit@tt$fun), length(fit@tt$cols)) else fit@tt$fun
   z <- .zq(level)

@@ -98,3 +98,31 @@ def test_interval_indexing_na_and_as_character():
 def test_interval_errors(args, kw, text):
     with pytest.raises(survx.SurvXError, match=text):
         survx.Interval(*args, **kw)
+
+@pytest.mark.parametrize("unit", [1e-12, 1e-6, 1, 1e6, 1e12])
+def test_near_times_are_judged_by_their_own_size(unit):
+    t = np.random.default_rng(6).exponential(size=300)
+    assert np.array_equal(survx.Event(t * unit).values[:, 0], t * unit)                                                 # distinct times stay distinct
+    assert len(np.unique(survx.Event(np.r_[t, t * (1 + 1e-12)] * unit).values[:, 0])) == 300                          # rounding error is removed
+
+
+def test_near_times_next_to_a_zero_an_outlier_and_in_a_run():
+    def times(t):
+        return survx.Event(t).values[:, 0].tolist()
+    assert times([0.5, 1.5, 2.5, 1e9]) == [0.5, 1.5, 2.5, 1e9]
+    assert times([0, 2020.3 - 2020.1 - 0.2, 3, 5, 6]) == [0, 0, 3, 5, 6]
+    assert times([0, 1e-6, 3, 5, 6]) == [0, 1e-6, 3, 5, 6]
+    assert len(set(times(1 + np.arange(6) * 1e-8))) == 3
+
+
+def test_near_ties_in_long_data():
+    """Few of many times are within the tolerance: exactly these become the first value of their run, and all others stay as they are."""
+    r = np.random.default_rng(6)
+    t = np.sort(r.choice(np.arange(1, 60000), 9000, replace=False) / 7.0)
+    x, moved = t.copy(), r.choice(np.arange(0, 9000, 3), 40, replace=False)
+    x = np.r_[x, t[moved] * (1 + 1e-10), 5.25, 5.25]
+    order = r.permutation(len(x))
+    want = np.r_[t, t[moved], 5.25, 5.25][order]
+    got = survx.Event(x[order]).time
+    np.testing.assert_array_equal(got, want)
+    np.testing.assert_array_equal(survx.Event(np.r_[got, 0.0]).time[:-1], want)

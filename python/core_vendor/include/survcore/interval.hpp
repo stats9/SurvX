@@ -41,6 +41,10 @@ struct TurnbullSupport {
   std::vector<double> lo, hi;     // innermost intervals (lo, hi]; lo = hi: a point mass at an exact time
   std::vector<int> a, b;          // block of innermost intervals covered by subject i (0-based)
   std::vector<ICKey> klo, khi;
+  // the distinct blocks (a, b), and the block of every subject: the likelihood depends on the data only through the number (or the sum of the
+  // case weights) of the subjects of every block, so that the iteration runs over the blocks and not over the subjects
+  std::vector<int> ua, ub;
+  std::vector<std::size_t> block;
 };
 
 inline ICKey ic_left_key(double L, double R) { return L == R ? ICKey{L, 0} : ICKey{L, 2}; }
@@ -74,6 +78,22 @@ inline TurnbullSupport turnbull_support(int n, const double* L, const double* R)
     lo = 0; hi = J;
     while (lo < hi) { const int mid = (lo + hi) / 2; if (s.khi[mid] <= kr) lo = mid + 1; else hi = mid; }
     s.b[i] = lo - 1;
+  }
+  // distinct blocks by two passes of a counting sort (by b, then by a)
+  const std::size_t N = static_cast<std::size_t>(n);
+  std::vector<std::size_t> o1(N), o2(N), at(static_cast<std::size_t>(J) + 3, 0);
+  for (std::size_t i = 0; i < N; ++i) ++at[static_cast<std::size_t>(s.b[i]) + 2];
+  for (std::size_t j = 1; j < at.size(); ++j) at[j] += at[j - 1];
+  for (std::size_t i = 0; i < N; ++i) o1[at[static_cast<std::size_t>(s.b[i] + 1)]++] = i;
+  std::fill(at.begin(), at.end(), 0);
+  for (std::size_t i = 0; i < N; ++i) ++at[static_cast<std::size_t>(s.a[i]) + 1];
+  for (std::size_t j = 1; j < at.size(); ++j) at[j] += at[j - 1];
+  for (std::size_t q = 0; q < N; ++q) o2[at[static_cast<std::size_t>(s.a[o1[q]])]++] = o1[q];
+  s.block.resize(N);
+  for (std::size_t q = 0; q < N; ++q) {
+    const std::size_t i = o2[q];
+    if (q == 0 || s.a[i] != s.ua.back() || s.b[i] != s.ub.back()) { s.ua.push_back(s.a[i]); s.ub.push_back(s.b[i]); }
+    s.block[i] = s.ua.size() - 1;
   }
   return s;
 }
@@ -153,24 +173,27 @@ inline void pava(std::vector<double>& y, const std::vector<double>& w) {
 
 }  // namespace ic_detail
 
-// NPMLE on the innermost intervals of `s`; w (may be null) are case weights (bootstrap counts)
-inline TurnbullResult turnbull_fit(const TurnbullSupport& s, const double* w, int max_iter, double tol) {
+// NPMLE on the innermost intervals of `s`; cw (may be null) are case weights of the subjects (bootstrap counts)
+inline TurnbullResult turnbull_fit(const TurnbullSupport& s, const double* cw, int max_iter, double tol) {
   using namespace ic_detail;
-  const std::size_t J = s.lo.size(), n = s.a.size();
+  const std::size_t J = s.lo.size(), n = s.ua.size();
   TurnbullResult r;
+  std::vector<double> wb(n, 0.0);                        // the weight of every distinct block
+  for (std::size_t i = 0; i < s.block.size(); ++i) wb[s.block[i]] += cw ? cw[i] : 1.0;
+  const double* w = wb.data();
   double W = 0.0;
-  for (std::size_t i = 0; i < n; ++i) W += w ? w[i] : 1.0;
+  for (double v : wb) W += v;
   if (!J || !(W > 0.0)) return r;
   // start: equal mass on the innermost intervals covered by at least one (weighted) subject
   std::vector<double> p(J, 0.0), cum, d;
   {
     std::vector<int> cov(J + 1, 0);
-    for (std::size_t i = 0; i < n; ++i) if (!w || w[i] > 0.0) { cov[s.a[i]] += 1; cov[s.b[i] + 1] -= 1; }
+    for (std::size_t i = 0; i < n; ++i) if (w[i] > 0.0) { cov[s.ua[i]] += 1; cov[s.ub[i] + 1] -= 1; }
     int run = 0; double tot = 0.0;
     for (std::size_t j = 0; j < J; ++j) { run += cov[j]; p[j] = run > 0 ? 1.0 : 0.0; tot += p[j]; }
     for (double& v : p) v /= tot;
   }
-  double ll = ic_loglik(p, s.a, s.b, w, cum);
+  double ll = ic_loglik(p, s.ua, s.ub, w, cum);
   std::vector<double> F(J), Fn(J), Ft(J), g(J), h(J), pt(J);
   for (int it = 1; it <= max_iter; ++it) {
     r.iterations = it;
@@ -182,9 +205,9 @@ inline TurnbullResult turnbull_fit(const TurnbullSupport& s, const double* w, in
       std::fill(g.begin(), g.end(), 0.0); std::fill(h.begin(), h.end(), 0.0);
       bool ok = true;
       for (std::size_t i = 0; i < n; ++i) {
-        const double wi = w ? w[i] : 1.0;
+        const double wi = w[i];
         if (wi == 0.0) continue;
-        const int a = s.a[i], b = s.b[i];
+        const int a = s.ua[i], b = s.ub[i];
         const double P = F[b] - (a > 0 ? F[a - 1] : 0.0);
         if (!(P > 0.0)) { ok = false; break; }
         const double u = wi / P, v = wi / (P * P);
@@ -213,7 +236,7 @@ inline TurnbullResult turnbull_fit(const TurnbullSupport& s, const double* w, in
             pt[j] = std::fmax(Ft[j] - prev, 0.0);
             prev = Ft[j];
           }
-          return ic_loglik(pt, s.a, s.b, w, cum);
+          return ic_loglik(pt, s.ua, s.ub, w, cum);
         };
         if (D > 0.0) {
           double lam = 1.0, lt = eval(lam);
@@ -241,9 +264,9 @@ inline TurnbullResult turnbull_fit(const TurnbullSupport& s, const double* w, in
       }
     }
     // EM step (also gives the gradient for the Kuhn-Tucker check)
-    ic_em(p, s.a, s.b, w, W, cum, d);
+    ic_em(p, s.ua, s.ub, w, W, cum, d);
     double lnew;
-    ic_gradient(p, s.a, s.b, w, cum, d, &lnew);
+    ic_gradient(p, s.ua, s.ub, w, cum, d, &lnew);
     const double dll = lnew - ll;
     ll = lnew;
     double mx = 0.0;
@@ -260,10 +283,10 @@ inline TurnbullResult turnbull_fit(const TurnbullSupport& s, const double* w, in
     double tot = 0.0;
     for (double& v : pz) { if (v < 1e-12) v = 0.0; tot += v; }
     for (double& v : pz) v /= tot;
-    if (std::isfinite(ic_loglik(pz, s.a, s.b, w, cum))) p.swap(pz);
+    if (std::isfinite(ic_loglik(pz, s.ua, s.ub, w, cum))) p.swap(pz);
   }
-  r.loglik = ic_loglik(p, s.a, s.b, w, cum);
-  ic_gradient(p, s.a, s.b, w, cum, d);
+  r.loglik = ic_loglik(p, s.ua, s.ub, w, cum);
+  ic_gradient(p, s.ua, s.ub, w, cum, d);
   double mx = 0.0;
   for (std::size_t j = 0; j < J; ++j) mx = std::fmax(mx, d[j] / W);
   r.kkt = mx - 1.0;

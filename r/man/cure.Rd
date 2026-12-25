@@ -26,7 +26,7 @@ covariates of the latency (the timing of the event among those who will have it)
 \code{cluster(id)}: a robust variance with the scores summed within the clusters \code{id}.
 \code{strata()}, \code{frailty()}, \code{tt()} and \code{offset()} are not available.}
 
-\item{data}{a data frame. Rows with missing values are removed.}
+\item{data}{a data frame. Rows with a missing value in a variable of either formula are removed.}
 
 \item{cure}{one-sided formula with the covariates of the cured fraction, for example
 \code{~ age + stage}. \code{NULL} (default) uses the covariates of \code{formula}; \code{~ 1}
@@ -75,7 +75,7 @@ Methods:
     \code{"cured"} (the cured fraction; no \code{times}); \code{se = TRUE} adds delta-method
     standard errors \cr
   \code{plot(fit, ...)} \tab fitted population survival against Kaplan-Meier, with the cured fraction; \code{legend}, \code{reference}
-    (the Kaplan-Meier curve), \code{col}, \code{lwd}; every text (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}) is the package text when not given, a string to replace it or \code{NULL} to remove it \cr
+    (the Kaplan-Meier curve; case weights are not used in either curve), \code{cured} (the line at the average cured fraction), \code{times} (positive), \code{col}, \code{lwd}; every text (\code{title}, \code{subtitle}, \code{xlab}, \code{ylab}, \code{caption}) is the package text when not given, a string to replace it or \code{NULL} to remove it \cr
   \code{residuals(fit, type)} \tab Cox-Snell, martingale, deviance \cr
 }
 }
@@ -109,13 +109,15 @@ In both, \eqn{S(t) \to \pi(z)} as \eqn{t \to \infty}.
 }
 \subsection{Estimation}{
 Maximum likelihood by Newton-Raphson with exact derivatives (those of \code{\link{parsurv}} for
-the latency; numerical for the generalized gamma); standard errors from the inverse observed
+the latency); standard errors from the inverse observed
 information. With delayed entry every contribution is divided by \eqn{S(entry \mid x, z)}.
 Starting values: the latency fitted to the event times alone, and the logit of the Kaplan-Meier
 estimate at the last time for the cured fraction (both weighted when \code{weights} are given).
 The likelihood can have several maxima when covariates enter the cured fraction; without \code{init} the
 fit is therefore also started with the cure coefficients at -1 and at +1 (standardised covariates, cure
-intercept at most -6), and the converged fit with the highest log-likelihood is kept.
+intercept at most -6), and the converged fit with the highest log-likelihood is kept. In samples of 4000
+subjects or more these two additional starts are first followed in a subsample of about 2000 subjects (every
+\eqn{k}-th in the order of the times); every fit that is kept is a maximum of the likelihood of all subjects.
 }
 \subsection{Weights and robust variance}{
 With \code{weights}, every subject contributes \eqn{w_i} times its log-likelihood; whole-number weights
@@ -174,10 +176,14 @@ with treatment (HR 0.70)."}
     latency and of the cured fraction, or fit \code{cure()} in each stratum.}
   \item{\code{the formula of the cured fraction may contain ordinary covariates only}}{\code{cluster()}
     belongs in the main formula; \code{strata()}, \code{tt()} and \code{frailty()} are not available.}
+  \item{\code{every subject has the event}}{without censored subjects there is no information on a cured fraction;
+    use \code{\link{parsurv}}.}
   \item{\code{weights must be finite and non-negative} (or numeric, or one per row)}{check the
     vector given to \code{weights}.}
   \item{\code{WARNING: the fit did NOT converge}}{often no plateau (the cured fraction drifts to 0)
     or too few events. Check the Kaplan-Meier curve; try a simpler latency or \code{cure = ~ 1}.}
+  \item{\code{a parameter is diverging or drifts on a flat likelihood}}{the likelihood keeps increasing towards a
+    cured fraction of 0 or 1, or a covariate effect without limit: these data do not determine it.}
   \item{A cured fraction near 0 or 1 with a huge standard error}{the cured fraction is not
     identified by these data.}
 }
@@ -217,7 +223,10 @@ clustered robust variance with the inverse numerical Hessian and the sandwich bu
 that code to \eqn{4 \times 10^{-9}} (relative); whole-number weights give the fit of replicated rows
 (\eqn{2 \times 10^{-16}}); \code{flexsurvcure} with the same weights reaches the same or a lower
 maximum (differences \eqn{\le 8 \times 10^{-6}}), cured fractions within \eqn{9 \times 10^{-6}}, and is
-about 100 times slower (\eqn{n} = 10000: 0.04 s against 3.4 s).
+about 50 to 100 times slower (\eqn{n} = 10000: 0.05 s against 3 s).
+With covariates in both parts (Weibull and log-normal, mixture and non-mixture, with delayed entry and with case weights;
+\eqn{n} = 500 to 50000), the Python packages \code{lifelines} and \code{survml} give the same coefficients to
+\eqn{7 \times 10^{-5}} and standard errors to \eqn{10^{-5}} (the tolerance of their optimisers).
 }
 
 \section{Editing the figure and drawing it yourself}{

@@ -13,7 +13,7 @@
     paste0("Splits: ", x@splitrule, if (s$splitmethod != "axis") paste0(", ", s$splitmethod),
            if (s$nsplit > 0L) paste0(", ", s$nsplit, " random cut points") else ", all cut points"),
     paste0("Rows per tree: ", switch(s$sample, subsample = paste0(format(s$sample_fraction), " of the rows without replacement"),
-                                     bootstrap = "bootstrap sample", none = "all rows",
+                                     bootstrap = if (s$sample_fraction == 1) "bootstrap sample" else paste0(format(s$sample_fraction), " of the rows with replacement"), none = "all rows",
                                      balanced = "the same number of every class, with replacement"), if (s$honesty) ", honest"),
     if (identical(s$class_rule, "rfq")) "Class rule: probability relative to the share of the class (RFQ)",
     if (identical(s$class_rule, "vote")) "Class rule: the class most trees predict",
