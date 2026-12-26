@@ -4,8 +4,9 @@ bibentry(
   author  = person("Habib", "Ezzatabadipour"),
   year    = "2026",
   note    = paste("R package version", meta$Version),
+  doi     = "10.5281/zenodo.24255827",
   url     = "https://github.com/stats9/SurvX",
   textVersion = paste0("Ezzatabadipour, H. (2026). SurvX: Survival Analysis, Competing Risks, ",
                        "Prediction and Trial Design. R package version ",
-                       meta$Version, ". https://github.com/stats9/SurvX")
+                       meta$Version, ". https://doi.org/10.5281/zenodo.24255827")
 )
