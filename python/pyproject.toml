@@ -5,17 +5,26 @@ build-backend = "scikit_build_core.build"
 [project]
 name = "survx"
 version = "0.1.0"
-description = "Survival, competing risks and cure regression models on a dependency-free C++ core (Python front end of SurvX)"
+description = "Survival and competing-risks analysis: estimation, regression, absolute risks, validation of predictions, trial design and simulation"
+keywords = ["survival analysis", "competing risks", "cumulative incidence", "Fine-Gray", "Cox model", "risk prediction", "calibration", "biostatistics"]
 readme = "README.md"
 requires-python = ">=3.12"
 license = "GPL-3.0-or-later"
-license-files = ["LICENSE.md"]
+license-files = ["LICENSE.md", "COPYRIGHTS"]
 authors = [{ name = "Habib Ezzatabadipour", email = "habibezati@outlook.com" }]
 dependencies = ["numpy>=1.23"]
 classifiers = [
+  "Development Status :: 4 - Beta",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Programming Language :: C++",
   "Topic :: Scientific/Engineering :: Mathematics",
+  "Topic :: Scientific/Engineering :: Medical Science Apps.",
   "Intended Audience :: Science/Research",
 ]
 
@@ -27,12 +36,14 @@ test = ["pytest", "scipy", "matplotlib>=3.8", "scikit-learn>=1.6"]
 
 [project.urls]
 Homepage = "https://github.com/stats9/SurvX"
+Documentation = "https://github.com/stats9/SurvX/tree/main/python"
+Changelog = "https://github.com/stats9/SurvX/blob/main/python/NEWS.md"
 Issues = "https://github.com/stats9/SurvX/issues"
 
 [tool.scikit-build]
 wheel.packages = ["src/survx"]
 wheel.py-api = "py3"
-sdist.include = ["core_vendor", "LICENSE.md"]
+sdist.include = ["core_vendor", "LICENSE.md", "COPYRIGHTS"]
 sdist.exclude = ["tests", "docs"]
 
 [tool.pytest.ini_options]

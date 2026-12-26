@@ -1,0 +1,92 @@
+# Wheels and source distribution of the Python package.
+# A change of the build files on main: builds and tests every wheel, publishes nothing.
+# Started by hand: builds and tests every wheel and publishes nothing, or publishes on TestPyPI when that is chosen.
+# Tag py-vX.Y.Z: builds, tests and publishes on PyPI (Trusted Publishing: this workflow is registered there with the environment "pypi",
+# on TestPyPI with "testpypi"). The wheels do not depend on the Python version: the compiled library is called through ctypes.
+on:
+  push:
+    tags: ['py-v*']
+    branches: [main]
+    paths: [.github/workflows/release-python.yaml, python/pyproject.toml, python/CMakeLists.txt]     # not looked at for tags
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Where to publish
+        type: choice
+        options: [nothing, testpypi]
+        default: nothing
+
+name: release-python
+
+permissions: read-all
+
+jobs:
+  wheels:
+    runs-on: ${{ matrix.os }}
+    name: wheels / ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pypa/cibuildwheel@v4.4.0
+        with:
+          package-dir: python
+        env:
+          CIBW_BUILD: "cp312-*"
+          CIBW_ARCHS: "native"
+          CIBW_TEST_EXTRAS: "test,pandas"
+          CIBW_TEST_COMMAND: "python -c \"import survx; survx.show_versions()\" && python -m pytest {package}/tests -q"
+          # musllinux wheels are built but not tested: some test dependencies may have no wheels there
+          CIBW_TEST_SKIP: "*-musllinux_*"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install build twine && python -m build --sdist python --outdir dist && python -m twine check --strict dist/*
+      - name: the tag is the version of the package
+        if: startsWith(github.ref, 'refs/tags/')
+        run: test "$GITHUB_REF_NAME" = "py-v$(sed -n 's/^version = "\(.*\)"/\1/p' python/pyproject.toml)"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+
+  testpypi:
+    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    needs: [wheels, sdist]
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  pypi:
+    if: startsWith(github.ref, 'refs/tags/py-v')
+    needs: [wheels, sdist]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
