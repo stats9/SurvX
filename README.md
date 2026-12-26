@@ -8,6 +8,7 @@
 [![CRAN check](https://github.com/stats9/SurvX/actions/workflows/check-cran.yaml/badge.svg)](https://github.com/stats9/SurvX/actions/workflows/check-cran.yaml)
 [![Python](https://github.com/stats9/SurvX/actions/workflows/python.yaml/badge.svg)](https://github.com/stats9/SurvX/actions/workflows/python.yaml)
 [![PyPI](https://img.shields.io/pypi/v/survx.svg)](https://pypi.org/project/survx/)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24255827-blue.svg)](https://doi.org/10.5281/zenodo.24255827)
 [![License: GPL (>= 3)](https://img.shields.io/badge/license-GPL%20(%3E%3D%203)-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 <!-- badges: end -->
 
@@ -1013,8 +1014,8 @@ More about the Python package: [python/README.md](python/README.md).
 citation("SurvX")
 ```
 
-Ezzatabadipour, H. (2026). *SurvX: Survival, Competing Risks and Cure Regression Models*. R package version 1.0.1.
-<https://github.com/stats9/SurvX>
+Ezzatabadipour, H. (2026). *SurvX: Survival Analysis, Competing Risks, Prediction and Trial Design*. R package version 1.0.1, Python package version 1.0.0.
+<https://doi.org/10.5281/zenodo.24255827>
 
 When you use the direct models, please also cite Jeong and Fine (2006, 2007). For the weighted and constrained estimators, also cite the
 references given above. Please report problems at <https://github.com/stats9/SurvX/issues>.

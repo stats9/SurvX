@@ -1,6 +1,7 @@
 # survx
 
 [![PyPI](https://img.shields.io/pypi/v/survx.svg)](https://pypi.org/project/survx/)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24255827-blue.svg)](https://doi.org/10.5281/zenodo.24255827)
 
 **Survival analysis, competing risks, prediction and trial design in Python.** survx is the Python front end of
 [SurvX](https://github.com/stats9/SurvX): the same C++ core as the R package and a complete port of it, with the same 105 functions, arguments, defaults,
@@ -316,4 +317,4 @@ The comparison with R packages is in the [README of SurvX](https://github.com/st
 
 ## License and citation
 
-GPL (>= 3). Ezzatabadipour, H. (2026). *SurvX: Survival, Competing Risks and Cure Regression Models*. <https://github.com/stats9/SurvX>. Problems: <https://github.com/stats9/SurvX/issues>.
+GPL (>= 3). Ezzatabadipour, H. (2026). *SurvX: Survival Analysis, Competing Risks, Prediction and Trial Design*. <https://doi.org/10.5281/zenodo.24255827>. Problems: <https://github.com/stats9/SurvX/issues>.
