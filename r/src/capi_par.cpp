@@ -320,15 +320,21 @@ int sc_par_predict2(int dist, int aft, int rp_scale, int nk, const double* knots
       const double* x = Xnew + static_cast<std::size_t>(i) * p;
       return type == 5 ? par_mean(sp, ti, x) : par_quantity(sp, ti, x, times[j], type);
     };
+    auto cumhaz = [&](const std::vector<double>& t, int i) {
+      std::vector<double> ti;
+      subject_theta(sp, nv, vuse, t, offset_new ? offset_new[i] : 0.0, nv > 0 ? Vnew + static_cast<std::size_t>(i) * nv : nullptr, ti);
+      return par_quantity(sp, ti, Xnew + static_cast<std::size_t>(i) * p, times[j], 2);
+    };
     if (average) {
       auto mean = [&](const std::vector<double>& t) { double s = 0; for (int i = 0; i < n_new; ++i) s += value(t, i); return s / n_new; };
       out[j] = mean(th);
-      if (out_se) out_se[j] = var && std::isfinite(out[j]) ? delta_se(mean, th, V) : kNaN;
+      if (out_se) out_se[j] = !var || !std::isfinite(out[j]) ? kNaN : type == 0 ? delta_se_survival(cumhaz, 0, n_new, th, V) : delta_se(mean, th, V);
     } else {
       for (int i = 0; i < n_new; ++i) {
         const std::size_t c = static_cast<std::size_t>(i) * nt + j;
         out[c] = value(th, i);
-        if (out_se) out_se[c] = var && std::isfinite(out[c]) ? delta_se([&](const std::vector<double>& t) { return value(t, i); }, th, V) : kNaN;
+        if (out_se) out_se[c] = !var || !std::isfinite(out[c]) ? kNaN : type == 0 ? delta_se_survival(cumhaz, i, i + 1, th, V)
+                                         : delta_se([&](const std::vector<double>& t) { return value(t, i); }, th, V);
       }
     }
   }
@@ -623,15 +629,17 @@ int sc_par_predict(int dist, int aft, int nk, const double* knots, int p, const 
   const VarRoot V = var ? VarRoot(P, var) : VarRoot();
   for (int j = 0; j < nt; ++j) {
     auto value = [&](const std::vector<double>& t, int i) { return par_quantity(sp, t, Xnew + static_cast<std::size_t>(i) * p, times[j], type); };
+    auto cumhaz = [&](const std::vector<double>& t, int i) { return par_quantity(sp, t, Xnew + static_cast<std::size_t>(i) * p, times[j], 2); };
     if (average) {
       auto mean = [&](const std::vector<double>& t) { double s = 0; for (int i = 0; i < n_new; ++i) s += value(t, i); return s / n_new; };
       out[j] = mean(th);
-      if (out_se) out_se[j] = var && std::isfinite(out[j]) ? delta_se(mean, th, V) : kNaN;
+      if (out_se) out_se[j] = !var || !std::isfinite(out[j]) ? kNaN : type == 0 ? delta_se_survival(cumhaz, 0, n_new, th, V) : delta_se(mean, th, V);
     } else {
       for (int i = 0; i < n_new; ++i) {
         const std::size_t c = static_cast<std::size_t>(i) * nt + j;
         out[c] = value(th, i);
-        if (out_se) out_se[c] = var && std::isfinite(out[c]) ? delta_se([&](const std::vector<double>& t) { return value(t, i); }, th, V) : kNaN;
+        if (out_se) out_se[c] = !var || !std::isfinite(out[c]) ? kNaN : type == 0 ? delta_se_survival(cumhaz, i, i + 1, th, V)
+                                         : delta_se([&](const std::vector<double>& t) { return value(t, i); }, th, V);
       }
     }
   }

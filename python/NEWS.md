@@ -4,8 +4,14 @@ Project rules: a change of numerical results needs an explicit "numerical change
 The Python package is a complete port of the R package (ADR-009); entries below record what
 changed in the shared core and in the Python formula layer, and what the port must still follow from R.
 
+# survx 1.0.0 (first release)
+
+The comparisons of the README (run `jss2026`) were made with the state before the release, numbered 0.1.0.
+
 ## Same results on every processor (2026-12-26)
 
+* **Numerical change** `predict(type="survival", se=True)` and the curves of `parsurv()`: standard errors at very early times, where the survival probability is close to 1, lost digits (relative error 1e-8 for 1 - S = 3e-6, up to a few percent below 1e-10, other digits
+  on other systems); the difference is now taken on the scale of the cumulative hazard. Elsewhere the results agree to rounding.
 * On Linux and macOS a library built for processors with a fused multiply-add gave other last digits; for a Cox model without information (one event with one subject at risk) a standard error of 1e8 instead of none. The core is built with `-ffp-contract=off`.
 * **Numerical change** `roc_curve(smooth="binormal")`: negative predictive value at the upper end of the curve; deviance residuals next to zero. See `r/NEWS.md`.
 

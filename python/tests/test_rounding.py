@@ -55,3 +55,28 @@ def test_no_information_is_no_information_on_every_processor():
     """One event whose risk set is one subject: the information is x^2 - x^2 = 0 and not 1e-17."""
     f = survx.cox("Event(time, status) ~ v", {"time": [1.0, 2.0, 3.0], "status": [0, 0, 1], "v": [0.3, 0.5, 0.9]})
     assert not f.converged and np.isnan(np.asarray(f.vcov().values)).all()
+
+
+@pytest.mark.parametrize("average", [False, True])
+def test_standard_error_of_a_survival_probability_near_one(average):
+    """Log-normal model: S = Phi(-w), w = (log t - u) / sigma, exact gradient dS/du = phi(w) / sigma, dS/dlog(sigma) = w phi(w)."""
+    rng = np.random.default_rng(8)
+    x = rng.integers(0, 2, 200)
+    t = np.exp(0.5 + 0.4 * x + 0.9 * rng.standard_normal(200))
+    c = rng.uniform(0.5, 8, 200)
+    d = {"t": np.minimum(t, c), "e": (t <= c).astype(int), "x": x}
+    f = survx.parsurv("Event(t, e) ~ x", d, baseline="lognormal")
+    at = np.array([1e-3, 0.01, 0.05, 0.5, 2, 6])
+    b, V = np.asarray(f.coefficients, dtype=float), np.asarray(f.vcov_model, dtype=float)
+    theta = np.asarray(f.predict({"x": [0, 1]}, type="quantile", p=[0.5]), dtype=float)[:, 0]          # exp(u)
+    sigma = np.log(np.asarray(f.predict({"x": [0]}, type="quantile", p=[0.8413447460685429]), dtype=float)[0, 0] / theta[0])
+    gradient = []
+    for x0, u in zip((0, 1), np.log(theta)):
+        w = (np.log(at) - u) / sigma
+        phi = np.exp(-w * w / 2) / np.sqrt(2 * np.pi)
+        gradient.append(np.stack([phi / sigma, x0 * phi / sigma, w * phi], axis=1))
+    gradient = [np.mean(gradient, axis=0)] if average else gradient
+    assert V.shape == (3, 3) and len(b) >= 1
+    want = np.array([np.sqrt(np.einsum("ij,jk,ik->i", g, V, g)) for g in gradient])
+    got = np.asarray(f.predict({"x": [0, 1]}, times=at, se=True, average=average)["se"], dtype=float).reshape(want.shape)
+    np.testing.assert_allclose(got, want, rtol=2e-7)

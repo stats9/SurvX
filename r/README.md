@@ -361,7 +361,7 @@ econml and pytmle (causal effects, pytmle also with competing risks), gsdesign (
 | Multi-state models beyond competing risks |  |  |  |  | ✓ |  |  |
 | Recurrent events |  |  |  |  | ✓ |  |  |
 
-Versions: survx 0.1.0, lifelines 0.30.3, scikit-survival 0.28.0, statsmodels 0.15.0, surpyval 0.34, comprisk 0.13.1, pycmprsk 1.0.0.
+Versions: survx 1.0.0 (compared before its release, then numbered 0.1.0), lifelines 0.30.3, scikit-survival 0.28.0, statsmodels 0.15.0, surpyval 0.34, comprisk 0.13.1, pycmprsk 1.0.0.
 <!-- end of table -->
 
 ### R: accuracy and speed

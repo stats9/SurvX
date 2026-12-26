@@ -37,6 +37,8 @@ jobs:
           CIBW_BUILD: "cp312-*"
           CIBW_ARCHS: "native"
           CIBW_TEST_EXTRAS: "test,pandas"
+          CIBW_TEST_REQUIRES: "pytest-github-actions-annotate-failures"     # names of failed tests in the summary of the run
+          CIBW_ENVIRONMENT_PASS_LINUX: "GITHUB_ACTIONS"
           CIBW_TEST_COMMAND: "python -c \"import survx; survx.show_versions()\" && python -m pytest {package}/tests -q"
           # musllinux wheels are built but not tested: some test dependencies may have no wheels there
           CIBW_TEST_SKIP: "*-musllinux_*"

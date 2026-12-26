@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "survx"
-version = "0.1.0"
+version = "1.0.0"
 description = "Survival and competing-risks analysis: estimation, regression, absolute risks, validation of predictions, trial design and simulation"
 keywords = ["survival analysis", "competing risks", "cumulative incidence", "Fine-Gray", "Cox model", "risk prediction", "calibration", "biostatistics"]
 readme = "README.md"
@@ -14,7 +14,7 @@ license-files = ["LICENSE.md", "COPYRIGHTS"]
 authors = [{ name = "Habib Ezzatabadipour", email = "habibezati@outlook.com" }]
 dependencies = ["numpy>=1.23"]
 classifiers = [
-  "Development Status :: 4 - Beta",
+  "Development Status :: 5 - Production/Stable",
   "Operating System :: Microsoft :: Windows",
   "Operating System :: MacOS",
   "Operating System :: POSIX :: Linux",

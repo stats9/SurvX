@@ -1622,4 +1622,27 @@ template <class Q> double delta_se(Q&& q, const std::vector<double>& th, const V
   return std::isfinite(v) ? std::sqrt(v) : std::numeric_limits<double>::quiet_NaN();
 }
 
+// The same standard error for the mean of S_i = exp(-H_i) over i = from, ..., to - 1 (one subject: S itself); H(theta, i) is the cumulative
+// hazard. The difference of two survival probabilities is taken as S_a - S_b = -S_b expm1(H_b - H_a): where S is close to 1 (early times)
+// the difference of the probabilities themselves keeps only the digits that 1 - S has left, about 1e-16 / (1 - S).
+template <class Q> double delta_se_survival(Q&& H, int from, int to, const std::vector<double>& th, const VarRoot& root) {
+  if (!root.ok) return std::numeric_limits<double>::quiet_NaN();
+  const std::size_t P = th.size();
+  std::vector<double> up(P), dn(P);
+  double v = 0.0;
+  for (std::size_t k = 0; k < root.rank(); ++k) {
+    const double* d = root.dir(k);
+    for (std::size_t j = 0; j < P; ++j) { up[j] = th[j] + kDeltaStep * d[j]; dn[j] = th[j] - kDeltaStep * d[j]; }
+    double sum = 0.0;
+    for (int i = from; i < to; ++i) {
+      const double a = H(up, i), b = H(dn, i);
+      if (!std::isfinite(a) || !std::isfinite(b)) sum += std::exp(-a) - std::exp(-b);
+      else sum += a >= b ? std::exp(-b) * std::expm1(b - a) : -std::exp(-a) * std::expm1(a - b);
+    }
+    const double g = sum / (to - from) / (2.0 * kDeltaStep);
+    v += g * g;
+  }
+  return std::isfinite(v) ? std::sqrt(v) : std::numeric_limits<double>::quiet_NaN();
+}
+
 }  // namespace survcore
