@@ -1622,9 +1622,15 @@ template <class Q> double delta_se(Q&& q, const std::vector<double>& th, const V
   return std::isfinite(v) ? std::sqrt(v) : std::numeric_limits<double>::quiet_NaN();
 }
 
+// exp(-a) - exp(-b), the difference of two survival probabilities from their cumulative hazards, as exp(-b) expm1(b - a): where both are
+// close to 1 (early times) the difference of the probabilities themselves keeps only the digits that 1 - S has left, about 1e-16 / (1 - S)
+inline double survival_difference(double a, double b) {
+  if (!std::isfinite(a) || !std::isfinite(b)) return std::exp(-a) - std::exp(-b);
+  return a >= b ? std::exp(-b) * std::expm1(b - a) : -std::exp(-a) * std::expm1(a - b);
+}
+
 // The same standard error for the mean of S_i = exp(-H_i) over i = from, ..., to - 1 (one subject: S itself); H(theta, i) is the cumulative
-// hazard. The difference of two survival probabilities is taken as S_a - S_b = -S_b expm1(H_b - H_a): where S is close to 1 (early times)
-// the difference of the probabilities themselves keeps only the digits that 1 - S has left, about 1e-16 / (1 - S).
+// hazard. The differences are those of survival_difference().
 template <class Q> double delta_se_survival(Q&& H, int from, int to, const std::vector<double>& th, const VarRoot& root) {
   if (!root.ok) return std::numeric_limits<double>::quiet_NaN();
   const std::size_t P = th.size();
@@ -1634,11 +1640,7 @@ template <class Q> double delta_se_survival(Q&& H, int from, int to, const std::
     const double* d = root.dir(k);
     for (std::size_t j = 0; j < P; ++j) { up[j] = th[j] + kDeltaStep * d[j]; dn[j] = th[j] - kDeltaStep * d[j]; }
     double sum = 0.0;
-    for (int i = from; i < to; ++i) {
-      const double a = H(up, i), b = H(dn, i);
-      if (!std::isfinite(a) || !std::isfinite(b)) sum += std::exp(-a) - std::exp(-b);
-      else sum += a >= b ? std::exp(-b) * std::expm1(b - a) : -std::exp(-a) * std::expm1(a - b);
-    }
+    for (int i = from; i < to; ++i) sum += survival_difference(H(up, i), H(dn, i));
     const double g = sum / (to - from) / (2.0 * kDeltaStep);
     v += g * g;
   }

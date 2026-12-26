@@ -733,6 +733,20 @@ int sc_parcsc_predict2(int K, const int* dist, const int* aft, const int* nk, co
     if (!var) { std::fill(out_se, out_se + est.size(), kNaN); return 0; }
     // the delta method of delta_se() (parametric.hpp), cause by cause (the covariance is block diagonal), for all outputs at once
     std::vector<double> up, dn, v2(est.size(), 0.0);
+    // overall survival, S = exp(-sum_c H_c): from the cumulative hazards (survival_difference), without the integrals of the incidences
+    const std::size_t cells = static_cast<std::size_t>(n_new) * nt;
+    auto cumhaz = [&](int c, const std::vector<double>& a, std::vector<double>& H) {
+      const std::vector<double> th(a.begin() + off[c], a.begin() + off[c + 1]);
+      std::vector<double> ti;
+      H.resize(cells);
+      for (int i = 0; i < n_new; ++i) {
+        subject_theta(sp[c], nv, vu[c], th, offset_new ? offset_new[static_cast<std::size_t>(c) * n_new + i] : 0.0,
+                      nv > 0 ? Vnew + static_cast<std::size_t>(i) * nv : nullptr, ti);
+        const double* x = Xnew ? Xnew + static_cast<std::size_t>(i) * p : nullptr;
+        for (int j = 0; j < nt; ++j) H[static_cast<std::size_t>(i) * nt + j] = par_quantity(sp[c], ti, x, tm[j], 2);
+      }
+    };
+    std::vector<double> others(k == 0 ? cells : 0), Hc;
     std::size_t voff = 0;
     for (int c = 0; c < K; ++c) {
       const std::size_t Pc = off[c + 1] - off[c];
@@ -740,11 +754,22 @@ int sc_parcsc_predict2(int K, const int* dist, const int* aft, const int* nk, co
       voff += Pc * Pc;
       if (!root.ok) { std::fill(out_se, out_se + est.size(), kNaN); return 0; }
       std::vector<double> moved = all;
-      for (std::size_t k = 0; k < root.rank(); ++k) {
-        const double* d = root.dir(k);
+      if (k == 0) {
+        std::fill(others.begin(), others.end(), 0.0);
+        for (int o = 0; o < K; ++o) if (o != c) { cumhaz(o, all, Hc); for (std::size_t q = 0; q < cells; ++q) others[q] += Hc[q]; }
+      }
+      for (std::size_t r = 0; r < root.rank(); ++r) {
+        const double* d = root.dir(r);
         for (std::size_t j = 0; j < Pc; ++j) moved[off[c] + j] = all[off[c] + j] + kDeltaStep * d[j];
-        curve(moved, up);
+        if (k == 0) cumhaz(c, moved, up); else curve(moved, up);
         for (std::size_t j = 0; j < Pc; ++j) moved[off[c] + j] = all[off[c] + j] - kDeltaStep * d[j];
+        if (k == 0) {
+          cumhaz(c, moved, dn);
+          std::vector<double> diff(est.size(), 0.0);
+          for (std::size_t q = 0; q < cells; ++q) diff[average ? q % nt : q] += survival_difference(others[q] + up[q], others[q] + dn[q]);
+          for (std::size_t q = 0; q < est.size(); ++q) { const double g = diff[q] / (average ? n_new : 1) / (2.0 * kDeltaStep); v2[q] += g * g; }
+          continue;
+        }
         curve(moved, dn);
         for (std::size_t q = 0; q < est.size(); ++q) { const double g = (up[q] - dn[q]) / (2.0 * kDeltaStep); v2[q] += g * g; }
       }
@@ -931,19 +956,32 @@ int sc_cure_predict(int dist, int aft, int nk, const double* knots, int pl, int 
       case 1: return h;
       case 2: return su;
       case 3: return pi;
-      default: return -std::log(S);
+      default: return cure_cumhaz(m, a, xl, xc, t);
     }
   };
+  const bool survival = type == 0 || type == 2;
+  std::vector<char> upper(survival ? n_new : 0);
   for (int j = 0; j < nt; ++j) {
+    // survival probabilities: the differences of the delta method on the side, S or 1 - S, that is the smaller one at the estimate
+    auto side = [&](const std::vector<double>& a, int i) {
+      return cure_surv_side(m, a, Xl + static_cast<std::size_t>(i) * pl, Xc + static_cast<std::size_t>(i) * pc, times[j], type == 2, upper[i] != 0);
+    };
+    if (survival && out_se && var)
+      for (int i = 0; i < n_new; ++i) upper[i] = value(th, i, times[j]) > 0.5;
     if (average) {
       auto mean = [&](const std::vector<double>& a) { double s = 0; for (int i = 0; i < n_new; ++i) s += value(a, i, times[j]); return s / n_new; };
       out[j] = mean(th);
-      if (out_se) out_se[j] = var && std::isfinite(out[j]) ? delta_se(mean, th, V) : kNaN;
+      if (out_se) out_se[j] = !var || !std::isfinite(out[j]) ? kNaN : delta_se([&](const std::vector<double>& a) {
+        if (!survival) return mean(a);
+        double s = 0;
+        for (int i = 0; i < n_new; ++i) s += side(a, i);
+        return s / n_new;
+      }, th, V);
     } else {
       for (int i = 0; i < n_new; ++i) {
         const std::size_t c = static_cast<std::size_t>(i) * nt + j;
         out[c] = value(th, i, times[j]);
-        if (out_se) out_se[c] = var && std::isfinite(out[c]) ? delta_se([&](const std::vector<double>& a) { return value(a, i, times[j]); }, th, V) : kNaN;
+        if (out_se) out_se[c] = !var || !std::isfinite(out[c]) ? kNaN : delta_se([&](const std::vector<double>& a) { return survival ? side(a, i) : value(a, i, times[j]); }, th, V);
       }
     }
   }
@@ -976,8 +1014,7 @@ int sc_cure_residuals(int dist, int aft, int nk, const double* knots, int pl, in
   m.pc = pc; m.mixture = mixture != 0;
   const std::vector<double> th(theta, theta + m.npar());
   auto cumhaz = [&](int i, double t) {
-    double h, su, pi;
-    return -std::log(cure_surv(m, th, Xl + static_cast<std::size_t>(i) * pl, Xc + static_cast<std::size_t>(i) * pc, t, &h, &su, &pi));
+    return cure_cumhaz(m, th, Xl + static_cast<std::size_t>(i) * pl, Xc + static_cast<std::size_t>(i) * pc, t);
   };
   for (int i = 0; i < n; ++i) {
     double H = cumhaz(i, time[i]);

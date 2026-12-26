@@ -1,7 +1,8 @@
 # SurvX 1.0.1
 
-- **Numerical change** `predict(type = "survival", se = TRUE)` and the curves of `parsurv()`: standard errors at very early times, where the survival probability is close to 1, lost digits (relative error 1e-8 for 1 - S = 3e-6, up to a few percent below 1e-10, other digits
-  on other systems); the difference is now taken on the scale of the cumulative hazard. Elsewhere the results agree to rounding.
+- **Numerical change** `predict(type = "survival", se = TRUE)` and the curves of `parsurv()`, `cure()` and (overall survival) `csc()` with parametric baselines: standard errors at very early times, where the survival probability is close to 1, lost digits (relative error 1e-8 for 1 - S = 3e-6, up to a few percent below 1e-10, other digits
+  on other systems); the differences of the delta method are now taken from
+  the cumulative hazards or from 1 - S. The cumulative hazard of `cure()` at such times has all digits too. Elsewhere the results agree to about 1e-10. The standard errors of the overall survival of `csc()` take about a quarter of the time.
 - **Numerical change** `roc_curve(smooth = "binormal")`: the negative predictive value at the upper end of the curve (sensitivity within about 1e-12 of 1) lost digits, and was 1 or `NaN` at the last points; it is
   computed from the complementary probabilities. Elsewhere nothing changes.
 - **Numerical change** deviance residuals next to zero (martingale residual below about 1e-7 in size) had few right digits and could be `NaN` on Apple silicon; they are computed by a series. Other residuals agree to

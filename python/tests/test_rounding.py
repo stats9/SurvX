@@ -80,3 +80,82 @@ def test_standard_error_of_a_survival_probability_near_one(average):
     want = np.array([np.sqrt(np.einsum("ij,jk,ik->i", g, V, g)) for g in gradient])
     got = np.asarray(f.predict({"x": [0, 1]}, times=at, se=True, average=average)["se"], dtype=float).reshape(want.shape)
     np.testing.assert_allclose(got, want, rtol=2e-7)
+
+
+EARLY = np.array([1e-9, 1e-5, 1e-3, 0.05, 0.5, 2, 6])
+
+
+def weibull(theta, x, t):
+    """Cumulative hazard exp(b0 + b1 x) t^exp(s) and its exact gradient in (b0, b1, s), one row per time."""
+    H = np.exp(theta[0] + theta[1] * x) * t ** np.exp(theta[2])
+    return H, np.stack([H, x * H, H * np.exp(theta[2]) * np.log(t)], axis=1)
+
+
+def delta(gradient, V):
+    return np.sqrt(np.einsum("ij,jk,ik->i", gradient, V, gradient))
+
+
+def two_causes():
+    rng = np.random.default_rng(11)
+    x = rng.integers(0, 2, 400)
+    a, b = 3 * np.exp(-0.3 * x) * rng.weibull(1.3, 400), 5 * rng.weibull(0.9, 400)
+    c = rng.uniform(1, 9, 400)
+    return {"t": np.minimum(np.minimum(a, b), c), "e": np.where(np.minimum(a, b) > c, 0, np.where(a < b, 1, 2)), "x": x}
+
+
+@pytest.mark.parametrize("average", [False, True])
+@pytest.mark.parametrize("kind", ["mixture", "nonmixture"])
+def test_standard_errors_of_the_cure_model_near_one(kind, average):
+    """Weibull latency: survival of the population and of the uncured, and -log S, against the exact gradient."""
+    rng = np.random.default_rng(12)
+    x = rng.integers(0, 2, 500)
+    t = np.where(rng.random(500) < 0.3, np.inf, 2 * np.exp(-0.4 * x) * rng.weibull(1.3, 500))
+    c = rng.uniform(1, 9, 500)
+    f = survx.cure("Event(t, e) ~ x", {"t": np.minimum(t, c), "e": (t <= c).astype(int), "x": x}, cure="~ 1", type=kind)
+    theta, V = np.asarray(f.coefficients, dtype=float), np.asarray(f.vcov(), dtype=float)
+    assert V.shape == (4, 4)
+    pi = 1 / (1 + np.exp(-theta[3]))
+    want = {"survival": [], "uncured": [], "cumhaz": []}
+    value = []
+    for x0 in (0, 1):
+        H, g = weibull(theta, x0, EARLY)
+        Fu, zero = -np.expm1(-H), np.zeros((EARLY.size, 1))
+        gu = np.hstack([np.exp(-H)[:, None] * g, zero])                                      # gradient of F_u
+        if kind == "mixture":
+            F = (1 - pi) * Fu
+            gF = (1 - pi) * gu
+            gF[:, 3] = -pi * (1 - pi) * Fu
+            total, gH = -np.log1p(-F), gF / (1 - F)[:, None]
+        else:
+            total, gH = -np.log(pi) * Fu, -np.log(pi) * gu
+            gH[:, 3] = -(1 - pi) * Fu
+        value.append(total)
+        want["survival"].append(-np.exp(-total)[:, None] * gH)
+        want["uncured"].append(gu)
+        want["cumhaz"].append(gH)
+    for what, gradients in want.items():
+        got = f.predict({"x": [0, 1]}, times=EARLY, type=what, se=True, average=average)
+        exact = [delta(g, V) for g in ([np.mean(gradients, axis=0)] if average else gradients)]
+        np.testing.assert_allclose(np.asarray(got["se"], dtype=float).reshape(-1), np.ravel(exact), rtol=2e-7, err_msg=what)
+        if what == "cumhaz":
+            np.testing.assert_allclose(np.asarray(got["est"], dtype=float).reshape(-1), np.ravel(np.mean(value, axis=0) if average else value), rtol=1e-12)
+
+
+@pytest.mark.parametrize("average", [False, True])
+def test_standard_error_of_the_overall_survival_of_a_parametric_csc(average):
+    d = two_causes()
+    f = survx.csc("Event(t, e) ~ x", d, baseline="weibull")
+    parts = [survx.parsurv("Event(t, e) ~ x", {**d, "e": (d["e"] == k).astype(int)}, baseline="weibull") for k in (1, 2)]
+    fits = []
+    for p in parts:
+        theta, V = np.asarray(p.coefficients, dtype=float), np.asarray(p.vcov(), dtype=float)
+        assert V.shape == (3, 3)
+        fits.append((V, [weibull(theta, x0, EARLY) for x0 in (0, 1)]))
+    S = [np.exp(-sum(rows[i][0] for _, rows in fits)) for i in (0, 1)]
+    exact = []
+    for i in (0, 1):
+        exact.append(np.sqrt(sum(delta(S[i][:, None] * rows[i][1], V) ** 2 for V, rows in fits)))
+    if average:
+        exact = [np.sqrt(sum(delta(np.mean([S[i][:, None] * rows[i][1] for i in (0, 1)], axis=0), V) ** 2 for V, rows in fits))]
+    got = f.predict({"x": [0, 1]}, times=EARLY, type="survival", se=True, average=average)
+    np.testing.assert_allclose(np.asarray(got["se"], dtype=float).reshape(-1), np.ravel(exact), rtol=2e-7)

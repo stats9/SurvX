@@ -280,4 +280,33 @@ inline double cure_surv(const CureModel& m, const std::vector<double>& th, const
   return S;
 }
 
+// Survival S(t) of the population (uncured false) or of the uncured (true); with minus_failure the value S - 1 = -F, computed without the
+// subtraction. Both have the same derivatives; a difference of two values keeps its digits with the one that is smaller in size.
+inline double cure_surv_side(const CureModel& m, const std::vector<double>& th, const double* xl, const double* xc, double t, bool uncured,
+                             bool minus_failure) {
+  const double H = par_hazard(m.sp, th, xl, t).H;
+  if (uncured) return minus_failure ? std::expm1(-H) : std::exp(-H);
+  const int c0 = m.sp.npar();
+  double c = th[c0];
+  for (int j = 0; j < m.pc; ++j) c += xc[j] * th[c0 + 1 + j];
+  if (m.mixture) {
+    const double q = 1.0 / (1.0 + std::exp(c));             // 1 - pi
+    return minus_failure ? q * std::expm1(-H) : 1.0 / (1.0 + std::exp(-c)) + q * std::exp(-H);
+  }
+  const double Hp = std::log1p(std::exp(-c)) * std::expm1(-H);
+  return minus_failure ? std::expm1(Hp) : std::exp(Hp);
+}
+
+// Cumulative hazard -log S(t) of the population, from the probability 1 - S where that is the smaller one: at early times S is close to 1 and its logarithm has few digits.
+inline double cure_cumhaz(const CureModel& m, const std::vector<double>& th, const double* xl, const double* xc, double t) {
+  const double Hu = par_hazard(m.sp, th, xl, t).H;
+  const int c0 = m.sp.npar();
+  double c = th[c0];
+  for (int j = 0; j < m.pc; ++j) c += xc[j] * th[c0 + 1 + j];
+  const double Fu = -std::expm1(-Hu);
+  if (!m.mixture) return std::log1p(std::exp(-c)) * Fu;
+  const double F = Fu / (1.0 + std::exp(c));                // (1 - pi) F_u
+  return F < 0.5 ? -std::log1p(-F) : -std::log(1.0 / (1.0 + std::exp(-c)) + std::exp(-Hu) / (1.0 + std::exp(c)));
+}
+
 }  // namespace survcore
