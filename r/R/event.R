@@ -158,7 +158,7 @@ print.SurvXEvent <- function(x, ...) {
   m <- unclass(y)
   cols <- if ("entry" %in% colnames(m)) c("time", "entry") else "time"
   v <- as.double(m[, cols])
-  r <- .C("SX_timefix", length(v), v = v, as.double(tol), changed = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  r <- .C(SX_timefix, length(v), v = v, as.double(tol), changed = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "time values")
   if (!r$changed) return(y)
   m[, cols] <- r$v

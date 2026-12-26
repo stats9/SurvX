@@ -253,7 +253,7 @@ brier_score <- function(time, status, risk, t, cause = 1L, se = FALSE, weights =
     if (isTRUE(se)) out <- c(out, se = unname(a["brier_se"]))
     return(out)
   }
-  r <- .C("SX_brier", as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.double(risk), as.double(t),
+  r <- .C(SX_brier, as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.double(risk), as.double(t),
           brier = double(1), null = double(1), ipa = double(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "brier_score")
   out <- c(brier = r$brier, brier_null = r$null, ipa = r$ipa)
@@ -275,7 +275,7 @@ auc_t <- function(time, status, risk, t, cause = 1L, se = FALSE, level = 0.95, w
     if (!isTRUE(se)) return(unname(a["auc"]))
     return(c(auc = unname(a["auc"]), se = unname(a["auc_se"]), lower = unname(a["auc_lower"]), upper = unname(a["auc_upper"])))
   }
-  r <- .C("SX_auc", as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.double(risk), as.double(t),
+  r <- .C(SX_auc, as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.double(risk), as.double(t),
           auc = double(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "auc_t")
   if (!isTRUE(se)) return(r$auc)
@@ -304,7 +304,7 @@ calibration <- function(time, status, risk, t, cause = 1L, groups = 10L, level =
   if (smoother == "none" && !is.null(band) && band > 0L)
     stop("calibration: 'band' is the band of the smooth calibration curve, which smoother = \"none\" leaves out; use smoother = \"spline\" or \"pseudo\"", call. = FALSE)
   des <- .assess_design(weights, cluster, NULL, n, "calibration"); cw <- des$w; cl <- des$cl
-  r <- .C("SX_calibration", as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.double(risk), as.double(t),
+  r <- .C(SX_calibration, as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.double(risk), as.double(t),
           as.integer(groups), pred = double(groups), obs = double(groups), size = double(groups), error = double(1),
           m = integer(1), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "calibration")
@@ -321,7 +321,7 @@ calibration <- function(time, status, risk, t, cause = 1L, groups = 10L, level =
     a[c("ici", "e50", "e90")] <- sm$out[1:3]
   } else {
     o <- order(risk)
-    sm <- .C("SX_smooth_calibration", as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.double(risk),
+    sm <- .C(SX_smooth_calibration, as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.double(risk),
              as.double(t), observed = double(n), out = double(3), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw), 0L, double(1), double(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     if (sm$rc < 0L) .sx_rc(sm$rc, "calibration")
     smooth <- if (sm$rc == 0L) data.frame(predicted = as.double(risk)[o], observed = sm$observed[o]) else NULL
@@ -349,7 +349,7 @@ calibration <- function(time, status, risk, t, cause = 1L, groups = 10L, level =
 # smooth calibration by pseudo-values (core): the curve at the subjects and, with 'grid', at stated predicted risks
 .sx_pseudo_calibration <- function(time, status, risk, t, cause, bandwidth, grid = NULL) {
   n <- length(time); ng <- length(grid)
-  r <- .C("SX_pseudo_calibration", as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.double(risk), as.double(t),
+  r <- .C(SX_pseudo_calibration, as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.double(risk), as.double(t),
           if (is.null(bandwidth)) NA_real_ else as.double(bandwidth), observed = double(n), pseudo = double(n), out = double(4),
           as.integer(ng), if (ng) as.double(grid) else double(1), grid_obs = double(max(ng, 1L)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   if (r$rc < 0L) .sx_rc(r$rc, "calibration")

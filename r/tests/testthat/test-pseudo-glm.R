@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # pseudo_glm() (ADR-017): pseudo-observations, estimating equation and sandwich variance against independent computations
 skip_if_not_installed("survival")
 

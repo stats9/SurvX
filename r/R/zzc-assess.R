@@ -1567,7 +1567,7 @@ S7::method(plot, RiskAssessment) <- function(x, what = c("calibration", "brier",
         tryCatch(.sx_check_collinear(X, "covariates of the censoring model"),
                  error = function(e) stop("censoring = ", deparse(censoring), ": ", conditionMessage(e), call. = FALSE))
       }
-      r <- .C("SX_ipcw_weights", as.integer(n), as.double(time), as.integer(status), as.integer(type), as.integer(if (is.null(X)) 0L else ncol(X)),
+      r <- .C(SX_ipcw_weights, as.integer(n), as.double(time), as.integer(status), as.integer(type), as.integer(if (is.null(X)) 0L else ncol(X)),
               if (is.null(X)) double(1) else .rm(X), as.integer(!is.null(strata)), if (is.null(strata)) integer(1) else as.integer(strata),
               as.integer(nt), as.double(times), W = double(n * nt), gown = double(n), as.integer(!is.null(cwt)), if (is.null(cwt)) double(1) else as.double(cwt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
       if (r$rc == -5L) stop("censoring = ", deparse(censoring), ": the Cox model for the censoring time did not converge (too few censored subjects for the number of covariates, or separation); use fewer covariates or ~ strata()", call. = FALSE)
@@ -1608,7 +1608,7 @@ S7::method(plot, RiskAssessment) <- function(x, what = c("calibration", "brier",
   mm <- tryCatch(stats::model.matrix(stats::reformulate(paste0("`", cols, "`")), d), error = function(e) NULL)
   if (is.null(mm) || nrow(mm) != nrow(d)) return(cols)
   term <- attr(mm, "assign")[-1L]; X <- mm[, -1L, drop = FALSE]
-  r <- .C("SX_collinear", nrow(X), ncol(X), .rm(X), integer(0), 0L, 1e-7, out = integer(ncol(X)), ndep = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  r <- .C(SX_collinear, nrow(X), ncol(X), .rm(X), integer(0), 0L, 1e-7, out = integer(ncol(X)), ndep = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   if (r$rc != 0L) return(cols)
   cols[setdiff(seq_along(cols), term[r$out[seq_len(r$ndep)] + 1L])]
 }

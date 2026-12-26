@@ -102,7 +102,7 @@ sim_trial <- function(accrual, followup, events = NULL, calendar = NULL, count =
   if (is.numeric(a) && a == 0) return(list(entry = rep(0, n), end = tr$followup, text = "all subjects enter at time 0"))
   cut <- if (is.list(a)) a$cut else c(0, a); rate <- if (is.list(a)) a$rate else 1
   s <- .seed_plus(seed, 30001L)
-  r <- .with_seed(s, .C("SX_trial_accrual", as.integer(n), length(rate), as.double(cut), as.double(rate), as.double(s), as.integer(!.seed_core(s)),
+  r <- .with_seed(s, .C(SX_trial_accrual, as.integer(n), length(rate), as.double(cut), as.double(rate), as.double(s), as.integer(!.seed_core(s)),
                         entry = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
   .sx_rc(r$rc, "entry times of the trial")
   list(entry = r$entry, end = .sx_ew("add", cut[length(cut)], tr$followup),
@@ -116,7 +116,7 @@ sim_trial <- function(accrual, followup, events = NULL, calendar = NULL, count =
   if (is.null(tr$events) && is.null(cal)) cal <- end
   if (!is.null(cal) && any(.sx_cmp("gt", cal, end))) stop("'calendar' has an analysis after the end of the study (accrual + followup = ", format(end), ")", call. = FALSE)
   nev <- length(tr$events); nl <- if (nev) nev else length(cal)
-  r <- .C("SX_trial_looks", length(entry), as.double(entry), as.double(time), counted, as.integer(nev), as.double(if (nev) tr$events else 0),
+  r <- .C(SX_trial_looks, length(entry), as.double(entry), as.double(time), counted, as.integer(nev), as.double(if (nev) tr$events else 0),
           as.integer(length(cal)), as.double(if (length(cal)) cal else 0), as.double(end), when = double(nl), events = integer(nl), enrolled = integer(nl),
           reached = integer(nl), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "analyses of the trial")
@@ -128,7 +128,7 @@ sim_trial <- function(accrual, followup, events = NULL, calendar = NULL, count =
 
 .sim_trial_cut <- function(entry, time, status, c) {
   n <- length(entry)
-  r <- .C("SX_trial_cut", as.integer(n), as.double(entry), as.double(time), as.integer(status), as.double(c), time_out = double(n), status_out = integer(n),
+  r <- .C(SX_trial_cut, as.integer(n), as.double(entry), as.double(time), as.integer(status), as.double(c), time_out = double(n), status_out = integer(n),
           rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "data of an analysis")
   list(time = r$time_out, status = r$status_out, entered = !is.na(r$time_out))
@@ -181,7 +181,7 @@ sim_look <- function(x, look) {
   a <- .sim_trial_arms(tr, causes, lab, x, lev)
   s <- .seed_plus(seed, 30002L)
   args <- .sim_tvc_args(n, K, a$q0)
-  r <- .with_seed(s, do.call(".C", c(list("SX_sim_switch"), args, list(.sim_trial_flat(a$X1), as.double(a$rate), as.double(s), as.integer(!.seed_core(s)),
+  r <- .with_seed(s, do.call(".C", c(list(SX_sim_switch), args, list(.sim_trial_flat(a$X1), as.double(a$rate), as.double(s), as.integer(!.seed_core(s)),
                   time = double(n), cause = integer(n), sw = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))))
   .sx_rc(r$rc, "simulation with switching between arms")
   o <- list(time = .sx_ew("pmin", r$time, end), cause = ifelse(.sx_cmp("le", r$time, end), r$cause, 0L), clat = rep(Inf, n))
@@ -207,7 +207,7 @@ sim_look <- function(x, look) {
     b <- .sim_trial_arms(tr, causes, lab, at, lev)
     args <- .sim_tvc_args(nx, K, b$q0)
     tau_r <- if (is.null(out@truth$tau_rmst)) end else out@truth$tau_rmst
-    rt <- do.call(".C", c(list("SX_sim_switch_truth"), args, list(.sim_trial_flat(b$X1), as.double(b$rate), as.integer(m), as.double(times), as.double(end), as.double(tau_r),
+    rt <- do.call(".C", c(list(SX_sim_switch_truth), args, list(.sim_trial_flat(b$X1), as.double(b$rate), as.integer(m), as.double(times), as.double(end), as.double(tau_r),
                   cif = double(nx * m * K), surv = double(nx * m), rmst = double(nx), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")))
     .sx_rc(rt$rc, "truth under switching between arms")
     out@truth$cif <- aperm(array(rt$cif, c(K, m, nx), dimnames = list(lab, NULL, NULL)), c(3L, 2L, 1L))

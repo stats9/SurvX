@@ -234,7 +234,7 @@ causal_forest <- function(formula, data, treatment, horizon = NULL, target = c("
       .rf_average(fC, .rf_values(fC, 1L, grid = grid), fC@leaf, n, oob = TRUE)$out
     } else matrix(1, n, K)
     k <- K - 1L
-    r <- .C("SX_rf_causal_survival", n, k, 1L, grid[-1L], .rm(SC[, -1L, drop = FALSE]), .rm(Q[, -1L, drop = FALSE]), Q[, 1L], W, e, m,
+    r <- .C(SX_rf_causal_survival, n, k, 1L, grid[-1L], .rm(SC[, -1L, drop = FALSE]), .rm(Q[, -1L, drop = FALSE]), Q[, 1L], W, e, m,
             time, status, as.double(horizon), match(target, c("rmst", "survival")) - 1L, num = double(n), den = double(n), rc = integer(1),
             NAOK = TRUE, PACKAGE = "SurvX")
     if (r$rc == -2L)

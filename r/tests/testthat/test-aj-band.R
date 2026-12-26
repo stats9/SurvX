@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # Simultaneous confidence bands of aj() and km() (Lin 1997; Dobler, Beyersmann & Pauly 2017)
 sim_band <- function(n = 200, seed = 3, entry = FALSE) {
   set.seed(seed)

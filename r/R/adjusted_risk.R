@@ -606,7 +606,7 @@ adjusted_risk <- function(fit, data, treatment, times = NULL, cause = 1L, method
 # weighted Aalen-Johansen estimates of all treatment groups with the standard errors of the influence functions (survcore/balancing.hpp)
 .ar_balanced_cif <- function(info, ps, arm, K, tt, tg) {
   n <- length(arm); nt <- length(tt); cw <- info$cw; cl <- info$cluster
-  r <- .C("SX_balanced_cif", as.integer(n), ncol(ps$X), as.integer(K), .rm(ps$X), .rm(ps$P), as.integer(arm), as.double(info$time), as.integer(info$status),
+  r <- .C(SX_balanced_cif, as.integer(n), ncol(ps$X), as.integer(K), .rm(ps$X), .rm(ps$P), as.integer(arm), as.double(info$time), as.integer(info$status),
           as.integer(!is.null(info$entry)), if (is.null(info$entry)) double(1) else as.double(info$entry), as.integer(info$cause), tg$code, tg$focal,
           as.double(ps$w), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw), as.integer(!is.null(cl)), if (is.null(cl)) integer(1) else cl,
           as.integer(nt), as.double(tt), psi = double(K * nt), se = double(K * nt), diff_se = double((K - 1L) * nt), lratio_se = double((K - 1L) * nt),
@@ -640,13 +640,13 @@ adjusted_risk <- function(fit, data, treatment, times = NULL, cause = 1L, method
     warning("treatment model: the covariates of ", paste(deparse(psf, width.cutoff = 500L), collapse = " "), " separate the treatment values completely: no subject could have ",
             "received another value (positivity does not hold), and the weights cannot adjust for them; leave the covariate that determines the treatment out", call. = FALSE)
   hc <- as.integer(!is.null(cw)); cwv <- if (is.null(cw)) double(1) else as.double(cw)
-  rw <- .C("SX_balancing_weights", as.integer(n), as.integer(K), .rm(P), ai, tg$code, tg$focal, as.double(trim), w = double(n), h = double(n), hc, cwv, rc = integer(1),
+  rw <- .C(SX_balancing_weights, as.integer(n), as.integer(K), .rm(P), ai, tg$code, tg$focal, as.double(trim), w = double(n), h = double(n), hc, cwv, rc = integer(1),
            NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(rw$rc, "treatment weights")
   w <- rw$w
   Xc <- X[, colnames(X) != "(Intercept)", drop = FALSE]
   q <- ncol(Xc)
-  rb <- .C("SX_balance", as.integer(n), as.integer(q), .rm(Xc), ai, as.integer(K), as.double(w), .rm(P),
+  rb <- .C(SX_balance, as.integer(n), as.integer(q), .rm(Xc), ai, as.integer(K), as.double(w), .rm(P),
            before = double(max(1L, (K - 1L) * q)), after = double(max(1L, (K - 1L) * q)), size = double(K), ess = double(K),
            max_weight = double(K), ps_min = double(K), ps_max = double(K), hc, cwv, rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(rb$rc, "balance")
@@ -665,7 +665,7 @@ adjusted_risk <- function(fit, data, treatment, times = NULL, cause = 1L, method
 # multinomial logistic regression (C++ core); returns the n x K matrix of probabilities
 .ar_mlogit <- function(X, a, cw = NULL) {
   K <- nlevels(a); n <- nrow(X); p <- ncol(X)
-  r <- .C("SX_mlogit", as.integer(n), as.integer(p), .rm(X), as.integer(a) - 1L, as.integer(K), P = double(n * K),
+  r <- .C(SX_mlogit, as.integer(n), as.integer(p), .rm(X), as.integer(a) - 1L, as.integer(K), P = double(n * K),
           iterations = integer(1), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "treatment model")
@@ -675,7 +675,7 @@ adjusted_risk <- function(fit, data, treatment, times = NULL, cause = 1L, method
 # weighted Aalen-Johansen estimate of the cumulative incidence of cause k (one event type: 1 - KM)
 .ar_wcif <- function(time, status, entry, w, k, tt) {
   n <- length(time)
-  r <- .C("SX_weighted_cif", as.integer(n), as.double(time), as.integer(status), as.integer(!is.null(entry)),
+  r <- .C(SX_weighted_cif, as.integer(n), as.double(time), as.integer(status), as.integer(!is.null(entry)),
           if (is.null(entry)) double(1) else as.double(entry), as.double(w), as.integer(k), length(tt), as.double(tt),
           out = double(length(tt)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "weighted cumulative incidence")
@@ -1010,7 +1010,7 @@ S7::method(plot, AdjustedRisk) <- function(x, method = NULL, col = NULL, lty = N
   cw <- .ar_info(x@fit, x@cause)$cw
   w <- if (is.null(cw)) x@ps$weight else .sx_ew("mul", x@ps$weight, cw)
   hist <- function(e, own, w) {
-    r <- .C("SX_group_histogram", length(e), as.double(e), as.integer(own), 2L, as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w), 0, 1, nb,
+    r <- .C(SX_group_histogram, length(e), as.double(e), as.integer(own), 2L, as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w), 0, 1, nb,
             count = double(2L * nb), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "histogram of the propensity scores")
     list(r$count[seq_len(nb)], .sx_ew("neg", r$count[nb + seq_len(nb)]))

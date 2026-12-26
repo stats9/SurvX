@@ -1,6 +1,7 @@
 // survcore C API: numerical summaries shared by the front ends (survcore/summaries.hpp and the
 // modules of the later stages). Same conventions as capi.cpp: 0 on success, -1 bad pointer or
 // dimension, -2 non-finite or invalid input, -9 internal error; nothing is thrown across the API.
+#include "survcore/fp_contract.h"
 #include "survcore/direct_centre.hpp"
 #include "survcore/sorting.hpp"
 #include "survcore/survcore.h"

@@ -163,7 +163,7 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
       r <- if (f@estimation == "constrained" && (f@K > 2L || !is.null(.cc_of(f))))
         .ck_predict(f, .constrained_index(f, kk), Xn, times, usevar, v, 1L)
       else if (f@estimation == "constrained")
-        .C("SX_constrained_predict_mean", as.integer(p), f@alpha_free, as.double(f@alpha_value), f@base_code,
+        .C(SX_constrained_predict_mean, as.integer(p), f@alpha_free, as.double(f@alpha_value), f@base_code,
            as.integer(.cond_codes[[f@cond]]), as.double(f@coefficients), as.integer(usevar), v,
            if (kk == f@interest) 1L else 2L, as.integer(nn), .rm(Xn), as.integer(nt), as.double(times),
            cif = double(nt), se = double(nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
@@ -220,7 +220,7 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
   out <- list()
   for (k in causes) {
     if (k > K) next
-    r <- .with_seed(seed, .C("SX_cif_bootstrap", model, as.integer(n), as.integer(p), fit@time, fit@status, .rm(fit@X),
+    r <- .with_seed(seed, .C(SX_cif_bootstrap, model, as.integer(n), as.integer(p), fit@time, fit@status, .rm(fit@X),
             of$has_o, of$o, of$has_oc, of$oc, as.integer(K), as.integer(k),
             ties, pl, as.integer(adjust), as.integer(nn), .rm(Xn), of$on, of$ocn, avg, as.integer(nt), as.double(times), Bu, as.double(level),
             est = double(cells), se = double(cells), lower = double(cells), upper = double(cells), n_ok = integer(1), rc = integer(1),
@@ -396,7 +396,7 @@ utils::globalVariables(c("time", "cif", "lower", "upper", "curve", "cause_label"
 
 .aj_frame <- function(time, status, level, entry = NULL) {
   n <- length(time); K <- max(status)
-  r <- .C("SX_aj", as.integer(n), as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry), as.double(time),
+  r <- .C(SX_aj, as.integer(n), as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry), as.double(time),
           as.integer(status), as.integer(K), 0L, time = double(n), surv = double(n),
           cif = double(n * K), se = double(n * K), m = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "Aalen-Johansen")

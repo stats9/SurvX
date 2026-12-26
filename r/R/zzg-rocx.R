@@ -25,7 +25,7 @@
     rows <- do.call(rbind, lapply(seq_along(labs), function(s) do.call(rbind, lapply(models, function(cr) {
       cut <- sens <- spec <- NA_real_
       if (cr != "youden_bagged") {
-        r <- .C("SX_roc_cutpoint", length(y), as.integer(y), as.double(xm[, s]), match(cr, c("youden_normal", "youden_boxcox", "youden_kernel")) - 1L,
+        r <- .C(SX_roc_cutpoint, length(y), as.integer(y), as.double(xm[, s]), match(cr, c("youden_normal", "youden_boxcox", "youden_kernel")) - 1L,
                 out = double(8L), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
         if (r$rc != 0L) stop("cutoff = \"", cr, "\", ", labs[s], ": ",
                              switch(as.character(r$rc), "-2" = "the Box-Cox transformation needs a positive marker", "-4" = "the mean of the marker is not larger among the cases",
@@ -53,7 +53,7 @@
       cv <- x@curves[x@curves$source == labs[s], , drop = FALSE]
       m <- .roc_pick(cv$sensitivity, cv$specificity, "min_p", prevalence, opt$cost, NULL, counts, opt$eps, value = TRUE)
       if (is.na(m$index)) next
-      r <- .C("SX_roc_pmin_adjust", as.double(m$value), as.double(opt$eps), p = double(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+      r <- .C(SX_roc_pmin_adjust, as.double(m$value), as.double(opt$eps), p = double(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
       .sx_rc(r$rc, "corrected p-value")
       k$p_adjusted[k$source == labs[s] & k$criterion == "min_p"] <- r$p
     }
@@ -84,7 +84,7 @@
 
 # permutation test of the equality of two curves: paired (Venkatraman & Begg 1996) or of two samples (Venkatraman 2000)
 .roc_venk <- function(y1, x1, y2, x2, paired, perm) {
-  r <- .with_seed(perm$seed, .C("SX_roc_venkatraman", length(y1), as.integer(y1), as.double(x1), length(y2), as.integer(y2), as.double(x2), as.integer(paired),
+  r <- .with_seed(perm$seed, .C(SX_roc_venkatraman, length(y1), as.integer(y1), as.double(x1), length(y2), as.integer(y2), as.double(x2), as.integer(paired),
                                 0L, as.integer(perm$B), stat = double(1), p = double(1), 0L, double(1), rc = integer(1), use_r = as.integer(!.seed_core(perm$seed)),
                                 seed = as.double(perm$seed), NAOK = TRUE, PACKAGE = "SurvX"))
   .sx_rc(r$rc, "Venkatraman test")
@@ -203,7 +203,7 @@ SurvXMultiROC <- S7::new_class("SurvXMultiROC", package = "SurvX",
                     B = S7::class_integer, notes = S7::class_character))
 
 .roc_multi_core <- function(y, P, cw, nclass) {
-  r <- .C("SX_roc_multiclass", length(y), nclass, as.integer(y), ncol(P), .rm(P), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw),
+  r <- .C(SX_roc_multiclass, length(y), nclass, as.integer(y), ncol(P), .rm(P), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw),
           a = double(nclass * nclass), M = double(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   r
 }
@@ -295,7 +295,7 @@ roc_multiclass <- function(x, outcome, data = NULL, weights = NULL, level = 0.95
   # the curves of the ordered pairs: cases class i, controls class j, by the probability of class i (the marker: the later class)
   directed <- if (type == "marker") rbind(ij[2L, ], ij[1L, ]) else cbind(ij, ij[2:1, , drop = FALSE])
   room <- ncol(directed) / nclass * 2 * n + ncol(directed)              # (c - 1) n for every set of c (c - 1) / 2 pairs, and one point more for every pair
-  q <- .C("SX_roc_pairs", as.integer(n), nclass, y, ncol(P), .rm(P), as.integer(!is.null(des$w)), if (is.null(des$w)) double(1) else as.double(des$w),
+  q <- .C(SX_roc_pairs, as.integer(n), nclass, y, ncol(P), .rm(P), as.integer(!is.null(des$w)), if (is.null(des$w)) double(1) else as.double(des$w),
           m = integer(ncol(directed)), sens = double(room), spec = double(room), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(q$rc, "ROC curve")
   cases <- classes[directed[1L, ]]; controls <- classes[directed[2L, ]]; k <- seq_len(sum(q$m))
@@ -482,7 +482,7 @@ roc_power <- function(auc = NULL, null = 0.5, cases = NULL, power = NULL, design
   par <- c(s$null, if (is.null(auc)) 0 else auc, s$b_null, s$b, s$ratio, s$alpha, s$sides, if (is.null(power)) 0.5 else power,
            if (is.null(cases)) 0 else cases, cc, if (is.null(s$correlation)) c(0, 0) else s$correlation)
   solve <- if (is.null(cases)) 0L else if (is.null(auc)) 2L else 1L
-  r <- .C("SX_roc_power", match(s$design, c("one", "independent", "paired")) - 1L, match(s$method, c("hanley", "obuchowski")) - 1L,
+  r <- .C(SX_roc_power, match(s$design, c("one", "independent", "paired")) - 1L, match(s$method, c("hanley", "obuchowski")) - 1L,
           match(s$index, c("auc", "pauc", "sensitivity")) - 1L, solve, as.double(par), 13L, out = double(8L), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   if (r$rc == -3L) stop("there is no solution: the power cannot be reached with these values", call. = FALSE)
   if (r$rc == -2L) stop("a value is out of range: auc and null must be attainable values of the index and differ, b and b_null positive, correlation between -1 and 1, 0 < alpha < 1", call. = FALSE)

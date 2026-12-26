@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # cif_coherent() and predict.fg(se = TRUE) (ADR-036)
 coh_data <- function(n = 250, seed = 1) {
   set.seed(seed)

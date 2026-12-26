@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # Random numbers and seeds (ADR-008): rng = "R" (default, seed = NULL) and rng = "core".
 
 core_seed <- function(s) structure(as.integer(s), core = TRUE)

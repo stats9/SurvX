@@ -130,7 +130,7 @@ rmtl <- function(formula, data, tau, cause = 1L, level = 0.95, variance = c("gre
   for (gi in seq_len(G)) {
     i <- f$group == levs[gi]; n <- sum(i)
     ent <- if (is.null(f$entry)) NULL else f$entry[i]
-    r <- .C("SX_rmtl", as.integer(n), as.integer(!is.null(ent)), if (is.null(ent)) double(1) else ent, f$time[i], f$status[i],
+    r <- .C(SX_rmtl, as.integer(n), as.integer(!is.null(ent)), if (is.null(ent)) double(1) else ent, f$time[i], f$status[i],
             as.integer(K), as.integer(cause), match(variance, c("greenwood", "aalen", "ij")) - 1L, as.integer(nt), tau,
             mean = double(nt), se = double(nt), cov = double(nt * nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "rmtl")
@@ -200,7 +200,7 @@ rmtl <- function(formula, data, tau, cause = 1L, level = 0.95, variance = c("gre
   if (anyNA(se) || any(!(se > 0))) stop("a standard error is zero or missing at some horizon (no event of the cause up to it?): simultaneous inference needs positive standard errors", call. = FALSE)
   corr <- .sx_ew("div", cv, .sx_ew("mul", rep(se, times = p), rep(se, each = p)))
   if (length(B) != 1L || !is.numeric(B) || !is.finite(B) || B < 100 || B != round(B)) stop("B must be a whole number >= 100", call. = FALSE)
-  r <- .with_seed(seed, .C("SX_mvn_maxabs", as.integer(p), as.double(t(corr)), as.integer(B), as.double(seed), as.double(level), as.double(observed),
+  r <- .with_seed(seed, .C(SX_mvn_maxabs, as.integer(p), as.double(t(corr)), as.integer(B), as.double(seed), as.double(level), as.double(observed),
                            crit = double(1), p = double(1), rc = integer(1), use_r = as.integer(!.seed_core(seed)), NAOK = TRUE, PACKAGE = "SurvX"))
   if (r$rc == -4L) stop("the estimated covariance of the areas at the horizons is not a valid covariance matrix (not positive semi-definite)", call. = FALSE)
   .sx_rc(r$rc, "rmtl")
@@ -369,7 +369,7 @@ rmtl_test <- function(formula, data, tau, cause = 1L, level = 0.95, variance = c
     # joint test that the difference is zero at every horizon: the groups are independent, so the covariance of the vector of
     # differences is the sum of the two covariance matrices of the areas
     cv <- .sx_ew("add", fit@covariance[[k$group[1L]]], fit@covariance[[k$reference[1L]]])
-    r <- .C("SX_wald_quad", as.integer(nt), as.double(k$difference), as.double(t(cv)), stat = double(1), p = double(1), rc = integer(1),
+    r <- .C(SX_wald_quad, as.integer(nt), as.double(k$difference), as.double(t(cv)), stat = double(1), p = double(1), rc = integer(1),
             NAOK = TRUE, PACKAGE = "SurvX")
     if (r$rc == -4L) stop("the covariance matrix of the differences at the horizons is singular (horizons too close, or no events between them): use fewer horizons", call. = FALSE)
     .sx_rc(r$rc, "rmtl_test")

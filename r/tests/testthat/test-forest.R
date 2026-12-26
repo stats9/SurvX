@@ -161,7 +161,7 @@ test_that("the integrated Brier score of the importance equals that of the evalu
   n <- 120L
   time <- rexp(n); status <- rbinom(n, 1, 0.7); risk <- matrix(runif(n * 4), n, 4)
   times <- as.double(stats::quantile(time[status == 1], c(0.2, 0.4, 0.6, 0.8), type = 1))
-  w <- .C("SX_ipcw_weights", n, time, as.integer(status), 0L, 0L, double(1), 0L, integer(1), 4L, times,
+  w <- .C(SurvX:::SX_ipcw_weights, n, time, as.integer(status), 0L, 0L, double(1), 0L, integer(1), 4L, times,
           W = double(n * 4), gown = double(n), 0L, double(1), rc = integer(1), PACKAGE = "SurvX")$W
   y <- SurvX:::.rf_C("SX_rf_brier_data", n, time, as.integer(status), 1L, 4L, times, w, 0L, out = double(2 * n * 4))$out
   ibs <- SurvX:::.rf_C("SX_rf_error", n, 4L, SurvX:::.rm(risk), 8L, y, 5L, 0L, 0L, 4L, 1L, out = double(1))$out
@@ -292,7 +292,7 @@ test_that("the order of the proximity figure is that of average linkage", {
   set.seed(3)
   for (n in c(2L, 5L, 40L)) for (digits in c(1L, 8L)) {
     D <- as.matrix(stats::dist(matrix(round(rnorm(3 * n), digits), n)))
-    r <- .C("SX_rf_linkage_order", n, as.double(D), order = integer(n), rc = integer(1), PACKAGE = "SurvX")
+    r <- .C(SurvX:::SX_rf_linkage_order, n, as.double(D), order = integer(n), rc = integer(1), PACKAGE = "SurvX")
     expect_identical(r$rc, 0L)
     expect_identical(r$order + 1L, stats::hclust(stats::as.dist(D), method = "average")$order)
   }

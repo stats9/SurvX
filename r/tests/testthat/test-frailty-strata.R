@@ -62,7 +62,7 @@ test_that("the frailty fits with strata work with the other functions, or stop w
 
 test_that("the core takes strata for the frailty fit and refuses invalid input", {
   call <- function(strata = c(0L, 0L, 1L, 1L, 0L, 1L), time = c(1, 2, 3, 2, 4, 1), status = c(1L, 1L, 0L, 1L, 1L, 1L), ns = 2L)
-    .C("SX_cox_frailty_strata", 6L, 1L, 0L, double(1), as.double(time), as.integer(status), 0L, double(1), c(0.5, -0.2, 0.1, 0.9, -0.4, 0.3), 0L, double(1),
+    .C(SurvX:::SX_cox_frailty_strata, 6L, 1L, 0L, double(1), as.double(time), as.integer(status), 0L, double(1), c(0.5, -0.2, 0.1, 0.9, -0.4, 0.3), 0L, double(1),
        c(0L, 0L, 1L, 1L, 2L, 2L), 3L, as.integer(strata), as.integer(ns), c(0, log(0.5)), 100L, 1e-8, est = double(2), var = double(4), info_d = double(3),
        info_i = integer(4), K = integer(1), tk = double(6), hk = double(6), sk = integer(6), shape = double(3), rate = double(3), rc = integer(1),
        NAOK = TRUE, PACKAGE = "SurvX")

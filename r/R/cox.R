@@ -406,7 +406,7 @@ cox <- function(formula, data, ties = c("efron", "breslow"), weights = NULL, rob
 
 .cox_fit <- function(time, status, X, weights, ties, max_iter = 50L, tol = 1e-10, entry = NULL, strata = NULL, offset = NULL) {
   p <- ncol(X)
-  r <- do.call(.C, c(list("SX_cox2"), .cox_args(time, status, X, weights, entry, strata, offset),
+  r <- do.call(.C, c(list(SX_cox2), .cox_args(time, status, X, weights, entry, strata, offset),
                      list(as.integer(ties == "efron"), as.integer(max_iter), as.double(tol),
                           beta = double(p), var = double(p * p), info_d = double(3), info_i = integer(4), rc = integer(1),
                           NAOK = TRUE, PACKAGE = "SurvX")))
@@ -420,7 +420,7 @@ cox <- function(formula, data, ties = c("efron", "breslow"), weights = NULL, rob
 # score residuals (n x p), Efron or Breslow form; their sum is the score
 .cox_score <- function(beta, time, status, X, weights, ties, entry, strata, offset = NULL) {
   n <- length(time); p <- ncol(X)
-  r <- do.call(.C, c(list("SX_cox_score"), .cox_args(time, status, X, weights, entry, strata, offset),
+  r <- do.call(.C, c(list(SX_cox_score), .cox_args(time, status, X, weights, entry, strata, offset),
                      list(as.integer(ties == "efron"), as.double(beta), U = double(n * p), rc = integer(1),
                           NAOK = TRUE, PACKAGE = "SurvX")))
   .sx_rc(r$rc, "score residuals")
@@ -435,7 +435,7 @@ cox <- function(formula, data, ties = c("efron", "breslow"), weights = NULL, rob
   if (!all(is.finite(V))) return(V)
   n <- nrow(U); p <- ncol(U)
   cl <- if (is.null(cluster)) integer(1) else match(cluster, unique(cluster)) - 1L
-  r <- .C("SX_sandwich", as.integer(n), as.integer(p), .rm(U), as.integer(!is.null(cluster)), as.integer(cl),
+  r <- .C(SX_sandwich, as.integer(n), as.integer(p), .rm(U), as.integer(!is.null(cluster)), as.integer(cl),
           as.integer(if (is.null(cluster)) 0L else max(cl) + 1L), .rm(V), out = double(p * p), rc = integer(1), PACKAGE = "SurvX")
   .sx_rc(r$rc, "robust variance")
   .matrix_rm(r$out, p, p, dimnames(V))
@@ -444,7 +444,7 @@ cox <- function(formula, data, ties = c("efron", "breslow"), weights = NULL, rob
 # Breslow/Efron baseline cumulative hazard, per stratum (column stratum: 0-based code)
 .cox_baseline_raw <- function(beta, time, status, X, weights, ties, entry, strata, offset = NULL) {
   n <- length(time)
-  r <- do.call(.C, c(list("SX_cox2_baseline"), .cox_args(time, status, X, weights, entry, strata, offset),
+  r <- do.call(.C, c(list(SX_cox2_baseline), .cox_args(time, status, X, weights, entry, strata, offset),
                      list(as.integer(ties == "efron"), as.double(beta), time = double(n), cumhaz = double(n),
                           stratum = integer(n), m = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")))
   .sx_rc(r$rc, "baseline hazard")
@@ -796,7 +796,7 @@ tt_effect <- function(fit, times = NULL, level = 0.95) {
     base <- sub("^tt\\((.*)\\)$", "\\1", nm[jt])
     jb <- match(base, nm)
     g <- funs[[j]](times); nt <- length(times)
-    r <- .C("SX_te_effect", as.integer(nt), 1L, as.double(g), length(b), as.double(b), .rm(V),
+    r <- .C(SX_te_effect, as.integer(nt), 1L, as.double(g), length(b), as.double(b), .rm(V),
             as.integer(c(if (is.na(jb)) -1L else jb - 1L, jt - 1L)), as.double(z), est = double(nt), se = double(nt), hr = double(nt),
             lower = double(nt), upper = double(nt), p = double(nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "tt() effect")

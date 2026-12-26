@@ -76,8 +76,8 @@ int sc_roc_smooth(int n, const int* y, const double* x, int method, double adjus
   *m = static_cast<int>(c.thr.size());
   const double p = static_cast<double>(n1) / static_cast<double>(N);
   for (std::size_t k = 0; k < c.thr.size(); ++k) {
-    thr[k] = c.thr[k]; sens[k] = c.tpr[k]; spec[k] = 1.0 - c.fpr[k];
-    const double tp = p * c.tpr[k], fp = (1.0 - p) * c.fpr[k], tn = (1.0 - p) * (1.0 - c.fpr[k]), fn = p * (1.0 - c.tpr[k]);
+    thr[k] = c.thr[k]; sens[k] = c.tpr[k]; spec[k] = c.tnr[k];
+    const double tp = p * c.tpr[k], fp = (1.0 - p) * c.fpr[k], tn = (1.0 - p) * c.tnr[k], fn = p * c.fnr[k];
     ppv[k] = tp + fp > 0.0 ? tp / (tp + fp) : nan;
     npv[k] = tn + fn > 0.0 ? tn / (tn + fn) : nan;
   }

@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # Further ROC analyses: checks against independent R code and against published packages (docs/R8C_ROC_DESIGN.md, sec. 14;
 # docs/R8C_ROCREG_DESIGN.md).
 

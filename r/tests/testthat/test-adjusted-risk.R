@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # adjusted_risk(): standardisation, inverse probability weighting, bootstrap and output
 
 ar_data <- function(seed = 2, n = 400) {

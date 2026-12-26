@@ -12,7 +12,7 @@ import pytest
 matplotlib.use("Agg")
 
 import survx
-from test_golden_p0 import close, one, value
+from test_golden_p0 import close, num, one, value
 from test_golden_p1 import column
 from test_golden_p2 import lines, matrix, refused, same_text
 
@@ -57,6 +57,15 @@ def test_the_file_of_r_results_is_there():
     assert len(DOC["cases"]) > 160
 
 
+def close_where_determined(fn, case, key, got, want, rtol):
+    """Values above 1e10 come from a parameter that the data do not determine (joint_mix_weibull: standard error 1e14, a singular information matrix); their
+    digits depend on the rounding of the compiler, so that only the size is compared."""
+    got, want = np.atleast_1d(np.asarray(got, dtype=float)), num(want)
+    large = np.abs(want) > 1e10
+    close(fn, case, key, got[~large], want[~large].tolist(), rtol)
+    np.testing.assert_allclose(got[large], want[large], rtol=1e-3, err_msg=key)
+
+
 @pytest.mark.parametrize("case", of("fit"))
 def test_fits_equal_r(case):
     r, fn = case["result"], "directcif"
@@ -73,14 +82,16 @@ def test_fits_equal_r(case):
     for k, got in {"vcov": f.vcov(), "vcov_model": f.vcov_model, "vcov_robust": f.diagnostics.get("vcov_robust"), "vcov_ipcw": f.diagnostics.get("vcov_ipcw"), "confint": f.confint(level=0.9)}.items():
         assert (got is None) == (r[k] is None), k
         if got is not None:
-            matrix(fn, case, k, got, r[k], RTOL * 10)
+            names = r[k]["names"]
+            assert got.columns == r[k]["columns"] and (names is None or got.names == ([names] if isinstance(names, str) else names)), k
+            close_where_determined(fn, case, k, got.values.reshape(-1), r[k]["values"], RTOL * 10)
     e = survx.estimates(f, level=0.9)
     assert e.names == list(r["estimates"])
     for k, v in r["estimates"].items():
         if e[k].dtype.kind in "OU":
             assert e[k].tolist() == v, k
         else:
-            close(fn, case, f"estimates {k}", e[k], v, 1e-5 if k == "p" else RTOL * 10)
+            close_where_determined(fn, case, f"estimates {k}", e[k], v, 1e-5 if k == "p" else RTOL * 10)
     ll = f.logLik()
     for k, v in {"loglik": f.loglik, "aic": f.AIC(), "bic": f.BIC()}.items():
         close(fn, case, k, v, r[k], 1e-11)

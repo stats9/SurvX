@@ -307,7 +307,7 @@ predictive_bound <- function(fit, data, time = NULL, status = NULL, cause = NULL
   cs <- .pb_censoring(censoring, fit, d, grid)
   s3 <- ifelse(st == 0L, 0L, ifelse(st == cause, 1L, 2L))
   n <- length(tm); g <- length(grid); nb <- length(beta)
-  r <- .C("SX_lpb_calibrate", as.integer(n), as.integer(g), as.double(grid), as.double(tm), as.integer(s3), .rm(cur$F1), .rm(sv$S),
+  r <- .C(SX_lpb_calibrate, as.integer(n), as.integer(g), as.double(grid), as.double(tm), as.integer(s3), .rm(cur$F1), .rm(sv$S),
           .rm(cs$G), as.integer(nb), as.double(beta), as.double(alpha), 1L, w = double(nb), u = double(nb), cov = double(nb),
           best = integer(3L), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   if (r$rc == -3L)
@@ -317,7 +317,7 @@ predictive_bound <- function(fit, data, time = NULL, status = NULL, cause = NULL
   names(bi) <- c("ipcw", "aipcw", "cor")
   if (any(bi < 1L)) stop("no level of beta satisfies the calibration condition: the model or the calibration data give no valid bound", call. = FALSE)
   bh <- stats::setNames(beta[bi], names(bi))
-  bnd <- .C("SX_lpb_bounds", as.integer(n), as.integer(g), as.double(grid), .rm(cur$F1), 1L, as.double(bh[method]), out = double(n),
+  bnd <- .C(SX_lpb_bounds, as.integer(n), as.integer(g), as.double(grid), .rm(cur$F1), 1L, as.double(bh[method]), out = double(n),
             rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(bnd$rc, "predictive bounds")
   SurvXPredictiveBound(model_call = cl, settings = .sx_settings(), fit = fit, part = cur$main, grid = grid, beta = as.double(beta), mean_ipcw = r$w, mean_aipcw = r$u,
@@ -333,7 +333,7 @@ S7::method(predict, SurvXPredictiveBound) <- function(object, newdata, level = N
   if (missing(newdata) || !is.data.frame(newdata)) stop("give newdata, a data frame with the covariates of the model", call. = FALSE)
   F1 <- .coherent_curve(object@part, newdata, object@grid)
   if (anyNA(F1)) stop("the model gave missing predictions for newdata", call. = FALSE)
-  r <- .C("SX_lpb_bounds", as.integer(nrow(newdata)), as.integer(length(object@grid)), as.double(object@grid), .rm(F1), 1L,
+  r <- .C(SX_lpb_bounds, as.integer(nrow(newdata)), as.integer(length(object@grid)), as.double(object@grid), .rm(F1), 1L,
           as.double(object@beta_hat), out = double(nrow(newdata)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "predictive bounds")
   r$out

@@ -141,7 +141,7 @@ test_that("AIPTW refuses what it cannot do, with a message", {
 
 test_that("the core refuses invalid inputs of sc_aiptw_cif", {
   n <- 6L; grid <- c(0, 1, 2, 3)
-  call <- function(e = rep(0.5, n), G = rep(1, n * 4), tau = 2) .C("SX_aiptw_cif", n, 2L, 1L, 4L, grid, as.double(tau), c(1, 2, 3, 1, 2, 3), c(1L, 0L, 1L, 1L, 0L, 1L), 1L,
+  call <- function(e = rep(0.5, n), G = rep(1, n * 4), tau = 2) .C(SurvX:::SX_aiptw_cif, n, 2L, 1L, 4L, grid, as.double(tau), c(1, 2, 3, 1, 2, 3), c(1L, 0L, 1L, 1L, 0L, 1L), 1L,
     c(0L, 1L, 0L, 1L, 0L, 1L), as.double(e), rep(0.1, n * 4), rep(0.9, n * 4), as.double(G), rep(0.2, n * 2 * 1), 0L, double(1), 1L, 1L, 0L, double(1),
     0L, double(1), double(1), 0L, 0L, double(1), 0L, integer(1), psi = double(2), se = double(2), diff = double(1), diff_se = double(1), ratio = double(1), lratio_se = double(1), rc = integer(1),
     NAOK = TRUE, PACKAGE = "SurvX")$rc
@@ -241,7 +241,7 @@ test_that("a refusal with delayed entry names the estimators that work; a large 
 test_that("sc_aiptw_cif takes event times between grid times and case weights, and refuses a censoring time off the grid or bad weights", {
   n <- 6L
   call <- function(time = c(1, 2, 3, 1, 2, 3), st = c(1L, 0L, 1L, 1L, 0L, 1L), cw = NULL, aug = 1L)
-    .C("SX_aiptw_cif", n, 2L, 1L, 4L, c(0, 1, 2, 3), 2, as.double(time), as.integer(st), 1L, c(0L, 1L, 0L, 1L, 0L, 1L), rep(0.5, n), rep(0.1, n * 4),
+    .C(SurvX:::SX_aiptw_cif, n, 2L, 1L, 4L, c(0, 1, 2, 3), 2, as.double(time), as.integer(st), 1L, c(0L, 1L, 0L, 1L, 0L, 1L), rep(0.5, n), rep(0.1, n * 4),
        rep(0.9, n * 4), rep(0.95, n * 4), rep(0.2, n * 2), 0L, double(1), aug, 1L, as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw),
        0L, double(1), double(1), 0L, 0L, double(1), 0L, integer(1), psi = double(2), se = double(2), diff = double(1), diff_se = double(1), ratio = double(1), lratio_se = double(1), rc = integer(1),
        NAOK = TRUE, PACKAGE = "SurvX")

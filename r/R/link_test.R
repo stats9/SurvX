@@ -191,7 +191,7 @@ link_test <- function(fit, null = c("PH", "PO")) {
 
 # Wald statistic and p-value of H0: theta[pos] = a0 (core sc_wald_subset)
 .lt_wald <- function(P, th, V, pos, a0) {
-  r <- .C("SX_wald_subset", as.integer(P), as.double(th), as.double(t(V)), as.integer(length(pos)), as.integer(pos - 1L),
+  r <- .C(SX_wald_subset, as.integer(P), as.double(th), as.double(t(V)), as.integer(length(pos)), as.integer(pos - 1L),
           as.double(rep_len(a0, length(pos))), stat = double(1), p = double(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   if (r$rc == -4L || r$rc == -2L) return(c(NA_real_, NA_real_))
   .sx_rc(r$rc, "link_test (Wald)")
@@ -232,7 +232,7 @@ link_test <- function(fit, null = c("PH", "PO")) {
   f <- inp$f; lay <- inp$lay; O <- inp$O; clu <- inp$clu
   n <- fit@n; p <- ncol(fit@X); K <- fit@K
   nv <- if (is.null(lay$V)) 0L else ncol(lay$V)
-  r <- .C("SX_direct_score_test", as.integer(n), as.integer(p), as.integer(K),
+  r <- .C(SX_direct_score_test, as.integer(n), as.integer(p), as.integer(K),
           as.integer(!is.null(f$entry)), if (is.null(f$entry)) double(1) else as.double(f$entry), as.double(f$time),
           as.integer(!is.null(f$time2)), if (is.null(f$time2)) double(1) else as.double(f$time2), as.integer(f$status), .rm(f$X),
           as.integer(!is.null(fit@weights)), if (is.null(fit@weights)) double(1) else as.double(fit@weights),

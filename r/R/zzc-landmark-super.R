@@ -57,14 +57,14 @@
   n <- length(tm)
   if (!(cause %in% stt)) stop("no events of cause ", cause, call. = FALSE)
   cap <- n * nlm
-  r <- .C("SX_landmark_stack", as.integer(n), as.integer(!is.null(en)), if (is.null(en)) double(1) else en, tm, stt,
+  r <- .C(SX_landmark_stack, as.integer(n), as.integer(!is.null(en)), if (is.null(en)) double(1) else en, tm, stt,
           as.integer(nlm), as.double(landmarks), as.double(if (is.null(horizon)) 0 else horizon),
           idx = integer(cap), lm = integer(cap), oe = double(cap), ot = double(cap), os = integer(cap), m = integer(1), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "landmark")
   k <- seq_len(r$m)
   if (long) {
-    lr <- .C("SX_locf_rows", as.integer(nrow(data)), as.integer(codes - 1L), as.double(data[[rtime]]), as.integer(max(codes)), as.integer(length(k)),
+    lr <- .C(SX_locf_rows, as.integer(nrow(data)), as.integer(codes - 1L), as.double(data[[rtime]]), as.integer(max(codes)), as.integer(length(k)),
              as.integer(r$idx[k]), as.double(r$oe[k]), row = integer(max(length(k), 1L)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(lr$rc, "last observation carried forward")
     have <- lr$row[seq_along(k)] >= 0L
@@ -210,7 +210,7 @@ S7::method(predict, LandmarkSuperFit) <- function(object, newdata, landmark, tim
     h0 <- if (length(before)) b$cumhaz[max(before)] else 0                       # Lambda(s-)
     dH <- .sx_ew("sub", .step_at(b$time, b$cumhaz, abs_t, 0), rep(h0, nt))
     Xg <- Xn[rows, , drop = FALSE]
-    r <- .C("SX_subdist_cif", as.integer(nrow(Xg)), as.integer(ncol(Xg)), .rm(Xg), as.integer(!is.null(on)),
+    r <- .C(SX_subdist_cif, as.integer(nrow(Xg)), as.integer(ncol(Xg)), .rm(Xg), as.integer(!is.null(on)),
             if (is.null(on)) double(1) else as.double(on[rows]), as.double(object@coefficients), as.integer(nt), as.double(dH),
             out = double(nrow(Xg) * nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "prediction")

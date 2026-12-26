@@ -3,14 +3,14 @@
 
 .sx_qnorm <- function(p) {
   p <- as.double(p)
-  out <- .C("SX_qnorm", length(p), p, out = double(length(p)), NAOK = TRUE, PACKAGE = "SurvX")$out
+  out <- .C(SX_qnorm, length(p), p, out = double(length(p)), NAOK = TRUE, PACKAGE = "SurvX")$out
   out[is.na(p)] <- NA_real_
   out
 }
 
 .sx_pnorm <- function(x) {
   x <- as.double(x)
-  out <- .C("SX_pnorm", length(x), x, out = double(length(x)), NAOK = TRUE, PACKAGE = "SurvX")$out
+  out <- .C(SX_pnorm, length(x), x, out = double(length(x)), NAOK = TRUE, PACKAGE = "SurvX")$out
   out[is.na(x)] <- NA_real_
   out
 }
@@ -18,7 +18,7 @@
 # B resamples (rows) of 1..n with replacement, from R's generator after set.seed(seed): row b is
 # exactly the b-th sample.int(n, n, replace = TRUE); with rng = "core" from the core's generator
 .sx_resample <- function(n, B, seed) {
-  r <- .with_seed(seed, .C("SX_resample", as.integer(n), as.integer(B), out = integer(n * B), rc = integer(1), use_r = as.integer(!.seed_core(seed)), seed = as.double(seed), PACKAGE = "SurvX"))
+  r <- .with_seed(seed, .C(SX_resample, as.integer(n), as.integer(B), out = integer(n * B), rc = integer(1), use_r = as.integer(!.seed_core(seed)), seed = as.double(seed), PACKAGE = "SurvX"))
   .sx_rc(r$rc, "resampling")
   matrix(r$out + 1L, B, n, byrow = TRUE)
 }
@@ -28,7 +28,7 @@
   n <- max(length(x), length(df))
   if (!n) return(numeric(0))
   x <- rep_len(as.double(x), n); df <- rep_len(as.double(df), n)
-  out <- .C("SX_pchisq_upper", as.integer(n), x, df, out = double(n), NAOK = TRUE, PACKAGE = "SurvX")$out
+  out <- .C(SX_pchisq_upper, as.integer(n), x, df, out = double(n), NAOK = TRUE, PACKAGE = "SurvX")$out
   out[is.na(x) | is.na(df)] <- NA_real_
   out
 }
@@ -36,14 +36,14 @@
 .sx_qgamma <- function(p, shape, rate = 1) {
   n <- max(length(p), length(shape), length(rate))
   if (!n) return(numeric(0))
-  .C("SX_qgamma", as.integer(n), rep_len(as.double(p), n), rep_len(as.double(shape), n), rep_len(as.double(rate), n),
+  .C(SX_qgamma, as.integer(n), rep_len(as.double(p), n), rep_len(as.double(shape), n), rep_len(as.double(rate), n),
      out = double(n), NAOK = TRUE, PACKAGE = "SurvX")$out
 }
 
 # sample quantiles as stats::quantile(x, probs, type, names = FALSE, na.rm = TRUE) for types 1 and 7
 .sx_quantile <- function(x, probs, type = 7L) {
   x <- as.double(x); probs <- as.double(probs)
-  r <- .C("SX_quantile", length(x), x, length(probs), probs, as.integer(type), out = double(length(probs)), rc = integer(1),
+  r <- .C(SX_quantile, length(x), x, length(probs), probs, as.integer(type), out = double(length(probs)), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "quantile")
   r$out
@@ -52,7 +52,7 @@
 # limits of cumulative incidences on the complementary log-log scale (NA where F is 0 or 1)
 .cif_interval <- function(Fv, se, zq) {
   n <- length(Fv)
-  r <- .C("SX_cif_interval", as.integer(n), as.double(Fv), rep_len(as.double(se), n), as.double(zq),
+  r <- .C(SX_cif_interval, as.integer(n), as.double(Fv), rep_len(as.double(se), n), as.double(zq),
           lower = double(n), upper = double(n), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "confidence interval")
   lower <- r$lower; upper <- r$upper
@@ -67,7 +67,7 @@
 .sx_measures <- function(time, status, risk, times, cause, groups = 10L) {
   n <- length(time); nt <- length(times)
   risk <- matrix(as.double(risk), n, nt)
-  r <- .C("SX_measures", as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.integer(nt), as.double(times),
+  r <- .C(SX_measures, as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.integer(nt), as.double(times),
           .rm(risk), as.integer(groups), brier = double(nt), brier_null = double(nt), ipa = double(nt), auc = double(nt),
           calib = double(nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "prediction measures")
@@ -81,7 +81,7 @@
 # appearance, are sample(rep_len(1:folds, m)); with rng = "core" from the core's generator
 .sx_folds <- function(strata, folds, seed) {
   st <- match(strata, unique(strata)) - 1L
-  r <- .with_seed(seed, .C("SX_stratified_folds", length(st), as.integer(st), as.integer(folds), out = integer(length(st)), rc = integer(1),
+  r <- .with_seed(seed, .C(SX_stratified_folds, length(st), as.integer(st), as.integer(folds), out = integer(length(st)), rc = integer(1),
                            use_r = as.integer(!.seed_core(seed)), seed = as.double(seed), PACKAGE = "SurvX"))
   .sx_rc(r$rc, "folds")
   r$out
@@ -90,7 +90,7 @@
 # Holm-adjusted p-values (as stats::p.adjust(p, "holm"); NA stays NA)
 .sx_p_holm <- function(p) {
   p <- as.double(p)
-  r <- .C("SX_p_adjust_holm", length(p), p, out = double(length(p)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  r <- .C(SX_p_adjust_holm, length(p), p, out = double(length(p)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "p-value adjustment")
   ifelse(is.nan(r$out), NA_real_, r$out)
 }
@@ -99,7 +99,7 @@
 # row-major order (draw after draw; for an array cells x B that is as.double(array)). finite_only:
 # leave out non-finite draws (failed fits). NA where there are too few draws.
 .sx_boot_summary <- function(draws, nb, m, level, finite_only = FALSE) {
-  r <- .C("SX_boot_summary", as.integer(nb), as.integer(m), as.double(draws), as.integer(finite_only), as.double(level),
+  r <- .C(SX_boot_summary, as.integer(nb), as.integer(m), as.double(draws), as.integer(finite_only), as.double(level),
           sd = double(m), lower = double(m), upper = double(m), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "bootstrap summary")
   lapply(r[c("sd", "lower", "upper")], function(v) ifelse(is.nan(v), NA_real_, v))
@@ -108,7 +108,7 @@
 # limits est * exp(-+ z se / est) of a positive quantity; NA where est or se is not finite or est <= 0
 .sx_log_limits <- function(est, se, z) {
   n <- length(est)
-  r <- .C("SX_log_limits", as.integer(n), as.double(est), as.double(rep_len(se, n)), as.double(z), lower = double(n), upper = double(n),
+  r <- .C(SX_log_limits, as.integer(n), as.double(est), as.double(rep_len(se, n)), as.double(z), lower = double(n), upper = double(n),
           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "confidence limits")
   list(lower = ifelse(is.nan(r$lower), NA_real_, r$lower), upper = ifelse(is.nan(r$upper), NA_real_, r$upper))
@@ -132,7 +132,7 @@
     x <- rep_len(x, n)
     y <- rep_len(as.double(y), n)
   }
-  r <- .C("SX_elementwise", code, as.integer(n), as.double(x), as.integer(!is.null(y)), if (is.null(y)) double(1) else y,
+  r <- .C(SX_elementwise, code, as.integer(n), as.double(x), as.integer(!is.null(y)), if (is.null(y)) double(1) else y,
           out = double(n), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "computation")
   out <- r$out
@@ -150,7 +150,7 @@
 
 # which.min(x) / which.max(x) by the core: integer(0) when every value is NA
 .sx_which_min <- function(x, max = FALSE) {
-  r <- .C("SX_which_extreme", length(x), as.double(x), as.integer(max), out = integer(1), rc = integer(1), NAOK = TRUE,
+  r <- .C(SX_which_extreme, length(x), as.double(x), as.integer(max), out = integer(1), rc = integer(1), NAOK = TRUE,
           PACKAGE = "SurvX")
   .sx_rc(r$rc, "which.min")
   if (r$out < 0L) integer(0) else r$out + 1L
@@ -158,7 +158,7 @@
 
 # numbers at risk: how many of x are >= each of times, as sum(x >= t) (NA when x or t has NA)
 .sx_n_at_risk <- function(x, times) {
-  r <- .C("SX_count_at_risk", length(x), as.double(x), length(times), as.double(times), out = double(length(times)),
+  r <- .C(SX_count_at_risk, length(x), as.double(x), length(times), as.double(times), out = double(length(times)),
           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "numbers at risk")
   out <- r$out
@@ -166,7 +166,7 @@
   out
 }
 .sx_reduce <- function(op, x, na.rm = FALSE) {
-  r <- .C("SX_reduce", .rd_codes[[op]], length(x), as.double(x), as.integer(na.rm), out = double(1), rc = integer(1),
+  r <- .C(SX_reduce, .rd_codes[[op]], length(x), as.double(x), as.integer(na.rm), out = double(1), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "computation")
   if (is.nan(r$out) && anyNA(x) && !na.rm) NA_real_ else r$out
@@ -175,7 +175,7 @@
 # column (or row) means of a matrix, as colMeans / rowMeans
 .sx_means <- function(M, by_row = FALSE, na.rm = FALSE) {
   M <- as.matrix(M); nr <- nrow(M); nc <- ncol(M)
-  r <- .C("SX_means", as.integer(nr), as.integer(nc), .rm(M), as.integer(by_row), as.integer(na.rm),
+  r <- .C(SX_means, as.integer(nr), as.integer(nc), .rm(M), as.integer(by_row), as.integer(na.rm),
           out = double(if (by_row) nr else nc), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "means")
   out <- r$out
@@ -188,7 +188,7 @@
 # means of x within the groups g (in order of the sorted unique values of g), NA left out
 .sx_group_means <- function(x, g) {
   lv <- sort(unique(g)); gi <- match(g, lv) - 1L
-  r <- .C("SX_group_means", length(x), as.integer(gi), as.double(x), length(lv), out = double(length(lv)), rc = integer(1),
+  r <- .C(SX_group_means, length(x), as.integer(gi), as.double(x), length(lv), out = double(length(lv)), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "group means")
   list(group = lv, mean = r$out)
@@ -197,7 +197,7 @@
 # running sums along the rows of M, capped at cap (NULL: not capped)
 .sx_cumsum_rows <- function(M, cap = NULL) {
   M <- as.matrix(M)
-  r <- .C("SX_cumsum_rows", nrow(M), ncol(M), .rm(M), as.double(if (is.null(cap)) -1 else cap), out = double(length(M)),
+  r <- .C(SX_cumsum_rows, nrow(M), ncol(M), .rm(M), as.double(if (is.null(cap)) -1 else cap), out = double(length(M)),
           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "running sums")
   .matrix_rm(r$out, nrow(M), ncol(M), dimnames(M))
@@ -205,7 +205,7 @@
 
 .sx_linpred <- function(X, beta, offset = NULL) {
   X <- as.matrix(X)
-  r <- .C("SX_linpred", nrow(X), ncol(X), .rm(X), as.integer(!is.null(offset)), if (is.null(offset)) double(1) else as.double(offset), as.double(beta), out = double(nrow(X)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  r <- .C(SX_linpred, nrow(X), ncol(X), .rm(X), as.integer(!is.null(offset)), if (is.null(offset)) double(1) else as.double(offset), as.double(beta), out = double(nrow(X)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "linear predictor")
   stats::setNames(r$out, rownames(X))
 }
@@ -216,7 +216,7 @@
 # covariates lie far from 0 (a calendar year, say) both are measured from the means of X, because the baseline at x = 0 is then below the smallest number.
 .sx_centred <- function(X, betas, Xn = X[0L, , drop = FALSE]) {
   if (!is.list(betas)) betas <- list(betas)
-  r <- .C("SX_center_covariates", nrow(X), ncol(X), .rm(X), length(betas), as.double(unlist(betas)), nrow(Xn), .rm(Xn), X = double(length(X)), Xn = double(length(Xn)),
+  r <- .C(SX_center_covariates, nrow(X), ncol(X), .rm(X), length(betas), as.double(unlist(betas)), nrow(Xn), .rm(Xn), X = double(length(X)), Xn = double(length(Xn)),
           shifted = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "covariates of the prediction")
   if (r$shifted) { X[] <- .matrix_rm(r$X, nrow(X), ncol(X)); Xn[] <- .matrix_rm(r$Xn, nrow(Xn), ncol(Xn)) }
@@ -226,7 +226,7 @@
 .sx_ph_predict <- function(X, beta, H, type = c("survival", "cif"), offset = NULL) {
   type <- match.arg(type); X <- as.matrix(X); nr <- nrow(X)
   byrow <- is.matrix(H); nt <- if (byrow) ncol(H) else length(H)
-  r <- .C("SX_ph_predict", as.integer(type == "cif"), as.integer(nr), ncol(X), .rm(X), as.integer(!is.null(offset)),
+  r <- .C(SX_ph_predict, as.integer(type == "cif"), as.integer(nr), ncol(X), .rm(X), as.integer(!is.null(offset)),
           if (is.null(offset)) double(1) else as.double(offset), as.double(beta), as.integer(nt),
           if (byrow) .rm(H) else as.double(H), as.integer(byrow), out = double(nr * nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "prediction")
@@ -236,7 +236,7 @@
 # curves from event counts d and numbers at risk Y: "na" (Nelson-Aalen), "na_surv" (exp(-H)), "km"
 .sx_np_curve_inc <- function(d, Y, type = c("na", "na_surv", "km")) {
   mode <- match(match.arg(type), c("na", "na_surv", "km")) - 1L
-  r <- .C("SX_np_curve_inc", length(d), as.double(d), as.double(Y), mode, out = double(length(d)), rc = integer(1),
+  r <- .C(SX_np_curve_inc, length(d), as.double(d), as.double(Y), mode, out = double(length(d)), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "curve")
   r$out
@@ -245,7 +245,7 @@
 # AIC and BIC (nobs NULL: BIC not computed)
 .sx_ic <- function(ll, k, nobs = NULL) {
   n <- max(length(ll), length(k))
-  r <- .C("SX_info_criteria", as.integer(n), as.double(rep_len(ll, n)), as.double(rep_len(k, n)), as.integer(!is.null(nobs)),
+  r <- .C(SX_info_criteria, as.integer(n), as.double(rep_len(ll, n)), as.double(rep_len(k, n)), as.integer(!is.null(nobs)),
           if (is.null(nobs)) double(1) else as.double(rep_len(nobs, n)), aic = double(n), bic = double(n), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "information criteria")
@@ -257,7 +257,7 @@
 # likelihood ratio test 2 (ll1 - ll0) on df; p NA when df < 1
 .sx_lr <- function(ll1, ll0, df) {
   n <- max(length(ll1), length(ll0), length(df))
-  r <- .C("SX_lr_test", as.integer(n), as.double(rep_len(ll1, n)), as.double(rep_len(ll0, n)), as.double(rep_len(df, n)),
+  r <- .C(SX_lr_test, as.integer(n), as.double(rep_len(ll1, n)), as.double(rep_len(ll0, n)), as.double(rep_len(df, n)),
           stat = double(n), p = double(n), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "likelihood ratio test")
   list(stat = ifelse(is.nan(r$stat), NA_real_, r$stat), p = ifelse(is.nan(r$p), NA_real_, r$p))
@@ -266,7 +266,7 @@
 # standard errors from a covariance matrix (named as its rows)
 .sx_se <- function(V) {
   V <- as.matrix(V); p <- nrow(V)
-  r <- .C("SX_se_diag", as.integer(p), .rm(V), out = double(p), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  r <- .C(SX_se_diag, as.integer(p), .rm(V), out = double(p), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "standard errors")
   out <- ifelse(is.nan(r$out), NA_real_, r$out); names(out) <- rownames(V)
   out
@@ -275,7 +275,7 @@
 # Wald table: limits, z, p and, where expo, the exponentiated estimate and limits
 .sx_wald <- function(est, se, level, expo) {
   n <- length(est)
-  r <- .C("SX_wald_table", as.integer(n), as.double(est), as.double(rep_len(se, n)), as.double(.zq(level)),
+  r <- .C(SX_wald_table, as.integer(n), as.double(est), as.double(rep_len(se, n)), as.double(.zq(level)),
           as.integer(rep_len(expo, n)), lo = double(n), hi = double(n), z = double(n), p = double(n), eest = double(n),
           elo = double(n), ehi = double(n), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "Wald table")
@@ -286,7 +286,7 @@
 # residuals given as H: "deviance_from_m", "coxsnell_from_m"
 .sx_hazard_resid <- function(H, status, type) {
   n <- length(H)
-  r <- .C("SX_hazard_residuals", as.integer(n), as.double(H), as.integer(status),
+  r <- .C(SX_hazard_residuals, as.integer(n), as.double(H), as.integer(status),
           match(type, c("coxsnell", "martingale", "deviance", "deviance_from_m", "coxsnell_from_m")) - 1L,
           out = double(n), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "residuals")
@@ -295,7 +295,7 @@
 
 # grids as R: seq(from, to, length.out = n), seq(from, to, by) and pretty(c(from, to), n)
 .sx_grid <- function(kind, from, to, by = 0, n = 0L) {
-  call <- function(cap) .C("SX_grid", as.integer(kind), as.double(from), as.double(to), as.double(by), as.integer(n), as.integer(cap),
+  call <- function(cap) .C(SX_grid, as.integer(kind), as.double(from), as.double(to), as.double(by), as.integer(n), as.integer(cap),
                            out = double(max(cap, 1L)), m = integer(1), rc = integer(1), PACKAGE = "SurvX")
   r <- call(0L); .sx_rc(r$rc, "grid")
   if (!r$m) return(numeric(0))
@@ -317,7 +317,7 @@
 # dH0 exp(LP), LP a vector (one value per row) or a rows x times matrix
 .sx_hazard_inc <- function(bh, rstr, tj, LP) {
   nr <- length(rstr); m <- length(tj); bymat <- is.matrix(LP)
-  r <- .C("SX_hazard_increments", nrow(bh), as.double(bh$time), as.double(bh$cumhaz), as.integer(bh$stratum), as.integer(nr),
+  r <- .C(SX_hazard_increments, nrow(bh), as.double(bh$time), as.double(bh$cumhaz), as.integer(bh$stratum), as.integer(nr),
           as.integer(rstr), as.integer(m), as.double(tj), if (bymat) .rm(LP) else as.double(LP), as.integer(bymat),
           out = double(nr * m), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "hazard increments")
@@ -338,7 +338,7 @@
   if (length(keep) < 1L || nrow(X) < 1L) return(invisible())
   Xk <- X[, keep, drop = FALSE]
   if (any(!is.finite(Xk))) return(invisible())
-  r <- .C("SX_collinear", nrow(Xk), ncol(Xk), .rm(Xk), as.integer(strata), if (is.null(strata)) 0L else max(strata) + 1L, 1e-7, out = integer(ncol(Xk)), ndep = integer(1), rc = integer(1),
+  r <- .C(SX_collinear, nrow(Xk), ncol(Xk), .rm(Xk), as.integer(strata), if (is.null(strata)) 0L else max(strata) + 1L, 1e-7, out = integer(ncol(Xk)), ndep = integer(1), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "collinearity check")
   if (!r$ndep) return(invisible())

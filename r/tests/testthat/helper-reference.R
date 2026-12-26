@@ -709,7 +709,7 @@ ref_fg_predict <- function(object, newdata = NULL, times) {
     H <- SurvX:::.step_at(bh$time, bh$cumhaz, times, 0)
   } else {
     n <- object@n; p <- length(object@coefficients)
-    r <- .C("SX_fg_baseline", as.integer(n), as.integer(p), object@time, object@status, SurvX:::.rm(object@X), object@cause,
+    r <- .C(SurvX:::SX_fg_baseline, as.integer(n), as.integer(p), object@time, object@status, SurvX:::.rm(object@X), object@cause,
             as.double(object@coefficients), time = double(n), cumhaz = double(n), m = integer(1), rc = integer(1),
             NAOK = TRUE, PACKAGE = "SurvX")
     SurvX:::.sx_rc(r$rc, "baseline subdistribution hazard")

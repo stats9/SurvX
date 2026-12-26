@@ -4,6 +4,11 @@ Project rules: a change of numerical results needs an explicit "numerical change
 The Python package is a complete port of the R package (ADR-009); entries below record what
 changed in the shared core and in the Python formula layer, and what the port must still follow from R.
 
+## Same results on every processor (2026-12-26)
+
+* On Linux and macOS a library built for processors with a fused multiply-add gave other last digits; for a Cox model without information (one event with one subject at risk) a standard error of 1e8 instead of none. The core is built with `-ffp-contract=off`.
+* **Numerical change** `roc_curve(smooth="binormal")`: negative predictive value at the upper end of the curve; deviance residuals next to zero. See `r/NEWS.md`.
+
 ## Guides in the package (2026-12-26)
 
 * `guide()` lists the 19 guides, opens one in the browser, or copies it with its data into a folder as a Jupyter notebook. The notebooks, with their results, are part of the installed package (the

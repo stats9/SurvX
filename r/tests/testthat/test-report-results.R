@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # report() of assess(), compare_models() and model_guide(): a complete, self-contained page whose numbers are those of the result.
 page_of <- function(x, ...) { f <- tempfile(fileext = ".html"); on.exit(unlink(f)); expect_message(report(x, file = f, ...), "report written"); paste(readLines(f, encoding = "UTF-8"), collapse = "\n") }
 complete <- function(p, figures) {

@@ -132,7 +132,7 @@ area_test <- function(time, status, group, cause = 1L, entry = NULL, t1 = NULL, 
   if (nlevels(g) != 2L) stop("exactly two groups are needed", call. = FALSE)
   if (!any(status == cause)) stop("no event of the cause", call. = FALSE)
   seed <- .resolve_seed(seed, rng, need = B > 0)
-  r <- .with_seed(seed, .C("SX_area", as.integer(n), as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry),
+  r <- .with_seed(seed, .C(SX_area, as.integer(n), as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry),
                            as.double(time), as.integer(status), as.integer(g) - 1L, as.integer(cause),
                            if (is.null(t1)) NaN else as.double(t1), if (is.null(t2)) NaN else as.double(t2), as.integer(B),
                            match(multiplier, c("normal", "rademacher", "poisson")) - 1L,

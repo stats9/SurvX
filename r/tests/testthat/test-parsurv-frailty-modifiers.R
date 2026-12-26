@@ -21,7 +21,7 @@ test_that("without modifiers the fit is bit-identical to the former sc_par_frail
     kn <- f@base@knots
     b0 <- SurvX:::.par_fit(d$time, d$status, NULL, X, cs[1], cs[2], NULL, 200L, 1e-10, kn)
     init <- c(unname(b0$theta), log(0.5)); P <- length(init)
-    r <- .C("SX_par_frailty", nrow(d), 2L, SurvX:::.par_dists[[cs[1]]], as.integer(cs[2] == "AFT"), length(kn),
+    r <- .C(SurvX:::SX_par_frailty, nrow(d), 2L, SurvX:::.par_dists[[cs[1]]], as.integer(cs[2] == "AFT"), length(kn),
             if (length(kn)) kn else double(1), d$time, d$status, as.double(t(X)), as.integer(d$cl), C, init, 200L, 1e-10,
             theta = double(P), var = double(P * P), info_d = double(3), info_i = integer(4), shape = double(C), rate = double(C),
             rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")

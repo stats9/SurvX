@@ -233,7 +233,7 @@ cum_resid_test <- function(fit, type = c("time", "covariate", "link", "omnibus")
       stop("max_grid_t must be a whole number of at least 2", call. = FALSE)
     return(.cumres_resid(fit, type, inp, B, sd0, mg, as.integer(max_grid_t), nkeep, causes))
   }
-  r <- .with_seed(sd0, .C("SX_direct_cumres_time", as.integer(n), as.integer(p), as.integer(K),
+  r <- .with_seed(sd0, .C(SX_direct_cumres_time, as.integer(n), as.integer(p), as.integer(K),
           as.integer(!is.null(f$entry)), if (is.null(f$entry)) double(1) else as.double(f$entry), as.double(f$time),
           as.integer(f$status), .rm(f$X),
           as.integer(!is.null(fit@weights)), if (is.null(fit@weights)) double(1) else as.double(fit@weights),
@@ -326,7 +326,7 @@ cum_resid_test <- function(fit, type = c("time", "covariate", "link", "omnibus")
     group <- rep(-1L, P)
     if (sum(isb) > 1L) group[isb] <- 0L
     G <- max(group) + 1L
-    r <- .with_seed(sd0, do.call(.C, c(list("SX_direct_cumres_time_w"), a,
+    r <- .with_seed(sd0, do.call(.C, c(list(SX_direct_cumres_time_w), a,
           list(mg, as.integer(group), as.integer(G), as.integer(B), 0L, as.integer(nkeep),
                m = integer(1), grid = double(mg), obs = double(mg * P), sd = double(P), sup = double(P), pval = double(P),
                supg = double(max(G, 1L)), pvalg = double(max(G, 1L)), sims = double(max(nkeep, 1L) * mg * P), var = double(mg * P),
@@ -356,7 +356,7 @@ cum_resid_test <- function(fit, type = c("time", "covariate", "link", "omnibus")
   }
   recs <- list(); tab <- NULL
   for (j in cols) {
-    r <- .with_seed(sd0, do.call(.C, c(list("SX_direct_cumres_resid_w"), a,
+    r <- .with_seed(sd0, do.call(.C, c(list(SX_direct_cumres_resid_w), a,
           list(as.integer(type == "link"), as.integer(max(j - 1L, 0L)), as.integer(type == "omnibus"), mgt, mg, as.integer(B), 0L, as.integer(nkeep),
                mt = integer(1), mz = integer(1), grid_t = double(mgt + 1L), grid_z = double(mg), obs = double((mgt + 1L) * mg), sup = double(1),
                pval = double(1), sims = double(max(nkeep, 1L) * (mgt + 1L) * mg), var = double((mgt + 1L) * mg), rc = integer(1),
@@ -396,7 +396,7 @@ cum_resid_test <- function(fit, type = c("time", "covariate", "link", "omnibus")
   mgz <- mg
   for (kc in causes) for (j in cols) {
     nk <- if (type == "omnibus") nkeep else nkeep
-    r <- .with_seed(sd0, .C("SX_direct_cumres_resid", as.integer(n), as.integer(p), as.integer(K),
+    r <- .with_seed(sd0, .C(SX_direct_cumres_resid, as.integer(n), as.integer(p), as.integer(K),
           as.integer(!is.null(f$entry)), if (is.null(f$entry)) double(1) else as.double(f$entry), as.double(f$time),
           as.integer(f$status), .rm(f$X),
           as.integer(!is.null(fit@weights)), if (is.null(fit@weights)) double(1) else as.double(fit@weights),

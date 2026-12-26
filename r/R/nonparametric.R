@@ -155,7 +155,7 @@ logrank_test <- function(time, status, group, strata = NULL, rho = 0, timefix = 
   if (!is.numeric(status) && !is.logical(status)) stop("status must be numeric or logical, 0 for censored", call. = FALSE)
   if (K < 2L) stop("group: at least two groups are needed", call. = FALSE)
   st <- if (is.null(strata)) integer(n) else as.integer(as.factor(strata)) - 1L
-  r <- .C("SX_logrank", as.integer(n), as.double(time), as.integer(status > 0), as.integer(g) - 1L, as.integer(K),
+  r <- .C(SX_logrank, as.integer(n), as.double(time), as.integer(status > 0), as.integer(g) - 1L, as.integer(K),
           as.integer(!is.null(strata)), as.integer(st), as.double(rho),
           stat = double(1), df = integer(1), p = double(1), obs = double(K), exp = double(K), var = double(K * K),
           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
@@ -184,7 +184,7 @@ gray_test <- function(time, status, group, cause = 1L, strata = NULL, rho = 0, t
   if (!is.null(strata) && length(strata) != n) stop("strata must have the same length as time", call. = FALSE)
   if (!is.numeric(status) && !is.logical(status)) stop("status must be numeric or logical, 0 for censored", call. = FALSE)
   st <- if (is.null(strata)) integer(n) else as.integer(as.factor(strata)) - 1L
-  r <- .C("SX_gray", as.integer(n), as.double(time), as.integer(status), as.integer(g) - 1L, as.integer(K),
+  r <- .C(SX_gray, as.integer(n), as.double(time), as.integer(status), as.integer(g) - 1L, as.integer(K),
           as.integer(!is.null(strata)), as.integer(st), as.integer(cause), as.double(rho),
           stat = double(1), df = integer(1), p = double(1), score = double(K), var = double(K * K),
           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
@@ -376,12 +376,12 @@ km <- function(formula, data, level = 0.95, band = c("none", "ep", "hw"), band_r
     lev <- levs[gi]
     i <- if (G == 1L) TRUE else f$group == lev
     n <- if (G == 1L) length(f$time) else sum(i)
-    r <- .C("SX_km", as.integer(n), f$time[i], f$status[i], time = double(n), nrisk = double(n), nevent = double(n),
+    r <- .C(SX_km, as.integer(n), f$time[i], f$status[i], time = double(n), nrisk = double(n), nevent = double(n),
             surv = double(n), se = double(n), m = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "km")
     k <- seq_len(r$m)
     S <- r$surv[k]; se <- r$se[k]
-    lim <- .C("SX_km_limits", length(S), as.double(S), as.double(se), as.double(zq), lower = double(length(S)),
+    lim <- .C(SX_km_limits, length(S), as.double(S), as.double(se), as.double(zq), lower = double(length(S)),
               upper = double(length(S)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")   # interval on the log scale
     .sx_rc(lim$rc, "km")
     lo <- lim$lower; lo[is.nan(lo)] <- NA_real_; up <- lim$upper; up[is.nan(up)] <- NA_real_
@@ -389,7 +389,7 @@ km <- function(formula, data, level = 0.95, band = c("none", "ep", "hw"), band_r
     if (band != "none") {   # the band of the survival curve is one minus the band of the cumulative incidence (no competing event)
       if (is.null(bs)) { bs <- .resolve_seed(seed, rng, need = TRUE); .sx_seed_used <- bs }
       sd_g <- .seed_plus(bs, gi - 1L)
-      rb <- if (!any(f$status[i] == 1L)) NULL else .with_seed(sd_g, .C("SX_aj_band", as.integer(n), 0L, double(1), as.double(f$time[i]),
+      rb <- if (!any(f$status[i] == 1L)) NULL else .with_seed(sd_g, .C(SX_aj_band, as.integer(n), 0L, double(1), as.double(f$time[i]),
               as.integer(f$status[i]), 1L, match(band, c("ep", "hw")) - 1L, as.double(1 - level), .aj_band_c[1L], .aj_band_c[2L],
               if (is.null(band_range)) NaN else as.double(band_range[1L]), if (is.null(band_range)) NaN else as.double(band_range[2L]),
               as.integer(B), 0L, m = integer(1), time = double(n), F = double(n), sigma2 = double(n), lower = double(n), upper = double(n),
@@ -406,7 +406,7 @@ km <- function(formula, data, level = 0.95, band = c("none", "ep", "hw"), band_r
     }
     curves[[lev]] <- cv
     first <- function(v) {
-      q <- .C("SX_first_below", length(v), as.double(cv$time), as.double(v), 0.5, out = double(1), rc = integer(1),
+      q <- .C(SX_first_below, length(v), as.double(cv$time), as.double(v), 0.5, out = double(1), rc = integer(1),
               NAOK = TRUE, PACKAGE = "SurvX")$out
       if (is.nan(q)) NA_real_ else q
     }
@@ -705,7 +705,7 @@ aj <- function(formula, data, level = 0.95, variance = c("greenwood", "aalen", "
     i <- if (G == 1L) TRUE else f$group == lev
     n <- if (G == 1L) length(f$time) else sum(i)
     ent <- if (is.null(f$entry)) NULL else f$entry[i]
-    r <- .C("SX_aj", as.integer(n), as.integer(!is.null(ent)), if (is.null(ent)) double(1) else ent, f$time[i], f$status[i],
+    r <- .C(SX_aj, as.integer(n), as.integer(!is.null(ent)), if (is.null(ent)) double(1) else ent, f$time[i], f$status[i],
             as.integer(K), match(variance, c("greenwood", "aalen", "ij")) - 1L, time = double(n), surv = double(n),
             cif = double(n * K), se = double(n * K), m = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "aj")
@@ -726,7 +726,7 @@ aj <- function(formula, data, level = 0.95, variance = c("greenwood", "aalen", "
       bl <- bu <- matrix(NA_real_, m, K, dimnames = list(NULL, NULL))
       for (j in seq_len(K)) {
         if (!any(f$status[i] == j)) next
-        r <- .with_seed(.seed_plus(bs, (gi - 1L) * K + j - 1L), .C("SX_aj_band", as.integer(sum(i)), as.integer(!is.null(f$entry)),
+        r <- .with_seed(.seed_plus(bs, (gi - 1L) * K + j - 1L), .C(SX_aj_band, as.integer(sum(i)), as.integer(!is.null(f$entry)),
                if (is.null(f$entry)) double(1) else as.double(f$entry[i]), as.double(f$time[i]), as.integer(f$status[i]), as.integer(j),
                match(band, c("ep", "hw")) - 1L, as.double(1 - level), .aj_band_c[1L], .aj_band_c[2L], if (is.null(band_range)) NaN else as.double(band_range[1L]),
                if (is.null(band_range)) NaN else as.double(band_range[2L]), as.integer(B), 0L, m = integer(1), time = double(sum(i)),
@@ -776,7 +776,7 @@ aj <- function(formula, data, level = 0.95, variance = c("greenwood", "aalen", "
     g01 <- as.integer(f$group) - 1L; n <- length(f$time)
     for (j in seq_len(K)) {
       sj <- .seed_plus(seed, j - 1L)
-      r <- .with_seed(sj, .C("SX_aj_diff_band", as.integer(n), as.integer(!is.null(f$entry)), if (is.null(f$entry)) double(1) else as.double(f$entry),
+      r <- .with_seed(sj, .C(SX_aj_diff_band, as.integer(n), as.integer(!is.null(f$entry)), if (is.null(f$entry)) double(1) else as.double(f$entry),
              as.double(f$time), as.integer(f$status), g01, as.integer(j), if (is.null(band_range)) NaN else as.double(band_range[1L]),
              if (is.null(band_range)) NaN else as.double(band_range[2L]), as.double(1 - level), as.integer(B), 0L, m = integer(1),
              time = double(n), diff = double(n), lower = double(n), upper = double(n), stat = double(1), p = double(1), q = double(1),
@@ -924,7 +924,7 @@ rmst <- function(time, status, tau) {
   n <- length(time)
   if (length(status) != n) stop("rmst: time and status differ in length", call. = FALSE)
   if (!is.numeric(tau) || length(tau) != 1L) stop("rmst: tau must be a single number (the horizon)", call. = FALSE)
-  r <- .C("SX_rmst", as.integer(n), as.double(time), as.integer(status > 0), as.double(tau), mean = double(1), se = double(1),
+  r <- .C(SX_rmst, as.integer(n), as.double(time), as.integer(status > 0), as.double(tau), mean = double(1), se = double(1),
           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   if (r$rc == -2L) stop("rmst: times must be finite and non-negative, and tau a positive finite number", call. = FALSE)
   .sx_rc(r$rc, "rmst")

@@ -433,7 +433,7 @@ sim_study <- function(scenarios, methods, nrep, targets = "coef", times = NULL, 
     done <- saved$results
   }
   seed <- .resolve_seed(seed, rng)
-  seeds <- .with_seed(seed, .C("SX_sim_seeds", nrep, as.double(seed), as.integer(!.seed_core(seed)), out = integer(nrep), rc = integer(1L), PACKAGE = "SurvX"))
+  seeds <- .with_seed(seed, .C(SX_sim_seeds, nrep, as.double(seed), as.integer(!.seed_core(seed)), out = integer(nrep), rc = integer(1L), PACKAGE = "SurvX"))
   .sx_rc(seeds$rc, "sim_study()")
   seeds <- seeds$out
   tasks <- list()
@@ -495,7 +495,7 @@ sim_study <- function(scenarios, methods, nrep, targets = "coef", times = NULL, 
   key <- paste(res$scenario, res$method, res$target, res$term, sep = "\r")[has]
   groups <- split(has, factor(key, levels = unique(key)))
   rows <- lapply(groups, function(i) {
-    out <- .C("SX_sim_performance", length(i), res$estimate[i], res$se[i], res$lower[i], res$upper[i], res$p[i], res$truth[i], res$null[i][1L],
+    out <- .C(SX_sim_performance, length(i), res$estimate[i], res$se[i], res$lower[i], res$upper[i], res$p[i], res$truth[i], res$null[i][1L],
               as.double(level), as.double(alpha), out = double(27L), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(out$rc, "sim_study()")
     v <- out$out

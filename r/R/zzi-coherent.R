@@ -21,7 +21,7 @@
 # the influence of the case weights of an fg() fit on its baseline and coefficients
 .fg_influence <- function(fit, threads = 1L) {
   a <- .fg_core_args(fit); nc <- a$n_cl; p <- ncol(fit@X)
-  call <- function(query, m) do.call(.C, c(list("SX_fg_baseline_influence"), a$args, list(as.integer(query), m = as.integer(m), beta = double(p), zref = double(p), time = double(max(m, 1L)),
+  call <- function(query, m) do.call(.C, c(list(SX_fg_baseline_influence), a$args, list(as.integer(query), m = as.integer(m), beta = double(p), zref = double(p), time = double(max(m, 1L)),
     stratum = integer(max(m, 1L)), cumhaz = double(max(m, 1L)), infl_beta = double(if (query) 1L else nc * p),
     infl_cumhaz = double(if (query) 1L else nc * m), rc = integer(1), threads = as.integer(threads), NAOK = TRUE, PACKAGE = "SurvX")))
   r <- call(1L, 0L); .sx_rc(r$rc, "influence of the Fine-Gray baseline")
@@ -47,7 +47,7 @@
   cat_of <- function(x) unlist(lapply(inf, `[[`, x), use.names = FALSE)
   size <- nn * K * nt
   use_r <- B > 0L && !.seed_core(seed)
-  run <- function() .C("SX_cif_coherent", as.integer(K), as.integer(inf[[1L]]$n_cl), as.integer(cat_of("m")), as.integer(cat_of("p")),
+  run <- function() .C(SX_cif_coherent, as.integer(K), as.integer(inf[[1L]]$n_cl), as.integer(cat_of("m")), as.integer(cat_of("p")),
     as.double(cat_of("time")), as.integer(cat_of("stratum")), as.double(cat_of("cumhaz")), as.double(cat_of("infl_cumhaz")),
     as.double(cat_of("infl_beta")), as.double(cat_of("beta")), as.double(cat_of("zref")), as.integer(nn),
     as.double(unlist(lapply(X, .rm), use.names = FALSE)), as.integer(has_off), as.double(offm), as.integer(has_s), as.integer(strm),
@@ -72,7 +72,7 @@
   X <- .sx_newX(object, nd); nr <- nrow(cif); nt <- ncol(cif)
   if (anyNA(X)) stop("newdata has missing values in the covariates of a model", call. = FALSE)
   off <- .sx_newoffset(object, nd); s <- .sx_newstrata(object, nd)
-  r <- do.call(.C, c(list("SX_fg_cif_se"), .fg_core_args(object)$args, list(as.integer(nr), .rm(X), as.integer(!is.null(off)),
+  r <- do.call(.C, c(list(SX_fg_cif_se), .fg_core_args(object)$args, list(as.integer(nr), .rm(X), as.integer(!is.null(off)),
     as.double(off %||% 0), as.integer(!is.null(s)), as.integer(s %||% 0L), as.integer(nt), as.double(times), F = double(nr * nt),
     se = double(nr * nt), rc = integer(1), threads = as.integer(threads), NAOK = TRUE, PACKAGE = "SurvX")))
   .sx_rc(r$rc, "standard errors of the incidences")
@@ -86,7 +86,7 @@
 # values is kept
 .cif_limits <- function(Fv, se, level) {
   n <- length(Fv)
-  r <- .C("SX_cif_interval", as.integer(n), as.double(Fv), as.double(se), as.double(.sx_qnorm(.sx_upper_prob(level))),
+  r <- .C(SX_cif_interval, as.integer(n), as.double(Fv), as.double(se), as.double(.sx_qnorm(.sx_upper_prob(level))),
           lower = double(n), upper = double(n), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "intervals")
   r[c("lower", "upper")]
@@ -347,14 +347,14 @@ cif_coherent <- function(..., newdata, times, tau = NULL, interval = NULL, level
     used <- lapply(parts, function(x) if ("time" %in% S7::prop_names(x$fit)) x$fit@time)
     used <- as.double(c(times, unlist(used, use.names = FALSE)))
     ng <- 500L
-    g <- .C("SX_cif_grid", length(used), used, as.double(tau), ng, out = double(length(used) + ng), m = integer(1), rc = integer(1),
+    g <- .C(SX_cif_grid, length(used), used, as.double(tau), ng, out = double(length(used) + ng), m = integer(1), rc = integer(1),
             PACKAGE = "SurvX")
     .sx_rc(g$rc, "time grid")
     grid <- g$out[seq_len(g$m)]
     curves <- lapply(parts, .coherent_curve, newdata = newdata, grid = grid)
     A <- aperm(array(unlist(curves, use.names = FALSE), c(nn, length(grid), K)), c(2L, 3L, 1L))   # time fastest, then cause
     if (anyNA(A)) stop("a model gave missing predictions for newdata", call. = FALSE)
-    r <- .C("SX_cif_project", as.integer(nn), as.integer(K), length(grid), grid, as.double(tau), as.double(A), nt, times,
+    r <- .C(SX_cif_project, as.integer(nn), as.integer(K), length(grid), grid, as.double(tau), as.double(A), nt, times,
             F = double(nn * K * nt), G = double(nn * K * nt), levels = double(nn * K), removed = double(nn), rc = integer(1),
             NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "coherent cumulative incidences")

@@ -809,7 +809,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
 
 .roc_static_core <- function(time, status, values, M, w, link, basis, degree, rho, trim, tau, times, all_times = TRUE) {
   n <- length(time); nt <- length(times); len <- M * nt * (n + 1L)
-  .C("SX_roc_static", as.integer(n), as.double(time), as.integer(status), as.integer(M), as.double(values),
+  .C(SX_roc_static, as.integer(n), as.double(time), as.integer(status), as.integer(M), as.double(values),
      as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w), match(link, c("probit", "logit")) - 1L,
      match(basis, c("log", "linear")) - 1L, degree, as.double(rho), as.double(trim), as.double(tau), as.integer(nt), as.double(times),
      m = integer(M * nt), thr = double(len), sens = double(len), spec = double(len), auc = double(M * nt), ne = if (all_times) 0L else -1L, etime = double(n),
@@ -831,7 +831,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
 
 .roc_id <- function(entry, time, status, cause, values, M, cw, method, span, tau, times, all_times = TRUE) {
   n <- length(time); nt <- length(times); len <- M * nt * (n + 1L)
-  r <- .C("SX_roc_id", as.integer(n), as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry), as.double(time),
+  r <- .C(SX_roc_id, as.integer(n), as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry), as.double(time),
           as.integer(status), as.integer(cause), as.integer(M), as.double(values), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw),
           as.integer(method), as.double(span), as.double(tau), as.integer(nt), as.double(times),
           m = integer(M * nt), thr = double(len), sens = double(len), spec = double(len), auc = double(M * nt), gamma = double(M * nt),
@@ -910,7 +910,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
 # values: pred[(r * nt + j) * n + i]
 .roc_cd <- function(time, status, cause, values, M, times, estimator, span, controls, W, cw, cl, cens, influence = FALSE) {
   n <- length(time); nt <- length(times); len <- M * nt * (n + 1L)
-  r <- .C("SX_roc_cd", as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.integer(M), as.double(values),
+  r <- .C(SX_roc_cd, as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.integer(M), as.double(values),
           as.integer(nt), as.double(times), as.integer(estimator), as.double(span), as.integer(controls),
           as.integer(!is.null(W)), if (is.null(W)) double(1) else as.double(W), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw),
           as.integer(!is.null(cl)), if (is.null(cl)) integer(1) else as.integer(cl),
@@ -947,7 +947,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
   for (j in seq_len(nt)) {
     a <- auc[(seq_len(M) - 1L) * nt + j]
     v <- cov[(j - 1L) * M * M + seq_len(M * M)]
-    r <- .C("SX_roc_contrast", as.integer(M), as.double(a), as.double(v), as.double(z), ci = double(3L * M), cmp = double(max(1L, 5L * ncol(pairs))),
+    r <- .C(SX_roc_contrast, as.integer(M), as.double(a), as.double(v), as.double(z), ci = double(3L * M), cmp = double(max(1L, 5L * ncol(pairs))),
             rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "AUC intervals")
     ci <- matrix(r$ci, 3L); ci[is.nan(ci)] <- NA_real_
@@ -992,7 +992,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
 
 # position of the chosen point on one curve (NA: none)
 .roc_pick <- function(sens, spec, criterion, p, cost, target, counts = c(0, 0), eps = 0, value = FALSE) {
-  r <- .C("SX_roc_cutoff", length(sens), as.double(sens), as.double(spec), as.integer(.roc_criteria[[criterion]]),
+  r <- .C(SX_roc_cutoff, length(sens), as.double(sens), as.double(spec), as.integer(.roc_criteria[[criterion]]),
           as.double(c(if (is.na(p)) 0 else p, cost, if (is.null(target)) 0 else target, counts, eps)), index = integer(1), value = double(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "cut-off")
   i <- if (r$index >= 0L) r$index + 1L else NA_integer_
@@ -1001,7 +1001,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
 
 # sensitivity of one curve on a grid of specificities
 .roc_at_spec <- function(sens, spec, grid) {
-  r <- .C("SX_roc_at_spec", length(sens), as.double(sens), as.double(spec), length(grid), as.double(grid), out = double(length(grid)),
+  r <- .C(SX_roc_at_spec, length(sens), as.double(sens), as.double(spec), length(grid), as.double(grid), out = double(length(grid)),
           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "ROC band")
   r$out[is.nan(r$out)] <- NA_real_
@@ -1012,7 +1012,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
 # curve is not available at every point
 .roc_partial <- function(sens, spec, partial) {
   if (!length(sens) || anyNA(sens) || anyNA(spec)) return(c(NA_real_, NA_real_))
-  r <- .C("SX_roc_partial", length(sens), as.double(sens), as.double(spec), match(partial$focus, c("specificity", "sensitivity")) - 1L,
+  r <- .C(SX_roc_partial, length(sens), as.double(sens), as.double(spec), match(partial$focus, c("specificity", "sensitivity")) - 1L,
           as.double(partial$lo), as.double(partial$hi), out = double(2L), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "partial area")
   r$out
@@ -1047,7 +1047,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
   est <- rep(NA_real_, M * nt)
   cell <- (match(a$source, labs) - 1L) * nt + match(a$time, x@times)
   est[cell] <- a$auc
-  r <- .with_seed(opt$boot$seed, .C("SX_roc_simband", as.integer(n), as.integer(M), as.integer(nt), as.double(aif), as.integer(!is.null(cl)),
+  r <- .with_seed(opt$boot$seed, .C(SX_roc_simband, as.integer(n), as.integer(M), as.integer(nt), as.double(aif), as.integer(!is.null(cl)),
                   if (is.null(cl)) integer(1) else as.integer(cl), as.double(est), as.double(x@level), as.integer(opt$boot$B),
                   lower = double(S * nt), upper = double(S * nt), crit = double(S), rc = integer(1), use_r = as.integer(!.seed_core(opt$boot$seed)),
                   seed = as.double(opt$boot$seed), NAOK = TRUE, PACKAGE = "SurvX"))
@@ -1253,7 +1253,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
   thr <- sens <- spec <- ppv <- npv <- double(M * cap)
   m <- integer(M); par <- matrix(NA_real_, 8L, M)
   for (s in seq_len(M)) {
-    r <- .C("SX_roc_smooth", as.integer(n), as.integer(y), as.double(x[(s - 1L) * n + seq_len(n)]), match(smooth, c("binormal", "kernel")), as.double(adjust),
+    r <- .C(SX_roc_smooth, as.integer(n), as.integer(y), as.double(x[(s - 1L) * n + seq_len(n)]), match(smooth, c("binormal", "kernel")), as.double(adjust),
             as.double(level), cap, m = integer(1), thr = double(cap), sens = double(cap), spec = double(cap), ppv = double(cap), npv = double(cap),
             par = double(8L), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     if (r$rc != 0L) return(list(fail = s, rc = r$rc))
@@ -1350,7 +1350,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
   if (opt$band == "analytic") {
     fpr <- .sx_ew("div", 0:100, 100)
     x@band <- do.call(rbind, lapply(seq_along(labs), function(s) {
-      r <- .C("SX_roc_kernel_band", length(y), as.integer(y), as.double(xm[, s]), as.double(opt$adjust), as.double(x@level), length(fpr), as.double(fpr),
+      r <- .C(SX_roc_kernel_band, length(y), as.integer(y), as.double(xm[, s]), as.double(opt$adjust), as.double(x@level), length(fpr), as.double(fpr),
               sens = double(length(fpr)), lower = double(length(fpr)), upper = double(length(fpr)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
       .sx_rc(r$rc, "ROC band")
       na <- function(v) { v[is.nan(v)] <- NA_real_; v }
@@ -1362,7 +1362,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
     a <- x@auc
     q <- vapply(seq_len(nrow(a)), function(i) {
       if (is.na(a$pauc[i])) return(rep(NA_real_, 5L))
-      r <- .C("SX_roc_kernel_partial", length(y), as.integer(y), as.double(xm[, match(a$source[i], labs)]), as.double(opt$adjust), as.double(x@level),
+      r <- .C(SX_roc_kernel_partial, length(y), as.integer(y), as.double(xm[, match(a$source[i], labs)]), as.double(opt$adjust), as.double(x@level),
               match(x@partial$focus, c("specificity", "sensitivity")) - 1L, as.double(x@partial$lo), as.double(x@partial$hi), as.double(a$pauc[i]),
               out = double(5L), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
       .sx_rc(r$rc, "partial area")
@@ -1378,7 +1378,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
 
 # sensitivity, specificity, ppv, npv and the four limits (rows) of the kernel curve at thresholds (columns)
 .roc_kernel_points <- function(y, x, adjust, level, thresholds) {
-  r <- .C("SX_roc_kernel_points", length(y), as.integer(y), as.double(x), as.double(adjust), as.double(level), length(thresholds), as.double(thresholds),
+  r <- .C(SX_roc_kernel_points, length(y), as.integer(y), as.double(x), as.double(adjust), as.double(level), length(thresholds), as.double(thresholds),
           out = double(8L * length(thresholds)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "ROC curve")
   r$out[is.nan(r$out)] <- NA_real_
@@ -1387,7 +1387,7 @@ roc_curve <- function(x, time = NULL, status = NULL, data = NULL, outcome = NULL
 
 .roc_binary_core <- function(y, x, M, w, cl) {
   n <- length(y)
-  .C("SX_roc_binary", as.integer(n), as.integer(y), as.integer(M), as.double(x), as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w),
+  .C(SX_roc_binary, as.integer(n), as.integer(y), as.integer(M), as.double(x), as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w),
      as.integer(!is.null(cl)), if (is.null(cl)) integer(1) else as.integer(cl), m = integer(M), thr = double(M * (n + 1L)),
      sens = double(M * (n + 1L)), spec = double(M * (n + 1L)), auc = double(M), cov = double(M * M), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
 }

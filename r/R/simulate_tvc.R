@@ -47,7 +47,7 @@
     q <- .sim_tvc_specs(causes, lab, .sim_tv_frame(base, cur, lag, j), fr$lz, isTRUE(fr$shared))
     if (is.null(p1)) p1 <- q$p else if (!identical(p1, q$p)) stop("the formulas of the causes do not give the same columns in every interval (a factor level may be missing)", call. = FALSE)
     s <- .seed_plus(seed, off)
-    r <- .with_seed(s, do.call(".C", c(list("SX_sim_piece"), .sim_tvc_args(n, K, q), list(br[j], upper[j], as.double(if (is.null(s)) 0 else s), as.integer(!.seed_core(s)),
+    r <- .with_seed(s, do.call(".C", c(list(SX_sim_piece), .sim_tvc_args(n, K, q), list(br[j], upper[j], as.double(if (is.null(s)) 0 else s), as.integer(!.seed_core(s)),
                     time = double(n), cause = integer(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))))
     .sx_rc(r$rc, "simulation with covariates that change over follow-up")
     at <- which(alive)
@@ -109,7 +109,7 @@
         lag <- if (j == 1L) new else cur; cur <- new
         q <- .sim_tvc_specs(causes, lab, .sim_tv_frame(one, cur, lag, j), lz, FALSE)
       }
-      r <- do.call(".C", c(list("SX_sim_piece_truth"), .sim_tvc_args(N, K, q), list(lo, hi, dF = double(N * K), surv = double(N), rm = double(N), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")))
+      r <- do.call(".C", c(list(SX_sim_piece_truth), .sim_tvc_args(N, K, q), list(lo, hi, dF = double(N * K), surv = double(N), rm = double(N), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")))
       .sx_rc(r$rc, "truth of the simulated data")
       dF <- matrix(r$dF, N, K, byrow = TRUE)
       for (k in seq_len(K)) Fm[, k] <- .sx_ew("add", Fm[, k], .sx_ew("mul", S, dF[, k]))

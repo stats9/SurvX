@@ -216,7 +216,7 @@
   cl <- mods$cl; C <- if (is.null(cl)) n else mods$ncl
   rob <- isTRUE(mods$robust)
   w <- mods$w; off <- mods$off
-  r <- .C("SX_par_fit2", as.integer(n), as.integer(p), .par_dists[[dist]], as.integer(scale == "AFT"), 0L,
+  r <- .C(SX_par_fit2, as.integer(n), as.integer(p), .par_dists[[dist]], as.integer(scale == "AFT"), 0L,
           as.integer(length(knots)), if (length(knots)) as.double(knots) else double(1),
           as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry),
           as.double(time), as.integer(!is.null(time2)), if (is.null(time2)) double(1) else as.double(time2), as.integer(type), .rm(Xf),
@@ -292,7 +292,7 @@
 .par_fit <- function(time, status01, entry, X, dist, scale, init = NULL, max_iter = 200L, tol = 1e-10, knots = numeric(0)) {
   n <- length(time); p <- ncol(X)
   P <- 1L + p + .nshape(dist, knots)
-  r <- .C("SX_par_fit", as.integer(n), as.integer(p), .par_dists[[dist]], as.integer(scale == "AFT"),
+  r <- .C(SX_par_fit, as.integer(n), as.integer(p), .par_dists[[dist]], as.integer(scale == "AFT"),
           as.integer(length(knots)), if (length(knots)) as.double(knots) else double(1),
           as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry),
           as.double(time), as.integer(status01), .rm(X), as.integer(!is.null(init)),
@@ -700,7 +700,7 @@ parsurv <- function(formula, data, baseline = "weibull", scale = NULL, df = 3L, 
 .par_fit_ic <- function(L, R, type, X, dist, scale, init, max_iter, tol, knots) {
   n <- length(L); p <- ncol(X)
   P <- 1L + p + .nshape(dist, knots)
-  r <- .C("SX_par_fit_ic", as.integer(n), as.integer(p), .par_dists[[dist]], as.integer(scale == "AFT"),
+  r <- .C(SX_par_fit_ic, as.integer(n), as.integer(p), .par_dists[[dist]], as.integer(scale == "AFT"),
           as.integer(length(knots)), if (length(knots)) as.double(knots) else double(1),
           as.double(L), as.double(R), as.integer(type), .rm(X), as.integer(!is.null(init)),
           if (is.null(init)) double(P) else as.double(init), as.integer(max_iter), as.double(tol),
@@ -862,7 +862,7 @@ parsurv <- function(formula, data, baseline = "weibull", scale = NULL, df = 3L, 
   usevar <- isTRUE(se) && all(is.finite(object@vcov))
   cells <- if (average) nt else nn * nt
   kn <- object@knots; V <- D$V; nv <- if (is.null(V)) 0L else ncol(V)
-  r <- .C("SX_par_predict2", object@dist_code, object@aft, 0L, as.integer(length(kn)), if (length(kn)) as.double(kn) else double(1),
+  r <- .C(SX_par_predict2, object@dist_code, object@aft, 0L, as.integer(length(kn)), if (length(kn)) as.double(kn) else double(1),
           as.integer(ncol(Xn)), as.integer(nv), if (nv) as.integer(t(D$vuse)) else integer(1), as.double(object@coefficients),
           as.integer(usevar), if (usevar) as.double(object@vcov) else double(1), as.integer(nn), .rm(Xn),
           as.integer(!is.null(D$offset)), if (is.null(D$offset)) double(1) else as.double(D$offset), if (nv) .rm(V) else double(1),
@@ -924,7 +924,7 @@ S7::method(predict, ParSurvFit) <- function(object, newdata = NULL, times = NULL
   has_off <- !is.null(offs) && any(!vapply(offs, is.null, logical(1)))
   om <- if (has_off) unlist(lapply(seq_len(K), function(j) if (is.null(offs[[j]])) double(nn) else rep_len(as.double(offs[[j]]), nn)))
         else double(1)
-  r <- .C("SX_parcsc_predict2", as.integer(K), vapply(object@models, function(m) m@dist_code, integer(1)),
+  r <- .C(SX_parcsc_predict2, as.integer(K), vapply(object@models, function(m) m@dist_code, integer(1)),
           vapply(object@models, function(m) m@aft, integer(1)), vapply(kn, length, integer(1)),
           if (length(unlist(kn))) as.double(unlist(kn)) else double(1), as.integer(ncol(Xn)), as.integer(nv),
           if (length(vu)) vu else integer(1), as.double(th),
@@ -1214,7 +1214,7 @@ S7::method(summary, ParCSCFit) <- function(object, level = 0.95, ...) {
 # Nelson-Aalen increments of cause k (delayed entry allowed): distinct event times, events, at risk
 .na_increments <- function(time, status, k, entry = NULL) {
   n <- length(time)
-  r <- .C("SX_event_counts", as.integer(n), as.double(time), as.integer(status), as.integer(k), as.integer(!is.null(entry)),
+  r <- .C(SX_event_counts, as.integer(n), as.double(time), as.integer(status), as.integer(k), as.integer(!is.null(entry)),
           if (is.null(entry)) double(1) else as.double(entry), et = double(n), d = double(n), Y = double(n), m = integer(1),
           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "event counts")
@@ -1225,7 +1225,7 @@ S7::method(summary, ParCSCFit) <- function(object, level = 0.95, ...) {
 
 .na_frame <- function(inc, level) {
   m <- length(inc$time)
-  r <- .C("SX_na_table", as.integer(m), as.double(inc$d), as.double(inc$Y), as.double(.zq(level)), H = double(m), se = double(m),
+  r <- .C(SX_na_table, as.integer(m), as.double(inc$d), as.double(inc$Y), as.double(.zq(level)), H = double(m), se = double(m),
           lower = double(m), upper = double(m), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "Nelson-Aalen estimate")
   data.frame(time = inc$time, n.risk = inc$Y, n.event = inc$d, cumhaz = r$H, se = r$se, lower = r$lower, upper = r$upper)
@@ -1242,7 +1242,7 @@ S7::method(summary, ParCSCFit) <- function(object, level = 0.95, ...) {
 
 .kernel_frame <- function(inc, bw, boundary, grid, level, conf.type = "linear") {
   x <- .sx_seq(0, .kernel_end(inc), grid)
-  r <- .C("SX_kernel_hazard", as.integer(length(inc$time)), as.double(inc$time), as.double(inc$d), as.double(inc$Y),
+  r <- .C(SX_kernel_hazard, as.integer(length(inc$time)), as.double(inc$time), as.double(inc$d), as.double(inc$Y),
           as.double(if (is.null(bw)) -1 else bw), as.integer(boundary), as.integer(grid), as.double(x),
           h = double(grid), se = double(grid), bw = double(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "hazard_np")

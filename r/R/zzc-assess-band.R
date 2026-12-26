@@ -7,7 +7,7 @@
 # the calibrated risk of the smooth curve at the predicted risks `grid` (NA when the curve cannot be fitted)
 .sx_smooth_at <- function(time, status, risk, t, cause, cw, grid) {
   n <- length(time)
-  r <- .C("SX_smooth_calibration", as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.double(risk),
+  r <- .C(SX_smooth_calibration, as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.double(risk),
           as.double(t), observed = double(n), out = double(3), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw),
           as.integer(length(grid)), as.double(grid), grid_obs = double(length(grid)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   if (r$rc < 0L) .sx_rc(r$rc, "calibration band")

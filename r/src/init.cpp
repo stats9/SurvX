@@ -329,4 +329,5 @@ static const R_CMethodDef c_methods[] = {
 extern "C" void R_init_SurvX(DllInfo* dll) {
   R_registerRoutines(dll, c_methods, NULL, NULL, NULL);
   R_useDynamicSymbols(dll, FALSE);
+  R_forceSymbols(dll, TRUE);   // called by the registered symbols (.C(SX_name, ...)), not by names
 }

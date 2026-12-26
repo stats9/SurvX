@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # assess(): refitting by the bootstrap, the concordance index of a csc() fit and the messages for objects that are not models
 
 ai_data <- function(n = 300L, seed = 1L) {

@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # assess(outcome = ): probabilities of a binary outcome, against formulas written here and stats::glm.
 gap <- function(a, b) max(abs(as.numeric(a) - as.numeric(b)))
 exact <- glm.control(1e-14, 100)

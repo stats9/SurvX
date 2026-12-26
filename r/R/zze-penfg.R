@@ -338,7 +338,7 @@ fg_path <- function(formula, data, cause = 1L, penalty = c("lasso", "ridge", "en
   code <- match(penalty, names(.penfg_names)) - 1L
   nl <- as.integer(nlambda)
   pc <- if (is.null(cz)) 0L else ncol(cz$X); pt <- if (is.null(tz)) 0L else ncol(tz$X)
-  r <- .C("SX_fg_path", n, as.integer(p), as.integer(!is.null(f$entry)), if (is.null(f$entry)) double(1) else as.double(f$entry),
+  r <- .C(SX_fg_path, n, as.integer(p), as.integer(!is.null(f$entry)), if (is.null(f$entry)) double(1) else as.double(f$entry),
           as.double(f$time), as.integer(f$status), cause, .rm(f$X), as.integer(!is.null(weights)),
           if (is.null(weights)) double(1) else weights, as.integer(!is.null(f$offset)),
           if (is.null(f$offset)) double(1) else as.double(f$offset), as.integer(!is.null(f$strata)),
@@ -450,7 +450,7 @@ fg_path <- function(formula, data, cause = 1L, penalty = c("lasso", "ridge", "en
     H <- .step_at(b$time, b$cumhaz, times, 0)
     o <- if (is.null(on)) NULL else on[rows]
     X <- Xn[rows, , drop = FALSE]
-    r <- .C("SX_subdist_cif", as.integer(nrow(X)), as.integer(ncol(X)), .rm(X), as.integer(!is.null(o)),
+    r <- .C(SX_subdist_cif, as.integer(nrow(X)), as.integer(ncol(X)), .rm(X), as.integer(!is.null(o)),
             if (is.null(o)) double(1) else as.double(o), as.double(beta), as.integer(nt), as.double(H),
             out = double(nrow(X) * nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "prediction")

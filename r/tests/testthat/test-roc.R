@@ -546,6 +546,17 @@ test_that("the kernel curve is that of Zou, Hall and Shapiro (1997)", {
   expect_equal(as.data.frame(roc_curve(x, outcome = y, smooth = "kernel", adjust = 1e-4))$auc, e$auc, tolerance = 1e-3)
 })
 
+test_that("the negative predictive value keeps its digits at the end of a binormal curve", {
+  set.seed(4); y <- rep(0:1, each = 80); x <- rnorm(160) + 0.8 * y
+  r <- roc_curve(x, outcome = y, smooth = "binormal")
+  a <- r@smooth$table$a[1]; b <- r@smooth$table$b[1]
+  u <- -8.5 + 17 * (0:1000) / 1000; s <- (a - u) / b
+  t <- sort(c(u, s[s > -8.5 & s < 8.5]), decreasing = TRUE)
+  npv <- r@curves$npv[-c(1, nrow(r@curves))]
+  expect_length(npv, length(t))
+  expect_equal(npv, pnorm(t) / (pnorm(t) + pnorm(b * t - a)), tolerance = 1e-11)
+})
+
 test_that("smoothed curves: bootstrap, partial area, plots and messages", {
   set.seed(13)
   y <- rbinom(100, 1, 0.5); x <- rnorm(100, y); z <- x + rnorm(100)

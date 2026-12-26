@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # landmark(model = "fg"): supermodel on stacked landmark data (ADR-016); oracle: survival::finegray per landmark + one coxph(cluster(id)),
 # the route of Liu et al. (2019, arXiv:1904.09002, sec. 2.4)
 library(survival)

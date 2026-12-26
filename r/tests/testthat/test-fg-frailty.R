@@ -121,7 +121,7 @@ test_that("fg() with frailty refuses what it does not support", {
 })
 
 test_that("the core refuses invalid inputs of sc_cox_frailty_ext", {
-  call <- function(start = c(0, 0, 0.5, 0), time = c(1, 2, 3, 2), status = c(1L, 1L, 0L, 1L), w = c(1, 1, 0.5, 1)) .C("SX_cox_frailty_ext", 4L, 1L, 1L, as.double(start), as.double(time), as.integer(status), 1L, as.double(w), c(0.1, -0.2, 0.3, 0), 0L, double(1),
+  call <- function(start = c(0, 0, 0.5, 0), time = c(1, 2, 3, 2), status = c(1L, 1L, 0L, 1L), w = c(1, 1, 0.5, 1)) .C(SurvX:::SX_cox_frailty_ext, 4L, 1L, 1L, as.double(start), as.double(time), as.integer(status), 1L, as.double(w), c(0.1, -0.2, 0.3, 0), 0L, double(1),
     c(0L, 0L, 1L, 1L), 2L, c(0, log(0.5)), 100L, 1e-8, est = double(2), var = double(4), info_d = double(3), info_i = integer(4), K = integer(1), tk = double(4), hk = double(4),
     shape = double(2), rate = double(2), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")$rc
   expect_equal(call(), 0L)

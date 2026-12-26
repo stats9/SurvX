@@ -38,7 +38,7 @@ SurvXForest <- S7::new_class("SurvXForest", package = "SurvX",
 # ----------------------------------------------------------------------------------------------
 # .C call of a forest function; `rc` (and `use_r`, for functions that draw random numbers) are appended
 .rf_C <- function(.name, ..., .what = "random forest", .seed = NULL) {
-  fn <- getNativeSymbolInfo(.name, PACKAGE = "SurvX")[["address"]]       # the registered routine of that name
+  fn <- .sx_routine(.name)
   tail <- if (is.null(.seed)) list(rc = integer(1), NAOK = TRUE)
           else list(rc = integer(1), use_r = as.integer(!.seed_core(.seed)), NAOK = TRUE)
   r <- do.call(.C, c(list(fn), list(...), tail))

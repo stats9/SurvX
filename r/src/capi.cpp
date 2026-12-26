@@ -1,3 +1,4 @@
+#include "survcore/fp_contract.h"
 #include <type_traits>
 #include <cstdint>
 #include "survcore/survcore.h"

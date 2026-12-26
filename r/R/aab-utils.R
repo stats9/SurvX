@@ -4,6 +4,9 @@
   S7::methods_register()
 }
 
+# registered routine whose name is chosen while running (the others are called by their symbol, .C(SX_name, ...))
+.sx_routine <- function(name) get(name, envir = topenv(), inherits = FALSE)
+
 .sx_rc <- function(rc, what) {
   if (rc == 0L) return(invisible(TRUE))
   msg <- switch(as.character(rc),
@@ -18,7 +21,7 @@
 # value at `times` of a right-continuous step function with jumps at x (increasing) to values y
 .step_at <- function(x, y, times, left = 0) {
   if (!length(x)) return(rep(left, length(times)))
-  r <- .C("SX_step_at", length(x), as.double(x), as.double(y), length(times), as.double(times), as.double(left),
+  r <- .C(SX_step_at, length(x), as.double(x), as.double(y), length(times), as.double(times), as.double(left),
           out = double(length(times)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "step function")
   out <- r$out
@@ -508,7 +511,7 @@
 
 # the seed of stream k (k = 0, 1, ...) derived from seed, keeping the generator choice
 .seed_plus <- function(seed, k) {
-  r <- .C("SX_seed_stream", as.integer(seed), as.integer(k), out = integer(1L), rc = integer(1L), PACKAGE = "SurvX")
+  r <- .C(SX_seed_stream, as.integer(seed), as.integer(k), out = integer(1L), rc = integer(1L), PACKAGE = "SurvX")
   .sx_rc(r$rc, "stream seed")
   s <- r$out                       # stream 0 is the seed; the others are not seed + k (ADR-038)
   if (.seed_core(seed)) attr(s, "core") <- TRUE

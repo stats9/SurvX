@@ -703,7 +703,7 @@ power_surv <- function(n = NULL, events = NULL, hr, ...) {
 .pw_rmst_core <- function(s, power = NaN, n = NaN, taus = .pw_rmst_taus(s), phi = NULL) {
   d <- .pw_rmst_design(s)
   m <- length(d$cut)
-  r <- .with_seed(s$seed, .C("SX_power_rmst", as.integer(m), d$cut, d$h0, d$hr, as.integer(!is.null(d$loss)),
+  r <- .with_seed(s$seed, .C(SX_power_rmst, as.integer(m), d$cut, d$h0, d$hr, as.integer(!is.null(d$loss)),
                              if (is.null(d$loss)) double(1) else d$loss, as.double(s$ratio), as.double(s$accrual), as.double(s$followup),
                              as.integer(length(taus)), as.double(taus), as.double(s$alpha), as.integer(s$sides), as.double(power),
                              as.double(n), if (s$rmst_estimator == "km") 1L else 0L, s$phi_size, s$phi_reps, as.integer(!is.null(phi)),
@@ -766,7 +766,7 @@ power_surv <- function(n = NULL, events = NULL, hr, ...) {
 .pw_sim <- function(s, power = NaN, n = NaN, n0 = NaN, hr = NULL) {
   d <- .pw_sim_design(if (is.null(hr)) s else { s$hr <- hr; s })
   dbl <- function(x) if (is.null(x)) double(1) else as.double(x)
-  r <- .with_seed(s$seed, .C("SX_power_sim", d$type, d$test, as.integer(d$m), d$cut, as.integer(d$ns), d$share, d$h1,
+  r <- .with_seed(s$seed, .C(SX_power_sim, d$type, d$test, as.integer(d$m), d$cut, as.integer(d$ns), d$share, d$h1,
                              as.integer(!is.null(d$h2)), dbl(d$h2), d$hr, as.integer(!is.null(d$loss)), dbl(d$loss),
                              as.integer(!is.null(d$nc)), dbl(d$nc), as.integer(!is.null(d$di)), dbl(d$di), as.double(s$q),
                              if (is.null(s$sd_x)) NaN else as.double(s$sd_x), d$corr, as.double(s$accrual), as.double(s$followup),
@@ -792,7 +792,7 @@ power_surv <- function(n = NULL, events = NULL, hr, ...) {
 
 # ---- computation (every number by the core) ---------------------------------------------------------------------------------
 .pw_prob <- function(k, cut, haz, ncause, loss, a, f, integ, sub_hr) {
-  r <- .C("SX_power_event_prob", as.integer(k), as.double(cut), as.double(haz), as.integer(ncause), as.integer(!is.null(loss)),
+  r <- .C(SX_power_event_prob, as.integer(k), as.double(cut), as.double(haz), as.integer(ncause), as.integer(!is.null(loss)),
           if (is.null(loss)) double(1) else as.double(loss), as.double(a), as.double(f), as.integer(integ), as.double(sub_hr),
           prob = double(ncause), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "probability of an event")
@@ -821,7 +821,7 @@ power_surv <- function(n = NULL, events = NULL, hr, ...) {
 
 # events, power, subjects and rounded numbers of one closed-form row in one core call (sc_power_size); NaN = does not exist
 .pw_size_core <- function(s, pr, power = NaN, events = NaN, n = NaN) {
-  r <- .C("SX_power_size", if (s$method == "freedman") 1L else 0L, s$hr, s$ratio, if (is.null(s$sd_x)) NaN else s$sd_x, s$rho, s$r2,
+  r <- .C(SX_power_size, if (s$method == "freedman") 1L else 0L, s$hr, s$ratio, if (is.null(s$sd_x)) NaN else s$sd_x, s$rho, s$r2,
           s$alpha, s$sides, as.double(power), as.double(events), as.double(n), if (is.null(pr)) NaN else pr[1L],
           if (is.null(pr)) NaN else pr[2L], out = double(10), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "events")
@@ -845,7 +845,7 @@ power_surv <- function(n = NULL, events = NULL, hr, ...) {
   K <- m * length(haz)
   acc <- if (s$accrual > 0)                                                    # uniform entry: share of each interval in [0, accrual]
     .sx_ew("div", .sx_ew("sub", .sx_ew("pmin", ends, s$accrual), .sx_ew("pmin", starts, s$accrual)), s$accrual)
-  r <- .C("SX_power_lakatos", as.integer(m), as.double(dt), as.integer(length(haz)), as.double(share), as.double(hE), as.double(hC),
+  r <- .C(SX_power_lakatos, as.integer(m), as.double(dt), as.integer(length(haz)), as.double(share), as.double(hE), as.double(hC),
           as.double(rep(s$loss, K)), as.double(rep(s$noncompliance, K)), as.double(rep(s$dropin, K)), as.integer(!is.null(acc)),
           if (is.null(acc)) double(1) else as.double(acc), as.double(s$q), as.double(s$alpha), as.integer(s$sides), as.double(power),
           as.double(n), out = double(5), seq = double(K * 14L), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")

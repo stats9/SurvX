@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # Every model class works with the usual S3 generics, or stops with a precise message where the generic has no meaning
 # (no likelihood for an estimating equation, no residuals of a direct model).
 skip_if_not_installed("survival")

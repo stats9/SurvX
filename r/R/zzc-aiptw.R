@@ -109,7 +109,7 @@
     dl <- .sx_ew("complement", .sx_ew("div", Gt, Gl))
     return(list(G = matrix(rep(Gt, each = n), n, m), dLam = matrix(rep(dl, each = n), n, m)))
   }
-  r <- .C("SX_km", as.integer(n), as.double(d$.sx_ct), as.integer(d$.sx_cs), tt = double(n), nr = double(n), ne = double(n), sv = double(n),
+  r <- .C(SX_km, as.integer(n), as.double(d$.sx_ct), as.integer(d$.sx_cs), tt = double(n), nr = double(n), ne = double(n), sv = double(n),
           se = double(n), m = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "Kaplan-Meier estimate of the censoring distribution")
   k <- seq_len(r$m)
@@ -162,7 +162,7 @@
   design <- tg$code > 0L && se                       # the variance with the estimation of the treatment model
   cl <- if (se) info$cluster
   stepS <- S7::S7_inherits(info$base, CoxFit) || S7::S7_inherits(info$base, CSCFit)
-  r <- .C("SX_aiptw_cif", as.integer(n), as.integer(K), as.integer(nt), as.integer(ng), as.double(grid), as.double(tt),
+  r <- .C(SX_aiptw_cif, as.integer(n), as.integer(K), as.integer(nt), as.integer(ng), as.double(grid), as.double(tt),
           as.double(info$time), as.integer(info$status), as.integer(info$cause), as.integer(a - 1L), as.double(e),
           if (augment) .rm(Fobs) else Fobs, if (augment) .rm(Sobs) else Sobs, .rm(cg$G), as.double(Fa), as.integer(!is.null(cg$dLam)),
           if (is.null(cg$dLam)) double(1) else .rm(cg$dLam), as.integer(augment), as.integer(stepS),

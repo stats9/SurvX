@@ -187,7 +187,7 @@ landmark <- function(formula, data, landmarks, horizon = NULL, level = 0.95, var
   if (anyDuplicated(nms)) nms <- vapply(landmarks, format, "", digits = 17L)     # landmarks that differ only in later digits
   for (i in seq_along(landmarks)) {
     s <- landmarks[i]
-    r <- .C("SX_landmark_select", as.integer(n), as.integer(!is.null(f$entry)), if (is.null(f$entry)) double(1) else f$entry, f$time, f$status, as.double(s), as.double(if (is.null(horizon)) 0 else horizon),
+    r <- .C(SX_landmark_select, as.integer(n), as.integer(!is.null(f$entry)), if (is.null(f$entry)) double(1) else f$entry, f$time, f$status, as.double(s), as.double(if (is.null(horizon)) 0 else horizon),
             idx = integer(n), ot = double(n), os = integer(n), m = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "landmark")
     k <- seq_len(r$m)

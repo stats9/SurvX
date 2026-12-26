@@ -161,7 +161,7 @@ pepe_mori_test <- function(time, status, group, cause = 1L, tau = NULL, weight =
   g <- droplevels(as.factor(group))
   if (nlevels(g) != 2L) stop("pepe_mori_test() compares exactly two groups (", nlevels(g), " given)", call. = FALSE)
   if (!any(status == cause)) stop("no event of cause ", cause, call. = FALSE)
-  r <- .C("SX_pepe_mori", as.integer(n), as.double(time), as.integer(status), as.integer(g) - 1L, as.integer(cause),
+  r <- .C(SX_pepe_mori, as.integer(n), as.double(time), as.integer(status), as.integer(g) - 1L, as.integer(cause),
           if (is.null(tau)) NaN else as.double(tau), match(weight, c("censoring", "censoring_competing", "one")) - 1L,
           match(type, c("cif", "conditional")) - 1L, out = double(7), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   if (r$rc == -3L) stop("tau is beyond the follow-up of one group (the smaller of the two largest observation times)", call. = FALSE)
@@ -205,7 +205,7 @@ fixed_time_test <- function(time, status, group, t0, cause = 1L, entry = NULL, v
     if (.sx_cmp("gt", t0, tmax)) stop("t0 = ", format(t0), " is beyond the follow-up of group ", levels(g)[j],
                                       " (largest observation time ", format(tmax), ")", call. = FALSE)
     ent <- if (is.null(entry)) NULL else as.double(entry[i])
-    r <- .C("SX_aj", as.integer(sum(i)), as.integer(!is.null(ent)), if (is.null(ent)) double(1) else ent, as.double(time[i]),
+    r <- .C(SX_aj, as.integer(sum(i)), as.integer(!is.null(ent)), if (is.null(ent)) double(1) else ent, as.double(time[i]),
             as.integer(status[i]), as.integer(K), match(variance, c("greenwood", "aalen", "ij")) - 1L, time = double(sum(i)),
             surv = double(sum(i)), cif = double(sum(i) * K), se = double(sum(i) * K), m = integer(1), rc = integer(1),
             NAOK = TRUE, PACKAGE = "SurvX")
@@ -216,7 +216,7 @@ fixed_time_test <- function(time, status, group, t0, cause = 1L, entry = NULL, v
     atrisk[j] <- .sx_ew("sub", .sx_n_at_risk(time[i], t0), if (is.null(ent)) 0 else .sx_n_at_risk(ent, t0))
   }
   v <- .sx_ew("mul", se, se)
-  r <- .C("SX_fixed_time_chisq", as.integer(G), as.double(est), as.double(v), out = double(3), rc = integer(1), NAOK = TRUE,
+  r <- .C(SX_fixed_time_chisq, as.integer(G), as.double(est), as.double(v), out = double(3), rc = integer(1), NAOK = TRUE,
           PACKAGE = "SurvX")
   if (r$rc == -2L) {
     bad <- levels(g)[!.sx_cmp("gt", v, 0)]

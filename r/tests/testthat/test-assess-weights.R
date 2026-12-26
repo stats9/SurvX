@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # Case weights and clusters in assess() and the evaluators (docs/ASSESS_WEIGHTS_CLUSTER.md).
 .aw_data <- function(n = 240, seed = 3) {
   set.seed(seed)

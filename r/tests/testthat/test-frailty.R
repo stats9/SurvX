@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # Shared gamma frailty: cox(... + frailty(id)) and parsurv(... + frailty(id))
 
 fr_data <- function(C = 80, m = 4, theta = 0.5, seed = 1) {

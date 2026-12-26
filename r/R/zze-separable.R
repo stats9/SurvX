@@ -350,7 +350,7 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
     first <- !duplicated(code); last <- !duplicated(code, fromLast = TRUE)
     st_row <- as.integer(round(y[, 2L]))
     if (any(st_row[!last] != 0L)) stop("with id, status must be 0 on every row of a subject except the last", call. = FALSE)
-    cv <- .C("SX_sep_cover", nrow(d), code, as.double(y[, 3L]), as.double(y[, 1L]), as.integer(nsub), length(breaks), as.double(breaks),
+    cv <- .C(SX_sep_cover, nrow(d), code, as.double(y[, 3L]), as.double(y[, 1L]), as.integer(nsub), length(breaks), as.double(breaks),
              row = integer(nsub * (length(breaks) - 1L)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     if (cv$rc == -3L) stop("with id, the rows of each subject must be contiguous intervals (start, stop] in time order, the first starting at 0", call. = FALSE)
     .sx_rc(cv$rc, "rows of the subjects")
@@ -516,7 +516,7 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
 # person-interval rows of the core (sc_sep_expand)
 .sep_expand <- function(time, status, cause, breaks) {
   n <- length(time); nb <- length(breaks)
-  call <- function(cap) .C("SX_sep_expand", as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.integer(nb),
+  call <- function(cap) .C(SX_sep_expand, as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.integer(nb),
                            as.double(breaks), as.integer(cap), sub = integer(max(1L, cap)), k = integer(max(1L, cap)),
                            y = integer(max(1L, cap)), d = integer(max(1L, cap)), c = integer(max(1L, cap)), nrow = integer(1),
                            rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
@@ -548,7 +548,7 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
 # one call of the core (sc_sep_discrete); w: frequency weights per subject or NULL
 .sep_call <- function(inp, w) {
   ex <- inp$ex; py <- inp$py; nk <- inp$nk; pc <- inp$pc; pa <- inp$pa
-  r <- .C("SX_sep_discrete", length(ex$k), as.integer(inp$n), as.integer(nk), ex$sub, ex$k, ex$y, ex$d, ex$c, as.integer(inp$a),
+  r <- .C(SX_sep_discrete, length(ex$k), as.integer(inp$n), as.integer(nk), ex$sub, ex$k, ex$y, ex$d, ex$c, as.integer(inp$a),
           as.integer(py), inp$X, inp$X0, inp$X1, as.integer(py), inp$X, inp$X0, inp$X1,
           as.integer(pc), inp$C, inp$C0, inp$C1, as.integer(pa), inp$A, as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w),
           as.integer(inp$code), cif = double(if (inp$code == 0L) 12L * nk else 4L * nk), coef_y = double(py), coef_d = double(py),
@@ -563,7 +563,7 @@ separable_effects <- function(formula, data, treatment, breaks, times = NULL, ca
 # sample (column); fit: the fit of the data, whose coefficients are the starting values
 .sep_boot <- function(inp, w, cnt, fit) {
   ex <- inp$ex; py <- inp$py; nk <- inp$nk; pc <- inp$pc; pa <- inp$pa; nb <- ncol(cnt); size <- if (inp$code == 0L) 12L * nk else 4L * nk
-  r <- .C("SX_sep_boot", length(ex$k), as.integer(inp$n), as.integer(nk), ex$sub, ex$k, ex$y, ex$d, ex$c, as.integer(inp$a),
+  r <- .C(SX_sep_boot, length(ex$k), as.integer(inp$n), as.integer(nk), ex$sub, ex$k, ex$y, ex$d, ex$c, as.integer(inp$a),
           as.integer(py), inp$X, inp$X0, inp$X1, as.integer(py), inp$X, inp$X0, inp$X1,
           as.integer(pc), inp$C, inp$C0, inp$C1, as.integer(pa), inp$A, as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w),
           as.integer(inp$code), as.integer(!is.null(inp$ts)), if (is.null(inp$ts)) double(1) else inp$ts,

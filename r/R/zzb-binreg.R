@@ -176,7 +176,7 @@ cifreg_binom <- function(formula, data, time, cause = 1L, link = c("logit", "clo
   pc <- if (is.null(cens_z)) 0L else ncol(cens_z)
   cl <- if (is.null(cluster)) NULL else match(cluster, unique(cluster)) - 1L
   nc <- if (is.null(cl)) n else max(cl) + 1L
-  r <- .C("SX_binreg_fit", as.integer(n), as.integer(p), as.double(time), as.integer(status), as.integer(cause), as.double(tau),
+  r <- .C(SX_binreg_fit, as.integer(n), as.integer(p), as.double(time), as.integer(status), as.integer(cause), as.double(tau),
           as.integer(link == "cloglog"), .rm(X), as.integer(!is.null(weights)), if (is.null(weights)) double(1) else as.double(weights),
           as.integer(!is.null(offset)), if (is.null(offset)) double(1) else as.double(offset), as.integer(!is.null(group)),
           if (is.null(group)) integer(1) else as.integer(group), as.integer(pc), if (pc) .rm(cens_z) else double(1),

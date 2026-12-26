@@ -12,7 +12,7 @@
 .sx_assess <- function(time, status, risks, times, cause, groups = 10L, level = 0.95, W = NULL, mask = 7L, cw = NULL, cl = NULL, cens = NULL) {
   n <- length(time); nt <- length(times); M <- length(risks)
   rk <- unlist(lapply(risks, function(r) if (is.null(r)) rep(NA_real_, n * nt) else as.double(matrix(r, n, nt))), use.names = FALSE)
-  r <- .C("SX_assess", as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.integer(nt), as.double(times),
+  r <- .C(SX_assess, as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.integer(nt), as.double(times),
           as.integer(M), rk, as.integer(groups), as.double(.sx_qnorm(.sx_upper_prob(level))),
           out = double(length(.assess_cols) * nt * M), ref = integer(nt), as.integer(!is.null(W)), if (is.null(W)) double(1) else as.double(W), as.integer(mask),
           as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw), as.integer(!is.null(cl)), if (is.null(cl)) integer(1) else as.integer(cl), as.integer(if (is.null(cens)) 0L else cens$type), as.integer(if (is.null(cens$X)) 0L else ncol(cens$X)), if (is.null(cens$X)) double(1) else .rm(cens$X), as.integer(!is.null(cens$strata)), if (is.null(cens$strata)) integer(1) else as.integer(cens$strata), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
@@ -27,7 +27,7 @@
 .sx_assess_integrated <- function(time, status, risks, times, cause, level = 0.95, W = NULL, cw = NULL, cl = NULL, cens = NULL) {
   n <- length(time); nt <- length(times); M <- length(risks)
   rk <- unlist(lapply(risks, function(r) as.double(matrix(r, n, nt))), use.names = FALSE)
-  r <- .C("SX_assess_integrated", as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.integer(nt), as.double(times),
+  r <- .C(SX_assess_integrated, as.integer(n), as.double(time), as.integer(status), as.integer(cause), as.integer(nt), as.double(times),
           as.integer(M), rk, as.double(.sx_qnorm(.sx_upper_prob(level))), out = double(9L * M), ref = integer(1L),
           as.integer(!is.null(W)), if (is.null(W)) double(1) else as.double(W), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw), as.integer(!is.null(cl)), if (is.null(cl)) integer(1) else as.integer(cl), as.integer(if (is.null(cens)) 0L else cens$type), as.integer(if (is.null(cens$X)) 0L else ncol(cens$X)), if (is.null(cens$X)) double(1) else .rm(cens$X), as.integer(!is.null(cens$strata)), if (is.null(cens$strata)) integer(1) else as.integer(cens$strata), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "integrated Brier score")
@@ -37,7 +37,7 @@
 
 # D and R2_D of a prognostic index (core sc_dstat): c(D, se, lower, upper, R2_D, R2 lower, R2 upper); Efron ties
 .sx_dstat <- function(time, status, pi, level = 0.95) {
-  r <- .C("SX_dstat", as.integer(length(time)), as.double(time), as.integer(status), as.double(pi), 1L, as.double(level), out = double(9L), rc = integer(1L), PACKAGE = "SurvX")
+  r <- .C(SX_dstat, as.integer(length(time)), as.double(time), as.integer(status), as.double(pi), 1L, as.double(level), out = double(9L), rc = integer(1L), PACKAGE = "SurvX")
   if (r$rc == -4L) stop("D needs at least two events", call. = FALSE)
   if (r$rc == -3L) stop("D: the Cox model of the normal scores did not converge", call. = FALSE)
   .sx_rc(r$rc, "D and R2_D")
@@ -277,7 +277,7 @@ cindex <- function(object, time = NULL, status = NULL, newdata = NULL, cause = 1
     stop("cindex: the score is missing or infinite for ", sum(!is.finite(score)), " of ", n, " subjects; remove them (from score, time and status) first", call. = FALSE)
   des <- .assess_design(weights, cluster, newdata, n, "cindex")
   cw <- des$w; cl <- des$cl
-  r <- .C("SX_concordance", as.integer(n), time, status, as.integer(cause), score, as.double(tau), as.integer(method == "uno") + 2L * as.integer(tied_censoring == "exclude"),
+  r <- .C(SX_concordance, as.integer(n), time, status, as.integer(cause), score, as.double(tau), as.integer(method == "uno") + 2L * as.integer(tied_censoring == "exclude"),
           as.double(.sx_qnorm(.sx_upper_prob(level))), out = double(8), dfbeta = double(n), 0L, double(1), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw), as.integer(!is.null(cl)), if (is.null(cl)) integer(1) else as.integer(cl), rc = integer(1), NAOK = TRUE,
           PACKAGE = "SurvX")
   .sx_rc(r$rc, "cindex")
@@ -529,7 +529,7 @@ decision_curve <- function(risks, time = NULL, status = NULL, data = NULL, t, ca
     pr <- if (is.numeric(r)) as.double(r) else as.double(.cv_predict(r, data, t, cause)[, 1L])
     if (length(pr) != n || any(!is.finite(pr)) || any(pr < 0 | pr > 1))
       stop("decision_curve: the risks of ", names(risks)[k], " must be probabilities in [0, 1], one per subject", call. = FALSE)
-    o <- .C("SX_net_benefit", as.integer(n), time, status, as.integer(cause), pr, as.double(t), as.integer(m), thresholds,
+    o <- .C(SX_net_benefit, as.integer(n), time, status, as.integer(cause), pr, as.double(t), as.integer(m), thresholds,
             nb = double(m), all = double(m), as.integer(!is.null(cw)), if (is.null(cw)) double(1) else as.double(cw), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(o$rc, "decision_curve")
     tab <- rbind(tab, .df(list(model = rep(names(risks)[k], m), threshold = thresholds, net_benefit = o$nb)))

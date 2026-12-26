@@ -18,11 +18,11 @@ test_that("without modifiers the weighted fit equals the earlier estimator (A = 
   for (b in c("gompertz", "spline")) for (lk in list("PH", "GOR")) {
     f <- directcif(Event(time, status) ~ x + z, d, estimation = "weighted", baseline = b, link = lk)
     X <- f@X; P <- length(coef(f)); n <- nrow(d)
-    r <- .C("SX_subdist_fit", as.integer(n), ncol(X), as.double(d$time), as.integer(d$status), SurvX:::.rm(X), 1L,
+    r <- .C(SurvX:::SX_subdist_fit, as.integer(n), ncol(X), as.double(d$time), as.integer(d$status), SurvX:::.rm(X), 1L,
             f@alpha_free, as.double(f@alpha_value), f@base_code, f@n_knots, as.double(unlist(f@knots)), 0L,
             0L, double(P), 500L, 1e-10, theta = double(P), var = double(P * P), var_model = double(P * P),
             info_d = double(3), info_i = integer(4), n_support = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
-    q <- .C("SX_subdist_var_ipcw", as.integer(n), ncol(X), as.double(d$time), as.integer(d$status), SurvX:::.rm(X), 1L,
+    q <- .C(SurvX:::SX_subdist_var_ipcw, as.integer(n), ncol(X), as.double(d$time), as.integer(d$status), SurvX:::.rm(X), 1L,
             f@alpha_free, as.double(f@alpha_value), f@base_code, f@n_knots, as.double(unlist(f@knots)),
             as.double(r$theta), as.double(r$var_model), var = double(P * P), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     expect_equal(unname(coef(f)), r$theta, tolerance = 1e-9)

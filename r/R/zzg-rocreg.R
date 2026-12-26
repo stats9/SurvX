@@ -41,21 +41,21 @@ SurvXROCReg <- S7::new_class("SurvXROCReg", package = "SurvX",
   fpr <- s$fpr; ng <- length(fpr); nz <- nrow(Zn)
   if (s$approach == "survival") {
     q <- p - 1L; nt <- length(s$times)
-    r <- .C("SX_rocreg_surv", n, as.double(dat$time[rr]), as.integer(dat$status[rr]), x, q, if (q) .rm(Z[, -1L, drop = FALSE]) else double(1),
+    r <- .C(SX_rocreg_surv, n, as.double(dat$time[rr]), as.integer(dat$status[rr]), x, q, if (q) .rm(Z[, -1L, drop = FALSE]) else double(1),
             match(s$definition, c("cumulative", "incident")) - 1L, nt, as.double(s$times), nz, if (q) .rm(Zn[, -1L, drop = FALSE]) else double(1),
             ng, fpr, beta = double(q + 1L), alpha = double(q + 1L), sens = double(nz * nt * ng), auc = double(nz * nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     out <- list(coef = c(r$beta, r$alpha), sens = r$sens, auc = r$auc)
   } else if (s$approach == "induced") {
-    r <- .C("SX_rocreg_induced", n, as.integer(dat$y[rr]), x, p, .rm(Z), match(s$errors, c("normal", "empirical")) - 1L, nz, .rm(Zn), ng, fpr,
+    r <- .C(SX_rocreg_induced, n, as.integer(dat$y[rr]), x, p, .rm(Z), match(s$errors, c("normal", "empirical")) - 1L, nz, .rm(Zn), ng, fpr,
             beta = double(2L * p), sigma = double(2L), sens = double(nz * ng), auc = double(nz), ab = double(2L * nz), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     out <- list(coef = c(r$beta, r$sigma), sens = r$sens, auc = r$auc)
   } else if (s$approach == "direct") {
-    r <- .C("SX_rocreg_glm", n, as.integer(dat$y[rr]), x, p, .rm(Z), match(s$errors, c("normal", "empirical")) - 1L, match(s$link, c("probit", "logit")) - 1L,
+    r <- .C(SX_rocreg_glm, n, as.integer(dat$y[rr]), x, p, .rm(Z), match(s$errors, c("normal", "empirical")) - 1L, match(s$link, c("probit", "logit")) - 1L,
             length(s$points), as.double(s$points), nz, .rm(Zn), ng, fpr, coef = double(p + 1L), sens = double(nz * ng), auc = double(nz), iter = integer(1),
             rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     out <- list(coef = r$coef, sens = r$sens, auc = r$auc)
   } else {
-    r <- .C("SX_roc_adjusted", n, as.integer(dat$y[rr]), x, p, .rm(Z), as.integer(s$stratified), if (s$stratified) as.integer(dat$strata[rr]) else integer(1),
+    r <- .C(SX_roc_adjusted, n, as.integer(dat$y[rr]), x, p, .rm(Z), as.integer(s$stratified), if (s$stratified) as.integer(dat$strata[rr]) else integer(1),
             if (s$stratified) 0L else match(s$errors, c("normal", "empirical")), ng, fpr, sens = double(ng), auc = double(1), 0L, double(1),
             rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     out <- list(coef = numeric(0), sens = r$sens, auc = r$auc)

@@ -13,8 +13,11 @@ namespace survcore {
 
 // A smoothed curve: points from the highest threshold down; the first is (sens 0, spec 1), the last (sens 1, spec 0).
 struct SmoothRocCurve {
-  std::vector<double> thr, fpr, tpr;
-  void add(double c, double f, double t) { thr.push_back(c); fpr.push_back(f); tpr.push_back(t); }
+  std::vector<double> thr, fpr, tpr, tnr, fnr;   // tnr = 1 - fpr and fnr = 1 - tpr, given on their own where the subtraction would lose digits
+  void add(double c, double f, double t, double nf, double nt) {
+    thr.push_back(c); fpr.push_back(f); tpr.push_back(t); tnr.push_back(nf); fnr.push_back(nt);
+  }
+  void add(double c, double f, double t) { add(c, f, t, 1.0 - f, 1.0 - t); }
 };
 
 // area by the trapezoidal rule over the points of the curve (Zou, Hall & Shapiro 1997, sec. 4)
@@ -201,7 +204,7 @@ inline SmoothRocCurve binormal_roc_curve(double a, double b) {
   std::sort(t.begin(), t.end(), [](double p, double q) { return p > q; });
   SmoothRocCurve c;
   c.add(inf, 0.0, 0.0);
-  for (std::size_t k = 0; k < t.size(); ++k) c.add(t[k], pnorm_std(-t[k]), pnorm_std(a - b * t[k]));
+  for (std::size_t k = 0; k < t.size(); ++k) c.add(t[k], pnorm_std(-t[k]), pnorm_std(a - b * t[k]), pnorm_std(t[k]), pnorm_std(b * t[k] - a));
   c.add(-inf, 1.0, 1.0);
   for (std::size_t k = 0; k < c.thr.size(); ++k) c.thr[k] = nan;   // boundaries of the latent scale, not values of the marker
   return c;

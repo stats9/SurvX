@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 scan_single_data <- function(n = 240, seed = 1) {
   set.seed(seed)
   d <- data.frame(x = rbinom(n, 1, 0.5), z = rnorm(n))

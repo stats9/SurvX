@@ -187,7 +187,7 @@
 
 # trapezoidal integral of y(t) on the grid (with y(0) = 0), divided by the last grid point
 .scan_integrate <- function(grid, y) {
-  r <- .C("SX_integrate_grid", length(grid), as.double(grid), as.double(y), out = double(1), rc = integer(1), NAOK = TRUE,
+  r <- .C(SX_integrate_grid, length(grid), as.double(grid), as.double(y), out = double(1), rc = integer(1), NAOK = TRUE,
           PACKAGE = "SurvX")
   .sx_rc(r$rc, "integrated Brier score")
   if (is.nan(r$out)) NA_real_ else r$out
@@ -200,7 +200,7 @@
 # time-averaged value of a curve on the grid: trapezoidal integral over the grid points where it is
 # defined, divided by their range (integrated AUC; Heagerty & Zheng 2005, with uniform weights)
 .scan_mean_curve <- function(grid, y) {
-  r <- .C("SX_mean_curve", length(grid), as.double(grid), as.double(y), out = double(1), rc = integer(1), NAOK = TRUE,
+  r <- .C(SX_mean_curve, length(grid), as.double(grid), as.double(y), out = double(1), rc = integer(1), NAOK = TRUE,
           PACKAGE = "SurvX")
   .sx_rc(r$rc, "time-averaged AUC")
   if (is.nan(r$out)) NA_real_ else r$out
@@ -208,7 +208,7 @@
 
 # the non-parametric estimate of the event probability of the cause at the times (no covariates)
 .scan_np <- function(time, status, cause, at) {
-  r <- .C("SX_np_curve", length(time), as.double(time), as.integer(status), as.integer(cause), length(at), as.double(at),
+  r <- .C(SX_np_curve, length(time), as.double(time), as.integer(status), as.integer(cause), length(at), as.double(at),
           out = double(length(at)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "non-parametric estimate")
   r$out
@@ -725,7 +725,7 @@ model_scan <- function(formula, data, cause = 1L, goal = c("prediction", "effect
   # ranking on the cross-validated integrated Brier score, with the paired standard error of the
   # difference from the best model over the folds (one-standard-error rule, Hastie et al. 2009)
   loss <- ifelse(tab$fitted, tab$ibs_cv, NA_real_)
-  rr <- .C("SX_rank_one_se", as.integer(M), as.integer(folds), as.double(loss), .rm(foldibs), rank = integer(M), diff = double(M),
+  rr <- .C(SX_rank_one_se, as.integer(M), as.integer(folds), as.double(loss), .rm(foldibs), rank = integer(M), diff = double(M),
            se = double(M), equivalent = integer(M), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(rr$rc, "ranking")
   fin <- is.finite(loss)

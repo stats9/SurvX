@@ -59,7 +59,7 @@
   if (is.finite(tau) && .sx_cmp("gt", tau, last)) stop("'tau' may not pass the last time of 'grid' (", format(last), "): the hazard function is evaluated on the grid only", call. = FALSE)
   rates <- .sim_hx_rates(causes, data, grid)
   J <- length(grid)
-  r <- .with_seed(seed, .C("SX_sim_pwx", n, J, K, as.double(grid), rates, as.double(seed), as.integer(!.seed_core(seed)),
+  r <- .with_seed(seed, .C(SX_sim_pwx, n, J, K, as.double(grid), rates, as.double(seed), as.integer(!.seed_core(seed)),
                            time = double(n), cause = integer(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
   if (r$rc == -2L) stop("the hazards must be finite and not negative at every grid interval", call. = FALSE)
   .sx_rc(r$rc, "simulation from hazard functions")
@@ -100,7 +100,7 @@
       stop("'times' must be positive and within the grid (up to ", format(last), ")", call. = FALSE)
     times <- sort(as.double(times))
     nx <- nrow(at); m <- length(times)
-    t0 <- .C("SX_sim_pwx_truth", nx, J, K, as.double(grid), .sim_hx_rates(causes, at, grid), m, times, as.double(end), cif = double(nx * m * K),
+    t0 <- .C(SX_sim_pwx_truth, nx, J, K, as.double(grid), .sim_hx_rates(causes, at, grid), m, times, as.double(end), cif = double(nx * m * K),
              surv = double(nx * m), rmst = double(nx), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(t0$rc, "truth of the simulated data")
     cifa <- aperm(array(t0$cif, c(K, m, nx)), c(3L, 2L, 1L)); dimnames(cifa) <- list(NULL, NULL, lab)

@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # separable_effects(): person-interval rows, agreement with an independent implementation (glm() and plain R sums of
 # Stensrud et al. 2020, eq. (10)-(12)), identities, bootstrap, messages, S3 generics (validation/separable/).
 

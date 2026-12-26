@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 test_that("cif_data() reproduces predict() at typical covariate values and on average", {
   d <- sim_cr(); fm <- Event(time, status) ~ x + z; tp <- c(0.5, 1, 2)
   fj <- directcif(fm, d); ff <- fg(fm, d); fs <- csc(fm, d)

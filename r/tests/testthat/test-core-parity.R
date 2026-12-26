@@ -122,7 +122,7 @@ test_that("model comparison helpers agree with R: measures, curves, integral, ra
   tab <- data.frame(fitted = c(TRUE, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE), ibs_cv = c(0.15, 0.14, NA, 0.149, 0.2, 0.14, 0.145))
   foldibs <- matrix(rep(tab$ibs_cv, folds) + rnorm(M * folds, 0, 0.01), M, folds); foldibs[2, 3] <- NA
   new <- tab
-  rr <- .C("SX_rank_one_se", as.integer(M), as.integer(folds), as.double(ifelse(tab$fitted, tab$ibs_cv, NA)), SurvX:::.rm(foldibs),
+  rr <- .C(SurvX:::SX_rank_one_se, as.integer(M), as.integer(folds), as.double(ifelse(tab$fitted, tab$ibs_cv, NA)), SurvX:::.rm(foldibs),
            rank = integer(M), diff = double(M), se = double(M), equivalent = integer(M), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   ref <- ref_rank(tab, foldibs)
   fin <- is.finite(tab$ibs_cv)
@@ -277,7 +277,7 @@ test_that("bootstrap summaries, covariance, smoother, Fine-Gray predictions and 
   expect_equal(matrix(s$sd, 3, 4), apply(bs, c(1L, 2L), stats::sd, na.rm = TRUE), tolerance = 1e-12)
   expect_equal(matrix(s$lower, 3, 4), apply(bs, c(1L, 2L), stats::quantile, probs = 0.05, na.rm = TRUE, names = FALSE), tolerance = 1e-12)
   est <- matrix(rnorm(60), 20); est[c(3, 9), 2] <- NA
-  r <- .C("SX_cov_complete", 20L, 3L, as.double(t(est)), out = double(9), nok = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  r <- .C(SurvX:::SX_cov_complete, 20L, 3L, as.double(t(est)), out = double(9), nok = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   expect_equal(matrix(r$out, 3), stats::cov(est[stats::complete.cases(est), ]), tolerance = 1e-12)
   expect_identical(r$nok, 18L)
   x <- runif(80, 0, 3); y <- sin(2 * x) + rnorm(80, 0, 0.3)

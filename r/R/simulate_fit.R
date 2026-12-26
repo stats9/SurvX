@@ -33,7 +33,7 @@
     for (k in seq_len(K)) flat[(seq_len(ni * m) - 1L) * K + k] <- as.double(t(Fu[[k]][idx[i], , drop = FALSE]))
     for (r in seq_len(nsim)) {
       s <- .seed_plus(seed, 40000L + 1000L * (r - 1L) + b)
-      d <- .with_seed(s, .C("SX_sim_curves", as.integer(ni), as.integer(m), as.integer(K), as.double(grid), flat, as.integer(step),
+      d <- .with_seed(s, .C(SX_sim_curves, as.integer(ni), as.integer(m), as.integer(K), as.double(grid), flat, as.integer(step),
                             as.double(s), as.integer(!.seed_core(s)), time = double(ni), cause = integer(ni), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
       .sx_rc(d$rc, "simulate()")
       time[i, r] <- d$time; status[i, r] <- d$cause

@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # Argument values that were accepted without a message although they have no meaning (validation suite, stage "arguments",
 # 2026-12-21): each is refused with a message that names the argument.
 test_that("values without a meaning are refused", {

@@ -25,7 +25,7 @@ test_that("sc_rank_one_se equals the plain-R one-standard-error rule with the pa
     fl <- matrix(runif(M * K, 0.1, 0.2), M, K) + rnorm(M, 0, 0.01)
     fl[sample(length(fl), rbinom(1, length(fl), 0.05))] <- NA
     loss <- rowMeans(fl, na.rm = TRUE); loss[sample(M, rbinom(1, M, 0.1))] <- NA
-    cc <- .C("SX_rank_one_se", as.integer(M), as.integer(K), as.double(loss), as.double(t(fl)), rank = integer(M),
+    cc <- .C(SurvX:::SX_rank_one_se, as.integer(M), as.integer(K), as.double(loss), as.double(t(fl)), rank = integer(M),
              diff = double(M), se = double(M), equivalent = integer(M), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     ref <- rank_one_se_r(loss, fl)
     expect_equal(cc$rc, 0L)

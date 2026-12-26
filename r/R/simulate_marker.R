@@ -69,7 +69,7 @@
   n <- nrow(d); seed <- out@settings$seed
   for (j in seq_along(mk$names)) {
     sj <- if (is.null(seed)) NULL else .seed_plus(seed, 600L + j)
-    r <- .with_seed(sj, .C("SX_sim_marker", n, as.double(risk), mk$noise[j], mk$intercept[j], mk$slope[j], as.double(if (is.null(sj)) 0 else sj), as.integer(!.seed_core(sj)),
+    r <- .with_seed(sj, .C(SX_sim_marker, n, as.double(risk), mk$noise[j], mk$intercept[j], mk$slope[j], as.double(if (is.null(sj)) 0 else sj), as.integer(!.seed_core(sj)),
                            score = double(n), pred = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
     .sx_rc(r$rc, "draw of the marker")
     out@data[[mk$names[j]]] <- r$score
@@ -94,7 +94,7 @@
   Fv <- as.double(t(FP))
   pc <- .sx_seq(0.01, 0.99, 99L); thr <- mk$thresholds
   one <- function(noise, intercept, slope) {
-    r <- .C("SX_sim_marker_truth", N, G, Fv, noise, intercept, slope, length(thr), thr, length(pc), pc, out = double(12L), curve = double(length(pc)),
+    r <- .C(SX_sim_marker_truth, N, G, Fv, noise, intercept, slope, length(thr), thr, length(pc), pc, out = double(12L), curve = double(length(pc)),
             nb = double(length(thr)), nb_all = double(length(thr)), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "truth of the marker")
     r

@@ -370,7 +370,7 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
 # rows M less the column means of X in the columns that lie far from 0 (mean above 16 standard deviations, as in the fits). The products x B(t) of a covariate
 # far from 0 are otherwise almost collinear. The partial likelihood does not change: at every event time the shift is common to the subjects at risk.
 .te_centred <- function(X, M = X) {
-  r <- .C("SX_far_columns", nrow(X), ncol(X), .rm(X), far = integer(ncol(X)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  r <- .C(SX_far_columns, nrow(X), ncol(X), .rm(X), far = integer(ncol(X)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "covariates")
   for (j in which(r$far == 1L)) M[, j] <- .sx_ew("sub", M[, j], .sx_colmeans(X[, j, drop = FALSE]))
   M
@@ -475,7 +475,7 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
     q <- switch(form, 1L, 1L, length(b), length(kn) + 1L)
     function(t) {
       t <- as.double(t); nt <- length(t)
-      r <- .C("SX_te_basis", as.integer(form), as.integer(nt), t, as.double(tmin), as.double(tm), length(b), as.double(b),
+      r <- .C(SX_te_basis, as.integer(form), as.integer(nt), t, as.double(tmin), as.double(tm), length(b), as.double(b),
               length(kn), as.double(kn), as.double(bk[1L]), as.double(bk[2L]), out = double(nt * q), rc = integer(1),
               NAOK = TRUE, PACKAGE = "SurvX")
       .sx_rc(r$rc, "time function")
@@ -554,7 +554,7 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
   nfit <- length(jobs)
   src <- as.integer(unlist(lapply(jobs, `[[`, "src"))); bcol <- as.integer(unlist(lapply(jobs, `[[`, "bcol")))
   q <- vapply(jobs, function(j) length(j$src), integer(1)); P <- ncol(u$X) + q
-  r <- do.call(.C, c(list("SX_coxph_tv_batch"), .te_tv_args(u, ties), list(50L, 1e-9), .te_time_args(et, B),
+  r <- do.call(.C, c(list(SX_coxph_tv_batch), .te_tv_args(u, ties), list(50L, 1e-9), .te_time_args(et, B),
                      list(as.integer(nfit), c(0L, as.integer(cumsum(q))), if (length(src)) src else integer(1), if (length(bcol)) bcol else integer(1),
                           as.integer(threads), loglik = double(nfit), converged = integer(nfit), beta = double(sum(P)), var = double(sum(P * P)),
                           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")))
@@ -573,12 +573,12 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
 # the variance of Lin & Wei (1989) from the score residuals summed over the rows of a cluster
 .te_robust <- function(u, ties, et, d, fin, cluster) {
   n <- length(u$stop); P <- length(fin$coefficients); q <- length(d$src); V <- fin$vcov
-  r <- do.call(.C, c(list("SX_coxph_tv_score"), .te_tv_args(u, ties), .te_time_args(et, d$B),
+  r <- do.call(.C, c(list(SX_coxph_tv_score), .te_tv_args(u, ties), .te_time_args(et, d$B),
                      list(q, if (q) d$src else integer(1), if (q) seq_len(q) - 1L else integer(1), as.double(fin$coefficients), U = double(n * P),
                           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")))
   .sx_rc(r$rc, "score residuals")
   cl <- match(cluster, unique(cluster)) - 1L
-  r <- .C("SX_sandwich", as.integer(n), as.integer(P), r$U, 1L, as.integer(cl), as.integer(max(cl) + 1L), .rm(V), out = double(P * P), rc = integer(1),
+  r <- .C(SX_sandwich, as.integer(n), as.integer(P), r$U, 1L, as.integer(cl), as.integer(max(cl) + 1L), .rm(V), out = double(P * P), rc = integer(1),
           PACKAGE = "SurvX")
   .sx_rc(r$rc, "robust variance")
   .matrix_rm(r$out, P, P, dimnames(V))
@@ -587,7 +587,7 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
 # cumulative baseline hazard of a final model at the event times of every stratum
 .te_baseline <- function(tv, b) {
   n <- length(tv$rows$stop); q <- length(tv$src)
-  r <- do.call(.C, c(list("SX_coxph_tv_baseline"), .te_tv_args(tv$rows, tv$ties), .te_time_args(tv$et, tv$B),
+  r <- do.call(.C, c(list(SX_coxph_tv_baseline), .te_tv_args(tv$rows, tv$ties), .te_time_args(tv$et, tv$B),
                      list(q, if (q) tv$src else integer(1), if (q) seq_len(q) - 1L else integer(1), as.double(b), time = double(n), cumhaz = double(n),
                           stratum = integer(n), m = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")))
   .sx_rc(r$rc, "baseline hazard")
@@ -598,7 +598,7 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
 # cut every row (start, stop] at the event times et strictly inside it (as cox() does for tt()); C++ core
 .te_split <- function(start, stop, status, et) {
   n <- length(stop); cap <- .te_split_size(start, stop, et)
-  r <- .C("SX_te_split", as.integer(n), as.double(start), as.double(stop), as.integer(status), length(et), as.double(et),
+  r <- .C(SX_te_split, as.integer(n), as.double(start), as.double(stop), as.integer(status), length(et), as.double(et),
           as.integer(cap), idx = integer(cap), s0 = double(cap), s1 = double(cap), st = integer(cap), nrow = integer(1), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "splitting of follow-up")
@@ -607,7 +607,7 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
 }
 
 .te_split_size <- function(start, stop, et) {
-  r <- .C("SX_te_split_size", length(stop), as.double(start), as.double(stop), length(et), as.double(et), out = double(1),
+  r <- .C(SX_te_split_size, length(stop), as.double(start), as.double(stop), length(et), as.double(et), out = double(1),
           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "splitting of follow-up")
   r$out
@@ -882,7 +882,7 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
   cl <- if (is.null(raw$cluster)) NULL else match(raw$cluster, unique(raw$cluster)) - 1L
   nc <- if (is.null(cl)) 0L else max(cl) + 1L
   pc <- ncol(raw$cens_z); pt <- if (is.null(raw$trunc_z)) 0L else ncol(raw$trunc_z)
-  r <- .C("SX_fg_tv_var", as.integer(n), as.integer(p0), .rm(raw$X), as.double(raw$time), as.integer(raw$status),
+  r <- .C(SX_fg_tv_var, as.integer(n), as.integer(p0), .rm(raw$X), as.double(raw$time), as.integer(raw$status),
           as.integer(!is.null(raw$entry)), if (is.null(raw$entry)) double(1) else as.double(raw$entry), as.integer(cause),
           as.integer(!is.null(raw$w)), if (is.null(raw$w)) double(1) else as.double(raw$w),
           as.integer(!is.null(raw$offset)), if (is.null(raw$offset)) double(1) else as.double(raw$offset),
@@ -903,7 +903,7 @@ time_effects <- function(fit, forms = c("constant", "log", "piecewise", "spline"
     j <- m$col
     q <- length(m$tv)
     Bm <- if (q) m$basis$B(tt) else matrix(0, nt, 0L)
-    r <- .C("SX_te_effect", as.integer(nt), as.integer(q), .rm(Bm), as.integer(P), as.double(b), .rm(V), as.integer(c(j, m$tv) - 1L),
+    r <- .C(SX_te_effect, as.integer(nt), as.integer(q), .rm(Bm), as.integer(P), as.double(b), .rm(V), as.integer(c(j, m$tv) - 1L),
             as.double(z), est = double(nt), se = double(nt), hr = double(nt), lower = double(nt), upper = double(nt), p = double(nt),
             rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "time-varying effect")
@@ -1245,7 +1245,7 @@ S7::method(predict, TimeEffects) <- function(object, newdata = NULL, times, caus
   cum <- function(mode, tj, dHs, cause0 = 0L) {
     nr <- nrow(Xn); m <- length(tj); K <- length(dHs)
     dH <- unlist(lapply(dHs, .rm))
-    r <- .C("SX_cum_predict", as.integer(mode), as.integer(nr), as.integer(m), as.double(tj), as.integer(K), as.double(dH),
+    r <- .C(SX_cum_predict, as.integer(mode), as.integer(nr), as.integer(m), as.double(tj), as.integer(K), as.double(dH),
             as.integer(cause0), as.integer(S7::prop_exists(fit, "product_limit") && isTRUE(fit@product_limit)), length(times), as.double(times), out = double(nr * length(times)),
             capped = integer(nr), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "prediction")

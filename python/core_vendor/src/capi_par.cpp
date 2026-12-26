@@ -1,5 +1,6 @@
 // survcore C API: parametric survival models, cumulative incidence from parametric cause-specific
 // hazards, and the kernel-smoothed hazard. See survcore/parametric.hpp and survcore/hazard.hpp.
+#include "survcore/fp_contract.h"
 #include <algorithm>
 #include <cstdint>
 #include <cmath>
@@ -47,8 +48,15 @@ double hazard_residual(int type, double H, int d) {
   if (type == 4) return static_cast<double>(d) - H;
   const double M = type == 3 ? H : static_cast<double>(d) - H;
   if (type == 1) return M;
-  const double v = -2.0 * (M + (d == 1 ? std::log(std::fmax(static_cast<double>(d) - M, 1e-300)) : 0.0));
-  return (M > 0 ? 1.0 : M < 0 ? -1.0 : 0.0) * std::sqrt(v);
+  double v;
+  if (d == 1 && std::fabs(M) < 0.01) {   // -2 {M + log(1 - M)} = M^2 (1 + 2 M / 3 + 2 M^2 / 4 + ...): no digits are lost near zero
+    double s = 0.0;
+    for (int k = 10; k >= 2; --k) s = s * M + 2.0 / static_cast<double>(k);
+    v = M * M * s;
+  } else {
+    v = -2.0 * (M + (d == 1 ? std::log(std::fmax(static_cast<double>(d) - M, 1e-300)) : 0.0));
+  }
+  return (M > 0 ? 1.0 : M < 0 ? -1.0 : 0.0) * std::sqrt(std::fmax(v, 0.0));   // v >= 0; below zero only by rounding (d = 0, M = 1e-17)
 }
 // parameters (b0, b, shape) of one subject from theta = (b0, b, shape, zeta) of sc_par_fit2: the offset is added to b0 and
 // shape j gets sum_c vuse[j, c] v[c] zeta_jc (layout of the zeta parameters as in ParData)

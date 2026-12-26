@@ -184,7 +184,7 @@ pseudo_glm <- function(formula, data, times, cause = 1L, type = c("cuminc", "sur
 # exact jackknife pseudo-observations (sc_pseudo_obs): theta n x length(times), est the full-sample estimates
 .pseudo_obs_core <- function(time, status, K, cause, type, times) {
   n <- length(time); nt <- length(times)
-  r <- .C("SX_pseudo_obs", as.integer(n), as.double(time), as.integer(status), as.integer(K), as.integer(cause),
+  r <- .C(SX_pseudo_obs, as.integer(n), as.double(time), as.integer(status), as.integer(K), as.integer(cause),
           as.integer(.pseudo_codes[[type]]), as.integer(nt), as.double(times), theta = double(n * nt), est = double(nt),
           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "pseudo_glm")
@@ -196,7 +196,7 @@ pseudo_glm <- function(formula, data, times, cause = 1L, type = c("cuminc", "sur
 .pseudo_gee_core <- function(y, X, link, weights, offset, cluster, max_iter, tol) {
   N <- length(y); p <- ncol(X)
   nc <- if (is.null(cluster)) 0L else max(cluster) + 1L
-  r <- .C("SX_pseudo_gee", as.integer(N), as.integer(p), as.double(y), .rm(X), as.integer(.pseudo_links[[link]]),
+  r <- .C(SX_pseudo_gee, as.integer(N), as.integer(p), as.double(y), .rm(X), as.integer(.pseudo_links[[link]]),
           as.integer(!is.null(weights)), if (is.null(weights)) double(1) else as.double(weights), as.integer(!is.null(offset)),
           if (is.null(offset)) double(1) else as.double(offset), as.integer(!is.null(cluster)),
           if (is.null(cluster)) integer(1) else as.integer(cluster), as.integer(nc), as.integer(max_iter), as.double(tol),
@@ -215,7 +215,7 @@ pseudo_glm <- function(formula, data, times, cause = 1L, type = c("cuminc", "sur
 .pseudo_corrected_core <- function(time, status, K, cause, type, times, X, beta, link, weights, offset, cluster) {
   n <- length(time); nt <- length(times); p <- ncol(X)
   ncl <- if (is.null(cluster)) 0L else max(cluster) + 1L
-  r <- .C("SX_pseudo_var_corrected", as.integer(n), as.double(time), as.integer(status), as.integer(K), as.integer(cause),
+  r <- .C(SX_pseudo_var_corrected, as.integer(n), as.double(time), as.integer(status), as.integer(K), as.integer(cause),
           as.integer(.pseudo_codes[[type]]), as.integer(nt), as.double(times), as.integer(p), .rm(X), as.double(beta),
           as.integer(.pseudo_links[[link]]), as.integer(!is.null(weights)), if (is.null(weights)) double(1) else as.double(weights),
           as.integer(!is.null(offset)), if (is.null(offset)) double(1) else as.double(offset), as.integer(!is.null(cluster)),

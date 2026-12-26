@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # predict(<DirectCIFFit>, type = "rmtl"): the model-based restricted mean time lost RMTL_k(tau | z) = int_0^tau F_k(t | z) dt
 # (Conner & Trinquart 2021, sec. 2) with delta-method standard errors (Jeong & Fine 2007, eq. (5.1)); checked against
 # stats::integrate() of the predicted CIF and a numerical delta method (validation/directcif_rmtl/independent_check.R has the

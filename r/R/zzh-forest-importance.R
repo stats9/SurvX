@@ -17,7 +17,7 @@
   }
   surv <- f@family == "survival"
   nt <- length(times); n <- f@n; K <- if (surv) 1L else f@ncause
-  w <- .C("SX_ipcw_weights", as.integer(n), as.double(f@time), as.integer(f@status), 0L, 0L, double(1), 0L, integer(1),
+  w <- .C(SX_ipcw_weights, as.integer(n), as.double(f@time), as.integer(f@status), 0L, 0L, double(1), 0L, integer(1),
           as.integer(nt), as.double(times), W = double(n * nt), gown = double(n), 0L, double(1), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")
   if (w$rc == -7L) stop("measure = \"brier\": no subject is followed beyond the last time, so its weight is infinite", call. = FALSE)

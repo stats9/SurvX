@@ -11,7 +11,7 @@
   r <- .roc_cd(time, status, cause, pred, 1L, t, 0L, 0, 0L, w, cw, NULL, NULL)
   if (r$m < 1L) return(matrix(NA_real_, nq, 4L))
   k <- seq_len(r$m)
-  o <- .C("SX_roc_at", as.integer(r$m), as.double(r$thr[k]), as.double(r$sens[k]), as.double(r$spec[k]), as.double(r$ppv[k]), as.double(r$npv[k]),
+  o <- .C(SX_roc_at, as.integer(r$m), as.double(r$thr[k]), as.double(r$sens[k]), as.double(r$spec[k]), as.double(r$ppv[k]), as.double(r$npv[k]),
           as.integer(nq), as.double(cutoffs), out = double(4L * nq), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(o$rc, "values at the cutoffs")
   matrix(ifelse(is.nan(o$out), NA_real_, o$out), nq, 4L, byrow = TRUE)

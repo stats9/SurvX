@@ -69,7 +69,7 @@
   tau <- .sx_ew("pmin", tau, last)
   seed <- .resolve_seed(seed, rng)
   X <- cbind(q$y$X, q$d$X); p <- ncol(X)
-  o <- .with_seed(seed, .C("SX_sim_discrete", as.integer(n), as.integer(nk), q$breaks, as.integer(ncol(q$y$X)), as.integer(p), as.double(if (p) t(X) else 0), c(q$y$alpha, q$d$alpha),
+  o <- .with_seed(seed, .C(SX_sim_discrete, as.integer(n), as.integer(nk), q$breaks, as.integer(ncol(q$y$X)), as.integer(p), as.double(if (p) t(X) else 0), c(q$y$alpha, q$d$alpha),
         as.double(if (p) t(rbind(q$y$B, q$d$B)) else 0), as.double(tau), as.double(if (is.null(seed)) 0 else seed), as.integer(!.seed_core(seed)),
         time = double(n), cause = integer(n), tlat = double(n), clat = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
   .sx_rc(o$rc, "simulation of competing events in discrete time")
@@ -94,7 +94,7 @@
     }
     tau_r <- tau
     m <- length(times)
-    r <- do.call(".C", c(list("SX_sim_discrete_truth"), .sim_discrete_targs(q, mat(q$y, 1L), mat(q$d, 2L), times, tau_r),
+    r <- do.call(".C", c(list(SX_sim_discrete_truth), .sim_discrete_targs(q, mat(q$y, 1L), mat(q$d, 2L), times, tau_r),
                          list(cif = double(nx * m * 2L), surv = double(nx * m), rmst = double(nx), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")))
     .sx_rc(r$rc, "truth of the simulated data")
     cifa <- aperm(array(r$cif, c(2L, m, nx)), c(3L, 2L, 1L)); dimnames(cifa) <- list(NULL, NULL, lab)
@@ -189,7 +189,7 @@
   out <- function(nr) list(cif = double(nr * m * K), surv = double(nr * m), rmst = double(nr), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
   if (!is.null(s$discrete)) {
     g <- once(cbind(Xy[[1L]], Xy[[2L]], Xd[[1L]], Xd[[2L]])); nr <- length(g$rows)
-    cif <- unlist(lapply(list(c(1L, 1L), c(1L, 2L), c(2L, 1L), c(2L, 2L)), function(a) mean_cif(do.call(".C", c(list("SX_sim_discrete_truth"),
+    cif <- unlist(lapply(list(c(1L, 1L), c(1L, 2L), c(2L, 1L), c(2L, 2L)), function(a) mean_cif(do.call(".C", c(list(SX_sim_discrete_truth),
       .sim_discrete_targs(q, Xy[[a[1L]]][g$rows, , drop = FALSE], Xd[[a[2L]]][g$rows, , drop = FALSE], times, s$tau), out(nr))), nr, g$w)))
   } else if (has_tt) {
     g <- once(cbind(X[[1L]], X[[2L]], tv[[1L]]$W, tv[[2L]]$W)); nr <- length(g$rows)
@@ -197,13 +197,13 @@
     cif <- unlist(lapply(list(c(1L, 1L), c(1L, 2L), c(2L, 1L), c(2L, 2L)), function(a) {
       xa <- do.call(cbind, lapply(seq_len(K), function(k) .sim_X(sp[[a[if (k == j) 1L else 2L]]][[k]])[g$rows, , drop = FALSE]))
       W <- tv[[1L]]$W; W[, own] <- tv[[a[1L]]]$W[, own]; W[, !own] <- tv[[a[2L]]]$W[, !own]
-      mean_cif(do.call(".C", c(list("SX_sim_tt_truth", as.integer(nr), as.integer(K), as.integer(ncol(xa)), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots, kp, as.double(pk$theta),
+      mean_cif(do.call(".C", c(list(SX_sim_tt_truth, as.integer(nr), as.integer(K), as.integer(ncol(xa)), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots, kp, as.double(pk$theta),
         as.double(if (ncol(xa)) t(xa) else 0), as.integer(tv[[1L]]$nt), as.integer(tv[[1L]]$cause), as.integer(tv[[1L]]$type), as.double(tv[[1L]]$cut), as.double(tv[[1L]]$coef),
         as.double(t(W[g$rows, , drop = FALSE])), m, as.double(times), 0), out(nr))), nr, g$w)
     }))
   } else {
     g <- once(cbind(X[[1L]], X[[2L]])); nr <- length(g$rows); ld <- ncol(X[[1L]])
-    r <- .C("SX_sim_sep_cs", as.integer(nr), as.integer(K), as.integer(ld), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots, kp, as.double(pk$theta),
+    r <- .C(SX_sim_sep_cs, as.integer(nr), as.integer(K), as.integer(ld), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots, kp, as.double(pk$theta),
             as.double(if (ld) t(X[[1L]][g$rows, , drop = FALSE]) else 0), as.double(if (ld) t(X[[2L]][g$rows, , drop = FALSE]) else 0), g$w, as.integer(j - 1L), m, as.double(times),
             as.double(max(times)), cif = double(4L * m), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "truth of the separable effects")

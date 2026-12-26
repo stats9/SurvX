@@ -138,7 +138,7 @@ test_that("a mean at 0 is not decided by rounding: without censoring the IPCW le
   for (v in c("tr", "ca")) { d <- get(v); d$time <- d$t_true; d$status <- d$cs; assign(v, d) }
   fit <- csc(Event(time, status) ~ x, data = tr)
   pb <- predictive_bound(fit, ca, horizon = 5, alpha = 0.1, method = "ipcw")
-  bad <- vapply(pb@beta, function(b) { L <- .C("SX_lpb_bounds", nrow(ca), length(pb@grid), pb@grid, SurvX:::.rm(SurvX:::.coherent_curve(pb@part, ca, pb@grid)), 1L, b,
+  bad <- vapply(pb@beta, function(b) { L <- .C(SurvX:::SX_lpb_bounds, nrow(ca), length(pb@grid), pb@grid, SurvX:::.rm(SurvX:::.coherent_curve(pb@part, ca, pb@grid)), 1L, b,
     out = double(nrow(ca)), rc = integer(1), PACKAGE = "SurvX")$out; sum(ca$cs == 1L & ca$time < L) }, 1)
   expect_equal(pb@beta_hat, max(pb@beta[bad <= 100]))
 })

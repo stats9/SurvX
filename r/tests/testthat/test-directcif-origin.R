@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # Covariates far from 0, missing values in newdata and the checks of directcif().
 
 origin_data <- function(n = 300, seed = 5) {

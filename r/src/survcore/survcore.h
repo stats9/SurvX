@@ -3,6 +3,7 @@
  *   -1 null pointer / bad dimension   -2 non-finite or negative input
  *   -3 no events of the requested type */
 #pragma once
+#include "survcore/fp_contract.h"
 #ifdef __cplusplus
 extern "C" {
 #endif

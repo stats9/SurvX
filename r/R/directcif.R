@@ -725,7 +725,7 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
 .dc_far_origin <- function(f, baseline) {
   b <- setdiff(baseline, c("gompertz", "gompertz3", "weibull", "spline"))
   if (!length(b) || !ncol(f$X)) return(invisible())
-  r <- .C("SX_far_columns", nrow(f$X), ncol(f$X), .rm(f$X), far = integer(ncol(f$X)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  r <- .C(SX_far_columns, nrow(f$X), ncol(f$X), .rm(f$X), far = integer(ncol(f$X)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "origin of the covariates")
   if (any(r$far == 1L))
     warning("baseline \"", b[1L], "\" is the incidence of a subject with every covariate equal to 0, and ", paste(colnames(f$X)[r$far == 1L], collapse = ", "),
@@ -821,7 +821,7 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
   nv <- if (is.null(lay$V)) 0L else ncol(lay$V)
   pc <- if (is.null(wt$cz)) 0L else ncol(wt$cz)
   pt <- if (is.null(wt$tz)) 0L else ncol(wt$tz)
-  r <- .C("SX_direct_fit2", as.integer(n), as.integer(p), as.integer(K),
+  r <- .C(SX_direct_fit2, as.integer(n), as.integer(p), as.integer(K),
           as.integer(!is.null(wt)), as.integer(if (is.null(wt)) 0L else wt$interest),
           as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry), as.double(time),
           as.integer(!is.null(time2)), if (is.null(time2)) double(1) else as.double(time2), as.integer(status), .rm(X),
@@ -887,7 +887,7 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
     if (baseline[k] == "spline") {
       if (!is.null(knots)) kn[[k]] <- as.double(knots[[k]])
       else {
-        r <- .C("SX_direct_knots", as.integer(n), as.double(tk), f$status, as.integer(k), as.integer(df),
+        r <- .C(SX_direct_knots, as.integer(n), as.double(tk), f$status, as.integer(k), as.integer(df),
                 knots = double(df + 1L), nk = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
         .sx_rc(r$rc, "directcif (knots)")
         kn[[k]] <- r$knots[seq_len(r$nk)]
@@ -1028,7 +1028,7 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
       kn <- as.double(kn)
     }
     else {
-      r <- .C("SX_direct_knots", as.integer(n), f$time, f$status, cause, as.integer(df),
+      r <- .C(SX_direct_knots, as.integer(n), f$time, f$status, cause, as.integer(df),
               knots = double(df + 1L), nk = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
       .sx_rc(r$rc, "directcif (knots)")
       kn <- r$knots[seq_len(r$nk)]
@@ -1166,7 +1166,7 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
   if (!is.null(f$entry) || !is.null(w) || rob) {
     if (!has_cc) { wuse <- matrix(0L, K - 1L, p); vuse <- wuse }
     stk <- ifelse(f$status == 0L, 0L, ifelse(f$status == cause, 1L, match(f$status, other) + 1L))
-    r <- .C("SX_constrainedK_fit2", as.integer(n), as.integer(p), as.integer(!is.null(f$entry)),
+    r <- .C(SX_constrainedK_fit2, as.integer(n), as.integer(p), as.integer(!is.null(f$entry)),
             if (is.null(f$entry)) double(1) else as.double(f$entry), f$time, as.integer(stk), .rm(f$X), as.integer(K),
             as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w),
             as.integer(lk$free), as.double(lk$value), as.integer(code), as.integer(unname(.cond_codes[cond])),
@@ -1183,7 +1183,7 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
     }
   } else if (has_cc) {
     stk <- ifelse(f$status == 0L, 0L, ifelse(f$status == cause, 1L, match(f$status, other) + 1L))
-    r <- .C("SX_constrainedK_fit_cov", as.integer(n), as.integer(p), f$time, as.integer(stk), .rm(f$X), as.integer(K),
+    r <- .C(SX_constrainedK_fit_cov, as.integer(n), as.integer(p), f$time, as.integer(stk), .rm(f$X), as.integer(K),
             as.integer(lk$free), as.double(lk$value), as.integer(code), as.integer(unname(.cond_codes[cond])),
             as.integer(t(wuse)), as.integer(t(vuse)),
             as.integer(!is.null(init)), ini, as.integer(max_iter), as.double(tol),
@@ -1193,7 +1193,7 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
     nev <- as.integer(sum(f$status > 0L))
   } else if (K > 2L) {
     stk <- ifelse(f$status == 0L, 0L, ifelse(f$status == cause, 1L, match(f$status, other) + 1L))
-    r <- .C("SX_constrainedK_fit", as.integer(n), as.integer(p), f$time, as.integer(stk), .rm(f$X), as.integer(K),
+    r <- .C(SX_constrainedK_fit, as.integer(n), as.integer(p), f$time, as.integer(stk), .rm(f$X), as.integer(K),
             as.integer(lk$free), as.double(lk$value), as.integer(code), as.integer(unname(.cond_codes[cond])),
             as.integer(!is.null(init)), ini, as.integer(max_iter), as.double(tol),
             theta = double(P), var = double(P * P), info_d = double(3), info_i = integer(4), rc = integer(1),
@@ -1202,7 +1202,7 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
     nev <- as.integer(sum(f$status > 0L))
   } else {
     st12 <- ifelse(f$status == 0L, 0L, ifelse(f$status == cause, 1L, 2L))
-    r <- .C("SX_constrained_fit", as.integer(n), as.integer(p), f$time, as.integer(st12), .rm(f$X),
+    r <- .C(SX_constrained_fit, as.integer(n), as.integer(p), f$time, as.integer(st12), .rm(f$X),
             as.integer(lk$free), as.double(lk$value), as.integer(code), as.integer(.cond_codes[[cond]]),
             as.integer(!is.null(init)), ini, as.integer(max_iter), as.double(tol),
             theta = double(P), var = double(P * P), info_d = double(3), info_i = integer(4), rc = integer(1),
@@ -1275,12 +1275,12 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
   nn <- nrow(Xn); nt <- length(times); p <- ncol(Xn); m <- if (average) 1L else nn
   cc <- .cc_of(f)
   if (is.null(cc))
-    .C("SX_constrainedK_predict", as.integer(p), f@K, f@alpha_free, as.double(f@alpha_value), f@base_code,
+    .C(SX_constrainedK_predict, as.integer(p), f@K, f@alpha_free, as.double(f@alpha_value), f@base_code,
        as.integer(unname(.cond_codes[f@cond])), as.double(f@coefficients), as.integer(usevar), v,
        as.integer(kk), as.integer(average), as.integer(nn), .rm(Xn), as.integer(nt), as.double(times),
        cif = double(m * nt), se = double(m * nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   else
-    .C("SX_constrainedK_predict_cov", as.integer(p), f@K, f@alpha_free, as.double(f@alpha_value), f@base_code,
+    .C(SX_constrainedK_predict_cov, as.integer(p), f@K, f@alpha_free, as.double(f@alpha_value), f@base_code,
        as.integer(unname(.cond_codes[f@cond])), as.integer(t(cc$wuse)), as.integer(t(cc$vuse)),
        as.double(f@coefficients), as.integer(usevar), v,
        as.integer(kk), as.integer(average), as.integer(nn), .rm(Xn), as.integer(nt), as.double(times),
@@ -1364,7 +1364,7 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
   nn <- nrow(D$X); nt <- length(times); p <- ncol(object@X); m <- if (average) 1L else nn
   nv <- if (is.null(D$V)) 0L else ncol(D$V)
   vuse <- if (nv) .dc_vuse(object, D) else NULL
-  .C("SX_direct_predict2", as.integer(p), as.integer(Kc), object@alpha_free, as.double(object@alpha_value), object@base_code,
+  .C(SX_direct_predict2, as.integer(p), as.integer(Kc), object@alpha_free, as.double(object@alpha_value), object@base_code,
      object@n_knots, as.double(unlist(object@knots)), as.integer(nv), if (nv) as.integer(t(vuse)) else integer(1),
      as.double(object@coefficients), as.integer(usevar), v, as.integer(kk), as.integer(nn), .rm(D$X),
      as.integer(!is.null(D$offset)), if (is.null(D$offset)) double(1) else .rm(D$offset), if (nv) .rm(D$V) else double(1),
@@ -1403,7 +1403,7 @@ directcif <- function(formula, data, baseline = "gompertz", link = "PH",
     if (object@K > 2L || !is.null(.cc_of(object)))
       r <- .ck_predict(object, kk, Xn, times, usevar, v, 0L)
     else
-      r <- .C("SX_constrained_predict", as.integer(p), object@alpha_free, as.double(object@alpha_value), object@base_code,
+      r <- .C(SX_constrained_predict, as.integer(p), object@alpha_free, as.double(object@alpha_value), object@base_code,
               as.integer(.cond_codes[[object@cond]]), as.double(object@coefficients), as.integer(usevar), v,
               kk, as.integer(nn), .rm(Xn), as.integer(nt), as.double(times),
               cif = double(nn * nt), se = double(nn * nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
@@ -1459,7 +1459,7 @@ S7::method(predict, DirectCIFFit) <- function(object, newdata = NULL, times, cau
     }
     nv <- if (is.null(D$V)) 0L else ncol(D$V)
     vuse <- if (nv) .dc_vuse(object, D) else NULL
-    r <- .C("SX_direct_rmtl2", as.integer(p), as.integer(Kc), object@alpha_free, as.double(object@alpha_value), object@base_code,
+    r <- .C(SX_direct_rmtl2, as.integer(p), as.integer(Kc), object@alpha_free, as.double(object@alpha_value), object@base_code,
             object@n_knots, as.double(unlist(object@knots)), as.integer(nv), if (nv) as.integer(t(vuse)) else integer(1),
             as.double(object@coefficients), as.integer(usevar), v, as.integer(kk), as.integer(nn), .rm(Xn),
             as.integer(!is.null(D$offset)), if (is.null(D$offset)) double(1) else .rm(D$offset), if (nv) .rm(D$V) else double(1),
@@ -1470,14 +1470,14 @@ S7::method(predict, DirectCIFFit) <- function(object, newdata = NULL, times, cau
     kk <- .constrained_index(object, cause)
     cc <- .cc_of(object)
     if (object@K > 2L || !is.null(cc))
-      r <- .C("SX_constrainedK_rmtl", as.integer(p), object@K, object@alpha_free, as.double(object@alpha_value), object@base_code,
+      r <- .C(SX_constrainedK_rmtl, as.integer(p), object@K, object@alpha_free, as.double(object@alpha_value), object@base_code,
               as.integer(unname(.cond_codes[object@cond])), as.integer(!is.null(cc)),
               if (is.null(cc)) integer(1) else as.integer(t(cc$wuse)), if (is.null(cc)) integer(1) else as.integer(t(cc$vuse)),
               as.double(object@coefficients), as.integer(usevar), v, as.integer(kk), 0L, as.integer(nn), .rm(Xn),
               as.integer(nt), as.double(times),
               out = double(nn * nt), se = double(nn * nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     else
-      r <- .C("SX_constrained_rmtl", as.integer(p), object@alpha_free, as.double(object@alpha_value), object@base_code,
+      r <- .C(SX_constrained_rmtl, as.integer(p), object@alpha_free, as.double(object@alpha_value), object@base_code,
               as.integer(.cond_codes[[object@cond]]), as.double(object@coefficients), as.integer(usevar), v,
               kk, 0L, as.integer(nn), .rm(Xn), as.integer(nt), as.double(times),
               out = double(nn * nt), se = double(nn * nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")

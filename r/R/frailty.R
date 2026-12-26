@@ -228,7 +228,7 @@ NULL
 }
 
 .frailty_lrt <- function(ll, ll0, boundary) {
-  r <- .C("SX_frailty_lrt", as.double(ll), as.double(ll0), as.integer(isTRUE(boundary)), stat = double(1), p = double(1),
+  r <- .C(SX_frailty_lrt, as.double(ll), as.double(ll0), as.integer(isTRUE(boundary)), stat = double(1), p = double(1),
           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "frailty test")
   list(statistic = r$stat, p.value = r$p)
@@ -245,13 +245,13 @@ NULL
   # Cox model with the Breslow baseline (one per stratum): the marginal likelihood at theta = 0; dk: events at every (stratum, time)
   dk <- as.double(table((if (strat) paste(f$strata, f$time) else f$time)[f$status == 1L]))
   ll0 <- .sx_ew("sub", .sx_ew("add", c0$loglik, .sx_reduce("sum", .sx_ew("mul", dk, .sx_ew("log", dk)))), .sx_reduce("sum", f$status))
-  r <- if (!strat) .C("SX_cox_frailty", as.integer(n), as.integer(p), as.double(f$time), as.integer(f$status), .rm(f$X),
+  r <- if (!strat) .C(SX_cox_frailty, as.integer(n), as.integer(p), as.double(f$time), as.integer(f$status), .rm(f$X),
           as.integer(!is.null(f$offset)), if (is.null(f$offset)) double(1) else as.double(f$offset),
           as.integer(g) - 1L, as.integer(C), as.double(c(c0$coefficients, .sx_ew("log", 0.5))), as.integer(max_iter), as.double(tol),
           est = double(p + 1L), var = double((p + 1L)^2), info_d = double(3), info_i = integer(4),
           K = integer(1), tk = double(n), hk = double(n), shape = double(C), rate = double(C), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")
-       else .C("SX_cox_frailty_strata", as.integer(n), as.integer(p), 0L, double(1), as.double(f$time), as.integer(f$status), 0L, double(1), .rm(f$X),
+       else .C(SX_cox_frailty_strata, as.integer(n), as.integer(p), 0L, double(1), as.double(f$time), as.integer(f$status), 0L, double(1), .rm(f$X),
           as.integer(!is.null(f$offset)), if (is.null(f$offset)) double(1) else as.double(f$offset),
           as.integer(g) - 1L, as.integer(C), as.integer(f$strata), as.integer(length(f$strata_levels)),
           as.double(c(c0$coefficients, .sx_ew("log", 0.5))), as.integer(max_iter), as.double(tol),
@@ -301,7 +301,7 @@ NULL
   Xf <- if (is.null(mods$S)) f$X else cbind(f$X, mods$S)
   V <- mods$V; nv <- if (is.null(V)) 0L else ncol(V)
   w <- mods$w; off <- mods$off
-  r <- .C("SX_par_frailty2", as.integer(n), as.integer(ncol(Xf)), .par_dists[[dist]], as.integer(scale == "AFT"), 0L,
+  r <- .C(SX_par_frailty2, as.integer(n), as.integer(ncol(Xf)), .par_dists[[dist]], as.integer(scale == "AFT"), 0L,
           as.integer(length(kn)), if (length(kn)) as.double(kn) else double(1), 0L, double(1), as.double(f$time), 0L, double(1),
           as.integer(f$status), .rm(Xf), as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w),
           as.integer(!is.null(off)), if (is.null(off)) double(1) else as.double(off),
@@ -426,7 +426,7 @@ NULL
   C <- length(x@cluster)
   w <- if (x@kind == "parametric") x@base@weights else NULL       # case weights: the weighted events of every cluster
   ev <- if (is.null(x@fg_cause)) x@status else x@status == x@fg_cause        # fg(): the events of its cause
-  r <- .C("SX_frailty_clusters", as.integer(x@n), as.integer(ev), as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w),
+  r <- .C(SX_frailty_clusters, as.integer(x@n), as.integer(ev), as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w),
           as.integer(x@cluster_index) - 1L, as.integer(C),
           as.double(rep_len(x@shape, C)), as.double(rep_len(x@rate, C)), as.integer(isTRUE(x@boundary)), as.double(level),
           size = double(C), events = double(C), mean = double(C), lower = double(C), upper = double(C), rc = integer(1),
@@ -467,7 +467,7 @@ S7::method(as.data.frame, FrailtyFit) <- function(x, row.names = NULL, optional 
   one <- function(bh, X, offset) {
     n <- nrow(X)
     if (!nrow(bh)) return(matrix(0, n, nt))                    # a stratum without events: cumulative hazard 0
-    r <- .C("SX_breslow_cumhaz", nrow(bh), as.double(bh$time), as.double(bh$hazard), as.integer(n), ncol(X), .rm(X),
+    r <- .C(SX_breslow_cumhaz, nrow(bh), as.double(bh$time), as.double(bh$hazard), as.integer(n), ncol(X), .rm(X),
             as.integer(!is.null(offset)), if (is.null(offset)) double(1) else as.double(offset), as.double(x@coefficients), as.integer(nt), as.double(times), out = double(n * nt), rc = integer(1),
             NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "cumulative hazard")
@@ -511,7 +511,7 @@ S7::method(predict, FrailtyFit) <- function(object, newdata = NULL, times, type 
     if (anyNA(k)) stop("unknown cluster(s) in newdata: ", paste(unique(newdata[[object@cluster_var]][is.na(k)]), collapse = ", "), call. = FALSE)
   }
   n <- nrow(H); nt <- ncol(H)
-  r <- .C("SX_frailty_survival", as.integer(n), as.integer(nt), .rm(H), as.double(object@theta), mode,
+  r <- .C(SX_frailty_survival, as.integer(n), as.integer(nt), .rm(H), as.double(object@theta), mode,
           if (is.null(k)) double(1) else as.double(object@shape[k]), if (is.null(k)) double(1) else as.double(object@rate[k]),
           out = double(n * nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "frailty prediction")
@@ -539,7 +539,7 @@ S7::method(predict, FrailtyFit) <- function(object, newdata = NULL, times, type 
   }
   .known_curves(matrix(H, 1L), "plot()")                # the first row of newdata is drawn
   fs <- function(mode) {                             # conditional (1) or marginal (0) survival, C++ core
-    r <- .C("SX_frailty_survival", 1L, ncol(H), as.double(H[1L, ]), as.double(x@theta), as.integer(mode), double(1), double(1),
+    r <- .C(SX_frailty_survival, 1L, ncol(H), as.double(H[1L, ]), as.double(x@theta), as.integer(mode), double(1), double(1),
             out = double(ncol(H)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "frailty curves")
     r$out

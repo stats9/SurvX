@@ -401,9 +401,9 @@
         as.double(if (has_cens && length(cspec$knots)) cspec$knots else 0), as.double(if (has_cens) cspec$theta else 0), as.double(if (pc) t(Xc) else 0), as.double(tau),
         as.double(if (is.null(seed)) 0 else seed), as.integer(!.seed_core(seed)), as.integer(!is.null(u1)), as.double(if (is.null(u1)) 0 else u1), time = double(n), cause = integer(n), tlat = double(n), clat = double(n), bad = integer(1L), rc = integer(1L),
         NAOK = TRUE, PACKAGE = "SurvX")
-  head_args <- if (spl) list("SX_sim_dcif_tvc", as.integer(n), as.integer(p), as.integer(KK), af, as.double(av), bcode, as.integer(nkn), as.double(kn), as.double(th), as.double(if (p) t(X) else 0),
+  head_args <- if (spl) list(SX_sim_dcif_tvc, as.integer(n), as.integer(p), as.integer(KK), af, as.double(av), bcode, as.integer(nkn), as.double(kn), as.double(th), as.double(if (p) t(X) else 0),
         as.integer(ncol(tvl$V)), as.double(if (ncol(tvl$V)) t(tvl$V) else 0), as.integer(if (ncol(tvl$V)) t(tvl$use) else 0))
-    else list("SX_sim_dcif", as.integer(n), as.integer(p), as.integer(KK), as.integer(constrained), as.integer(fam), as.integer(ncol(W)), as.integer(ncol(V)), af, as.double(av), bcode,
+    else list(SX_sim_dcif, as.integer(n), as.integer(p), as.integer(KK), as.integer(constrained), as.integer(fam), as.integer(ncol(W)), as.integer(ncol(V)), af, as.double(av), bcode,
         as.integer(nkn), as.double(if (length(kn)) kn else 0), as.double(th), as.double(if (p) t(X) else 0), as.double(if (ncol(W)) t(W) else 0), as.double(if (ncol(V)) t(V) else 0))
   o <- .with_seed(seed, do.call(".C", c(head_args, tail_args)))
   if (identical(as.integer(o$rc), -3L) && o$bad > 0L) mono_msg(o$bad)
@@ -448,7 +448,7 @@
       else list(as.integer(nn), as.integer(p), as.integer(KK), as.integer(constrained), as.integer(fam), as.integer(ncol(W)), as.integer(ncol(V)), af, as.double(av), bcode,
         as.integer(nkn), as.double(if (length(kn)) kn else 0), as.double(th), as.double(if (p) t(Xa) else 0), as.double(if (ncol(W)) t(Wa) else 0), as.double(if (ncol(V)) t(Va) else 0))
     routine <- if (spl) "SX_sim_dcif_tvc_truth" else "SX_sim_dcif_truth"
-    r <- do.call(".C", c(list(routine), truth_args(nx, Xt, Wt, Vt, TVt), list(
+    r <- do.call(".C", c(list(.sx_routine(routine)), truth_args(nx, Xt, Wt, Vt, TVt), list(
             as.integer(m), as.double(times), as.double(tau_r), cif = double(nx * m * KK), plateau = double(nx * KK), surv = double(nx * m), rmst = double(nx), bad = integer(1L), rc = integer(1L),
             NAOK = TRUE, PACKAGE = "SurvX")))
     if (identical(as.integer(r$rc), -3L) && r$bad > 0L) mono_msg(r$bad, at = at, rows = TRUE)
@@ -782,13 +782,13 @@ cens_dependent <- function(formula, coef = NULL, baseline = "exponential", ...) 
       kinds[j] <- m$kind
       cs <- .seed_plus(seed, 100L + j)
       if (m$kind == "uniform") {
-        r <- .with_seed(cs, .C("SX_sim_censor", as.integer(n), 1L, 0L, 0L, 0L, 0L, 0L, 0L, 0, 0, 0, m$min, m$max, as.double(cs), as.integer(!.seed_core(cs)), as.integer(!is.null(cx)), as.double(if (is.null(cx)) 0 else cx), out = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
+        r <- .with_seed(cs, .C(SX_sim_censor, as.integer(n), 1L, 0L, 0L, 0L, 0L, 0L, 0L, 0, 0, 0, m$min, m$max, as.double(cs), as.integer(!.seed_core(cs)), as.integer(!is.null(cx)), as.double(if (is.null(cx)) 0 else cx), out = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
       } else {
         what <- paste0("censoring mechanism ", j, " (", m$kind, ")")
         spec <- .sim_cens_spec(m, data, n, what)
         pk <- .sim_pack(list(spec), 0L)
         Xc <- spec$X; ld <- ncol(Xc)
-        r <- .with_seed(cs, .C("SX_sim_censor", as.integer(n), 0L, as.integer(ld), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots, as.double(if (length(pk$knots)) pk$knots else 0), as.double(pk$theta),
+        r <- .with_seed(cs, .C(SX_sim_censor, as.integer(n), 0L, as.integer(ld), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots, as.double(if (length(pk$knots)) pk$knots else 0), as.double(pk$theta),
                                as.double(if (ld) t(Xc) else 0), 0, 0, as.double(cs), as.integer(!.seed_core(cs)), as.integer(!is.null(cx)), as.double(if (is.null(cx)) 0 else cx), out = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
       }
       if (identical(as.integer(r$rc), -2L)) stop("censoring mechanism ", j, " (", m$kind, ") was refused: check its parameters and covariates", call. = FALSE)
@@ -835,7 +835,7 @@ cens_dependent <- function(formula, coef = NULL, baseline = "exponential", ...) 
 # the observation of the event process under the extra censoring times cx: censored at cx where cx is before the observed time
 .sim_apply_cx <- function(o, cx) {
   if (is.null(cx)) return(o)
-  r <- .C("SX_sim_apply_censor", length(cx), as.double(cx), time = as.double(o$time), cause = as.integer(o$cause), clat = as.double(o$clat), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
+  r <- .C(SX_sim_apply_censor, length(cx), as.double(cx), time = as.double(o$time), cause = as.integer(o$cause), clat = as.double(o$clat), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "application of censoring times")
   o$time <- r$time; o$cause <- r$cause; o$clat <- r$clat
   o
@@ -871,7 +871,7 @@ cens_dependent <- function(formula, coef = NULL, baseline = "exponential", ...) 
       R <- as.double(t(cor))
     } else if (!is.null(cor)) stop("'cor' must be NULL, a number or a matrix", call. = FALSE)
     cs <- .seed_plus(seed, 1L)
-    r <- .with_seed(cs, .C("SX_sim_cov", as.integer(n), as.integer(p), type, as.double(a), as.double(b), as.integer(nlev), as.double(prob), as.integer(!is.null(R)),
+    r <- .with_seed(cs, .C(SX_sim_cov, as.integer(n), as.integer(p), type, as.double(a), as.double(b), as.integer(nlev), as.double(prob), as.integer(!is.null(R)),
                            as.double(if (is.null(R)) 0 else R), as.double(if (is.null(cs)) 0 else cs), as.integer(!.seed_core(cs)), x = double(n * p), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
     if (identical(as.integer(r$rc), -2L)) stop("the covariate specification was refused: check the parameters of ", paste(nm[idx], collapse = ", "), " and that 'cor' is a symmetric positive definite correlation matrix with unit diagonal", call. = FALSE)
     .sx_rc(r$rc, "draw of covariates")
@@ -893,7 +893,7 @@ cens_dependent <- function(formula, coef = NULL, baseline = "exponential", ...) 
     if (length(miss <- setdiff(all.vars(cv$formula), have))) stop(what, ": 'formula' may use the covariates without a formula and those with one listed before it; not available: ", paste(miss, collapse = ", "), call. = FALSE)
     zx <- .sim_cif_x(cv$formula, as.data.frame(out[have], stringsAsFactors = FALSE, check.names = FALSE), n, what, cv$coef, "")
     q <- ncol(zx$X); cs <- .seed_plus(seed, 400L + j)
-    r <- .with_seed(cs, .C("SX_sim_binary_logit", as.integer(n), as.integer(q), as.double(if (q) t(zx$X) else 0), as.double(.sx_ew("logit", cv$a)), as.double(if (q) zx$coef else 0),
+    r <- .with_seed(cs, .C(SX_sim_binary_logit, as.integer(n), as.integer(q), as.double(if (q) t(zx$X) else 0), as.double(.sx_ew("logit", cv$a)), as.double(if (q) zx$coef else 0),
                            as.double(if (is.null(cs)) 0 else cs), as.integer(!.seed_core(cs)), out = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
     .sx_rc(r$rc, "draw of covariates")
     out[[j]] <- r$out
@@ -1781,7 +1781,7 @@ sim_surv <- function(n = NULL, causes, data = NULL, covariates = NULL, cor = NUL
     if (fr$type == "marginal") {
       if (!on_cif && !on_sd) stop("'frailty$type' = \"marginal\" is offered with scale = \"subdistribution\", \"cif\" or \"cif_conditional\"; on cause-specific hazards the frailty multiplies the hazards (type = \"conditional\")", call. = FALSE)
       s3 <- if (is.null(seed)) NULL else .seed_plus(seed, 3L)
-      r <- .with_seed(s3, .C("SX_sim_cluster_uniform", as.integer(n), as.double(fr$variance), as.double(fr$lz[, 1L]), as.double(if (is.null(s3)) 0 else s3), as.integer(!.seed_core(s3)), out = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
+      r <- .with_seed(s3, .C(SX_sim_cluster_uniform, as.integer(n), as.double(fr$variance), as.double(fr$lz[, 1L]), as.double(if (is.null(s3)) 0 else s3), as.integer(!.seed_core(s3)), out = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
       .sx_rc(r$rc, "clustered draw")
       u1 <- r$out
     } else if (on_cif)
@@ -1906,18 +1906,18 @@ sim_surv <- function(n = NULL, causes, data = NULL, covariates = NULL, cor = NUL
   tv <- if (has_tt) .sim_tt_pack(lapply(specs[seq_len(K)], function(s) s$tt), n) else NULL
   tt_msg <- paste0("'tt': for some covariate values the cumulative hazard is infinite at every positive time: with g = \"log\" the hazard behaves like t to the power ",
                    "(shape - 1 + coef'z) near zero, and this power must exceed -1")
-  o <- .with_seed(seed, if (has_tt && sub) .C("SX_sim_sd_tt", as.integer(n), as.integer(ldx), 0L, as.integer(sdinfo$pb), as.double(sdinfo$beta), as.double(sdinfo$p0), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots,
+  o <- .with_seed(seed, if (has_tt && sub) .C(SX_sim_sd_tt, as.integer(n), as.integer(ldx), 0L, as.integer(sdinfo$pb), as.double(sdinfo$beta), as.double(sdinfo$p0), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots,
         kn, as.double(pk$theta), as.double(if (ldx) t(X) else 0), as.integer(tv$nt), as.integer(tv$type), as.double(tv$cut), as.double(tv$coef), as.double(t(tv$W)), as.double(tau), as.double(if (is.null(seed)) 0 else seed),
         as.integer(!.seed_core(seed)), as.integer(!is.null(u1)), as.double(if (is.null(u1)) 0 else u1), time = double(n), cause = integer(n), tlat = double(n), clat = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
-      else if (has_tt) .C("SX_sim_tt", as.integer(n), as.integer(K), as.integer(ldx), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots, kn, as.double(pk$theta), as.double(if (ldx) t(X) else 0),
+      else if (has_tt) .C(SX_sim_tt, as.integer(n), as.integer(K), as.integer(ldx), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots, kn, as.double(pk$theta), as.double(if (ldx) t(X) else 0),
         as.integer(tv$nt), as.integer(tv$cause), as.integer(tv$type), as.double(tv$cut), as.double(tv$coef), as.double(t(tv$W)), as.double(tau), as.double(if (is.null(seed)) 0 else seed),
         as.integer(!.seed_core(seed)), time = double(n), cause = integer(n), tlat = double(n), clat = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
-      else if (!is.null(cu)) .C("SX_sim_cure", as.integer(n), as.integer(cu$mixture), as.integer(ldx), as.integer(cu$pz), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots, kn, as.double(pk$theta),
+      else if (!is.null(cu)) .C(SX_sim_cure, as.integer(n), as.integer(cu$mixture), as.integer(ldx), as.integer(cu$pz), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots, kn, as.double(pk$theta),
         as.double(if (ldx) t(X) else 0), as.double(if (cu$pz) t(cu$Z) else 0), as.double(cu$g0), as.double(if (cu$pz) cu$gamma else 0), as.double(tau), as.double(if (is.null(seed)) 0 else seed),
         as.integer(!.seed_core(seed)), time = double(n), cause = integer(n), tlat = double(n), clat = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
-      else if (sub) .C("SX_sim_sd", as.integer(n), as.integer(has_cens), as.integer(ldx), 0L, as.integer(sdinfo$pb), as.double(sdinfo$beta), as.double(sdinfo$p0), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots,
+      else if (sub) .C(SX_sim_sd, as.integer(n), as.integer(has_cens), as.integer(ldx), 0L, as.integer(sdinfo$pb), as.double(sdinfo$beta), as.double(sdinfo$p0), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots,
         kn, as.double(pk$theta), as.double(if (ldx) t(X) else 0), as.double(tau), as.double(if (is.null(seed)) 0 else seed),
-        as.integer(!.seed_core(seed)), as.integer(!is.null(u1)), as.double(if (is.null(u1)) 0 else u1), time = double(n), cause = integer(n), tlat = double(n), clat = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX") else .C("SX_sim_cs", as.integer(n), as.integer(K), as.integer(has_cens), as.integer(ldx), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots,
+        as.integer(!.seed_core(seed)), as.integer(!is.null(u1)), as.double(if (is.null(u1)) 0 else u1), time = double(n), cause = integer(n), tlat = double(n), clat = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX") else .C(SX_sim_cs, as.integer(n), as.integer(K), as.integer(has_cens), as.integer(ldx), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots,
         as.double(if (length(pk$knots)) pk$knots else 0), as.double(pk$theta), as.double(if (ldx) t(X) else 0), as.double(tau), as.double(if (is.null(seed)) 0 else seed),
         as.integer(!.seed_core(seed)), time = double(n), cause = integer(n), tlat = double(n), clat = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
   if (sub && identical(as.integer(o$rc), -2L)) stop("the specification of the subdistribution was refused: the baseline G of cause '", lab[1L], "' must be a proper distribution without covariates (its cumulative hazard has to grow without bound: ",
@@ -1966,7 +1966,7 @@ sim_surv <- function(n = NULL, causes, data = NULL, covariates = NULL, cor = NUL
     if (!is.null(cu)) {
       Zt <- .sim_cure_z(cu, at, nx, data)
       pkt <- .sim_pack(specs[1L], ldt)
-      r <- .C("SX_sim_cure_truth", as.integer(nx), as.integer(cu$mixture), as.integer(ldt), as.integer(cu$pz), pkt$dist, pkt$aft, pkt$p, pkt$xoff, pkt$nknots, as.double(if (length(pkt$knots)) pkt$knots else 0),
+      r <- .C(SX_sim_cure_truth, as.integer(nx), as.integer(cu$mixture), as.integer(ldt), as.integer(cu$pz), pkt$dist, pkt$aft, pkt$p, pkt$xoff, pkt$nknots, as.double(if (length(pkt$knots)) pkt$knots else 0),
               as.double(pkt$theta), as.double(if (ldt) t(Xt) else 0), as.double(if (cu$pz) t(Zt) else 0), as.double(cu$g0), as.double(if (cu$pz) cu$gamma else 0), as.integer(m), as.double(times), as.double(tau_r),
               pi = double(nx), surv = double(nx * m), rmst = double(nx), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
       r$cif <- .sx_ew("complement", r$surv)
@@ -1974,13 +1974,13 @@ sim_surv <- function(n = NULL, causes, data = NULL, covariates = NULL, cor = NUL
       pkt <- .sim_pack(specs[1:2], 0L); pkt$xoff <- pkt$xoff + sdinfo$pb
       tvt <- .sim_tt_pack(list(.sim_tt_parse(causes[[1L]][["tt"]], if (ncol(at)) at else data.frame(.r = rep(1L, nx)), nx, paste0("cause '", lab[1L], "'")), NULL), nx)
       if (!identical(tvt$label, tv$label)) stop("'truth_at' does not give the covariate columns of 'tt' (a factor level may be missing)", call. = FALSE)
-      r <- .C("SX_sim_sd_tt_truth", as.integer(nx), as.integer(ldt), 0L, as.integer(sdinfo$pb), as.double(sdinfo$beta), as.double(sdinfo$p0), pkt$dist, pkt$aft, pkt$p, pkt$xoff, pkt$nknots,
+      r <- .C(SX_sim_sd_tt_truth, as.integer(nx), as.integer(ldt), 0L, as.integer(sdinfo$pb), as.double(sdinfo$beta), as.double(sdinfo$p0), pkt$dist, pkt$aft, pkt$p, pkt$xoff, pkt$nknots,
               as.double(if (length(pkt$knots)) pkt$knots else 0), as.double(pkt$theta), as.double(if (ldt) t(Xt) else 0), as.integer(tvt$nt), as.integer(tvt$type), as.double(tvt$cut), as.double(tvt$coef), as.double(t(tvt$W)),
               as.integer(m), as.double(times), as.double(tau_r), cif = double(nx * m * K), surv = double(nx * m), rmst = double(nx), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
       if (identical(as.integer(r$rc), -3L)) stop(tt_msg, call. = FALSE)
     } else if (sub) {
       pkt <- .sim_pack(specs[1:2], 0L); pkt$xoff <- pkt$xoff + sdinfo$pb
-      r <- .C("SX_sim_sd_truth", as.integer(nx), as.integer(ldt), 0L, as.integer(sdinfo$pb), as.double(sdinfo$beta), as.double(sdinfo$p0), pkt$dist, pkt$aft, pkt$p, pkt$xoff, pkt$nknots,
+      r <- .C(SX_sim_sd_truth, as.integer(nx), as.integer(ldt), 0L, as.integer(sdinfo$pb), as.double(sdinfo$beta), as.double(sdinfo$p0), pkt$dist, pkt$aft, pkt$p, pkt$xoff, pkt$nknots,
               as.double(if (length(pkt$knots)) pkt$knots else 0), as.double(pkt$theta), as.double(if (ldt) t(Xt) else 0), as.integer(m), as.double(times), as.double(tau_r),
               cif = double(nx * m * K), surv = double(nx * m), rmst = double(nx), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
     } else if (has_tt) {
@@ -1988,14 +1988,14 @@ sim_surv <- function(n = NULL, causes, data = NULL, covariates = NULL, cor = NUL
       atd <- if (ncol(at)) at else data.frame(.r = rep(1L, nx))
       tvt <- .sim_tt_pack(lapply(seq_len(K), function(k) if (is.null(causes[[k]][["tt"]])) NULL else .sim_tt_parse(causes[[k]][["tt"]], atd, nx, paste0("cause '", lab[k], "'"))), nx)
       if (!identical(tvt$label, tv$label)) stop("'truth_at' does not give the covariate columns of 'tt' (a factor level may be missing)", call. = FALSE)
-      r <- .C("SX_sim_tt_truth", as.integer(nx), as.integer(K), as.integer(ldt), pkt$dist, pkt$aft, pkt$p, pkt$xoff, pkt$nknots, as.double(if (length(pkt$knots)) pkt$knots else 0),
+      r <- .C(SX_sim_tt_truth, as.integer(nx), as.integer(K), as.integer(ldt), pkt$dist, pkt$aft, pkt$p, pkt$xoff, pkt$nknots, as.double(if (length(pkt$knots)) pkt$knots else 0),
               as.double(pkt$theta), as.double(if (ldt) t(Xt) else 0), as.integer(tvt$nt), as.integer(tvt$cause), as.integer(tvt$type), as.double(tvt$cut), as.double(tvt$coef), as.double(t(tvt$W)),
               as.integer(m), as.double(times), as.double(tau_r), cif = double(nx * m * K), surv = double(nx * m), rmst = double(nx), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
       if (identical(as.integer(r$rc), -3L)) stop(tt_msg, call. = FALSE)
     } else {
       pkt <- .sim_pack(specs[seq_len(K)], ldt)
       if (additive) .sim_additive_check(pkt, K, Xt, lab, "of 'truth_at'")
-      r <- .C("SX_sim_cs_truth", as.integer(nx), as.integer(K), as.integer(ldt), pkt$dist, pkt$aft, pkt$p, pkt$xoff, pkt$nknots, as.double(if (length(pkt$knots)) pkt$knots else 0),
+      r <- .C(SX_sim_cs_truth, as.integer(nx), as.integer(K), as.integer(ldt), pkt$dist, pkt$aft, pkt$p, pkt$xoff, pkt$nknots, as.double(if (length(pkt$knots)) pkt$knots else 0),
               as.double(pkt$theta), as.double(if (ldt) t(Xt) else 0), as.integer(m), as.double(times), as.double(tm), as.double(tau_r),
               cif = double(nx * m * K), surv = double(nx * m), rmst = double(nx), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
     }
@@ -2110,7 +2110,7 @@ sim_surv <- function(n = NULL, causes, data = NULL, covariates = NULL, cor = NUL
         kind <- 0L; pk <- .sim_pack(list(spec), 0L); ld <- ncol(spec$X); if (ld) Xc <- t(spec$X)
       }
     }
-    r <- .C("SX_sim_calib", as.integer(m), as.integer(K), as.double(d$time), as.integer(d$status), kind, as.integer(ld), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots,
+    r <- .C(SX_sim_calib, as.integer(m), as.integer(K), as.double(d$time), as.integer(d$status), kind, as.integer(ld), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots,
             as.double(if (length(pk$knots)) pk$knots else 0), as.double(pk$theta), as.double(Xc), as.double(a), as.double(b), as.double(if (is.null(tc)) -1 else tc),
             as.integer(!is.null(sh)), as.double(if (is.null(sh)) 0 else sh), lambda = double(1L), prob = double(K + 1L), step = double(K), minc = double(1L), maxc = double(1L), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
     if (r$rc == 1L) stop("'target$censored' = ", format(tc), " cannot be reached: with these causes, 'tau', administrative censoring and cure the censoring proportion lies between ",
@@ -2192,7 +2192,7 @@ sim_surv <- function(n = NULL, causes, data = NULL, covariates = NULL, cor = NUL
     R <- as.double(t(R))
   }
   nu <- if (level == "cluster") max(cid) else n
-  r <- .with_seed(seed, .C("SX_sim_frailty", as.integer(nu), as.integer(m), as.integer(dist == "lognormal"), as.double(v), as.integer(!is.null(R)), as.double(if (is.null(R)) 0 else R),
+  r <- .with_seed(seed, .C(SX_sim_frailty, as.integer(nu), as.integer(m), as.integer(dist == "lognormal"), as.double(v), as.integer(!is.null(R)), as.double(if (is.null(R)) 0 else R),
                            as.double(if (is.null(seed)) 0 else seed), as.integer(!.seed_core(seed)), out = double(nu * m), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
   if (identical(as.integer(r$rc), -2L)) stop("the frailty specification was refused: 'frailty$cor' must be a symmetric positive definite correlation matrix with unit diagonal", call. = FALSE)
   .sx_rc(r$rc, "draw of frailties")
@@ -2201,7 +2201,7 @@ sim_surv <- function(n = NULL, causes, data = NULL, covariates = NULL, cor = NUL
 }
 # additive hazards h0(t) + beta'x must not be negative for any row (checked by the core)
 .sim_additive_check <- function(pk, K, X, lab, where) {
-  r <- .C("SX_sim_additive_check", as.integer(nrow(X)), as.integer(K), as.integer(ncol(X)), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots, as.double(if (length(pk$knots)) pk$knots else 0),
+  r <- .C(SX_sim_additive_check, as.integer(nrow(X)), as.integer(K), as.integer(ncol(X)), pk$dist, pk$aft, pk$p, pk$xoff, pk$nknots, as.double(if (length(pk$knots)) pk$knots else 0),
           as.double(pk$theta), as.double(if (ncol(X)) t(X) else 0), bad = integer(1L), cause = integer(1L), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "check of the additive hazards")
   if (r$bad > 0L) stop("cause '", lab[r$cause], "': the additive hazard h0(t) + beta'x is negative for row ", r$bad, " ", where, " (beta'x must not be below minus the smallest baseline hazard, which is 0 for a Weibull of shape other than 1, a decreasing Gompertz and a spline)", call. = FALSE)
@@ -2260,7 +2260,7 @@ sim_surv <- function(n = NULL, causes, data = NULL, covariates = NULL, cor = NUL
   buf <- c(list(cif = double(if (pop$routine == "SX_sim_cure_truth") 0L else N * m * K)), if (startsWith(pop$routine, "SX_sim_dcif")) list(plateau = double(N * K)),
            if (pop$routine == "SX_sim_cure_truth") list(pi = double(N)), list(surv = double(N * m), rmst = double(N)), if (startsWith(pop$routine, "SX_sim_dcif")) list(bad = 0L), list(rc = 0L))
   if (pop$routine == "SX_sim_cure_truth") buf$cif <- NULL
-  r <- do.call(".C", c(list(pop$routine), pop$args, buf, list(NAOK = TRUE, PACKAGE = "SurvX")))
+  r <- do.call(".C", c(list(.sx_routine(pop$routine)), pop$args, buf, list(NAOK = TRUE, PACKAGE = "SurvX")))
   .sx_rc(r$rc, "truth of the population")
   v <- if (pop$routine == "SX_sim_cure_truth") array(.sx_ew("complement", r$surv), c(1L, m, N)) else array(r$cif, c(K, m, N))
   out <- matrix(0, m, K)
@@ -2318,7 +2318,7 @@ sim_surv <- function(n = NULL, causes, data = NULL, covariates = NULL, cor = NUL
 .sim_interval_apply <- function(out, iv) {
   d <- out@data; n <- nrow(d); lat <- out@truth$latent
   seed <- .seed_plus(out@settings$seed, 3L)
-  r <- .with_seed(seed, .C("SX_sim_interval", as.integer(n), length(iv$visits), iv$visits, iv$miss, iv$jitter, as.double(out@settings$tau), as.double(lat$event), as.double(lat$censoring), as.integer(d$status),
+  r <- .with_seed(seed, .C(SX_sim_interval, as.integer(n), length(iv$visits), iv$visits, iv$miss, iv$jitter, as.double(out@settings$tau), as.double(lat$event), as.double(lat$censoring), as.integer(d$status),
                            as.double(if (is.null(seed)) 0 else seed), as.integer(!.seed_core(seed)), left = double(n), right = double(n), status = integer(n), nexam = integer(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
   .sx_rc(r$rc, "interval censoring of the simulated data")
   out@data <- cbind(data.frame(left = r$left, right = r$right, status = r$status), d[, setdiff(names(d), c("time", "status")), drop = FALSE])

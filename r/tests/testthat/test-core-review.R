@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # Defects of the core corrected by the review of 2026-12: every case is compared with an equivalent analysis or an exact value.
 rv_data <- function(n = 200, seed = 1, cr = TRUE) {
   set.seed(seed)
@@ -38,7 +39,7 @@ test_that("fg(censoring = ): strata without events, one dominating subject and n
 
 test_that("small tail probabilities of group-sequential designs keep their relative accuracy", {
   t <- c(0.05, 0.1, 0.2, 0.5)
-  r <- .C("SX_gs_spend", 0L, 0, 0.025, 4L, t, out = double(4), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+  r <- .C(SurvX:::SX_gs_spend, 0L, 0, 0.025, 4L, t, out = double(4), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   expect_equal(r$out, 2 * pnorm(qnorm(0.0125, lower.tail = FALSE) / sqrt(t), lower.tail = FALSE), tolerance = 1e-12)
 })
 

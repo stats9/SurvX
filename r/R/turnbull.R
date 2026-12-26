@@ -213,7 +213,7 @@ turnbull <- function(formula, data, times = NULL, B = 200L, level = 0.95, test =
     # resamples of the subjects of every group from R's generator (group k: stream k - 1 of the seed)
     boot <- lapply(seq_along(levs), function(k) {
       f <- fits[[levs[k]]]; n <- length(f$L); ng <- length(grid)
-      r <- .with_seed(.seed_plus(seed, k - 1), .C("SX_tb_bootstrap", as.integer(n), as.double(f$L), as.double(f$R), as.integer(ng), as.double(grid),
+      r <- .with_seed(.seed_plus(seed, k - 1), .C(SX_tb_bootstrap, as.integer(n), as.double(f$L), as.double(f$R), as.integer(ng), as.double(grid),
               as.integer(B), as.integer(max_iter), 1e-8, out = double(B * ng), rc = integer(1),
               use_r = as.integer(!.seed_core(seed)), seed = as.double(.seed_plus(seed, k - 1)), NAOK = TRUE, PACKAGE = "SurvX"))
       .sx_rc(r$rc, "Turnbull bootstrap")
@@ -231,7 +231,7 @@ turnbull <- function(formula, data, times = NULL, B = 200L, level = 0.95, test =
 # NPMLE on the innermost intervals (compiled); w: case weights or NULL
 .tb_fit <- function(L, R, w = NULL, max_iter = 100000L, tol = 1e-10) {
   n <- length(L)
-  r <- .C("SX_turnbull", as.integer(n), as.double(L), as.double(R), as.integer(!is.null(w)),
+  r <- .C(SX_turnbull, as.integer(n), as.double(L), as.double(R), as.integer(!is.null(w)),
           if (is.null(w)) double(1) else as.double(w), as.integer(max_iter), as.double(tol),
           n_int = integer(1), lo = double(n), hi = double(n), mass = double(n), a = integer(n), b = integer(n),
           info_d = double(2), info_i = integer(2), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
@@ -245,7 +245,7 @@ turnbull <- function(formula, data, times = NULL, B = 200L, level = 0.95, test =
 # interval spread uniformly over it, and the lower and upper limits over all spreads (C++ core)
 .tb_surv <- function(tb, t, left = FALSE) {
   J <- length(tb$lo); nt <- length(t)
-  r <- .C("SX_tb_surv", as.integer(J), as.double(tb$lo), as.double(tb$hi), as.double(tb$p), as.integer(nt), as.double(t),
+  r <- .C(SX_tb_surv, as.integer(J), as.double(tb$lo), as.double(tb$hi), as.double(tb$p), as.integer(nt), as.double(t),
           as.integer(left), est = double(nt), lower = double(nt), upper = double(nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "Turnbull survival")
   list(estimate = ifelse(is.nan(r$est), NA_real_, r$est), lower = r$lower, upper = r$upper)
@@ -254,7 +254,7 @@ turnbull <- function(formula, data, times = NULL, B = 200L, level = 0.95, test =
 # the curve as a polyline: at every end point the left limit and the value
 .tb_steps <- function(tb) {
   J <- length(tb$lo); mx <- 2L * (2L * J + 1L)
-  r <- .C("SX_tb_steps", as.integer(J), as.double(tb$lo), as.double(tb$hi), as.double(tb$p), time = double(mx), surv = double(mx),
+  r <- .C(SX_tb_steps, as.integer(J), as.double(tb$lo), as.double(tb$hi), as.double(tb$p), time = double(mx), surv = double(mx),
           m = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "Turnbull curve")
   k <- seq_len(r$m)
@@ -264,7 +264,7 @@ turnbull <- function(formula, data, times = NULL, B = 200L, level = 0.95, test =
 # weighted logrank test, Finkelstein (1986) scores, permutation central limit variance (Fay & Shaw 2010)
 .tb_test <- function(L, R, g, max_iter, tol) {
   G <- nlevels(g)
-  r <- .C("SX_tb_test", length(L), as.double(L), as.double(R), as.integer(g) - 1L, as.integer(G), as.integer(max_iter),
+  r <- .C(SX_tb_test, length(L), as.double(L), as.double(R), as.integer(g) - 1L, as.integer(G), as.integer(max_iter),
           as.double(tol), stat = double(1), df = integer(1), p = double(1), size = double(G), U = double(G), sd = double(G),
           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "Turnbull test")
@@ -286,7 +286,7 @@ turnbull <- function(formula, data, times = NULL, B = 200L, level = 0.95, test =
     lo <- hi <- rep(NA_real_, length(times))
     if (!is.null(x@boot)) {
       bm <- x@boot[[lv]]
-      r <- .C("SX_grid_boot_limits", length(x@times), as.double(x@times), nrow(bm), .rm(bm), length(times), as.double(times),
+      r <- .C(SX_grid_boot_limits, length(x@times), as.double(x@times), nrow(bm), .rm(bm), length(times), as.double(times),
               as.double(x@level), 10L, lower = double(length(times)), upper = double(length(times)), rc = integer(1),
               NAOK = TRUE, PACKAGE = "SurvX")
       .sx_rc(r$rc, "Turnbull bootstrap limits")
@@ -300,7 +300,7 @@ turnbull <- function(formula, data, times = NULL, B = 200L, level = 0.95, test =
 
 # time at which a curve given on a grid first drops to p (linear interpolation)
 .tb_quant <- function(time, surv, p = 0.5) {
-  r <- .C("SX_tb_quantile", length(time), as.double(time), as.double(surv), as.double(p), out = double(1), rc = integer(1),
+  r <- .C(SX_tb_quantile, length(time), as.double(time), as.double(surv), as.double(p), out = double(1), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "Turnbull quantile")
   if (is.nan(r$out)) NA_real_ else r$out
@@ -313,7 +313,7 @@ turnbull <- function(formula, data, times = NULL, B = 200L, level = 0.95, test =
     ci <- c(NA_real_, NA_real_)
     if (!is.null(x@boot)) {
       bm <- x@boot[[lv]]
-      r <- .C("SX_tb_median_limits", length(x@times), as.double(x@times), nrow(bm), .rm(bm), as.double(x@level),
+      r <- .C(SX_tb_median_limits, length(x@times), as.double(x@times), nrow(bm), .rm(bm), as.double(x@level),
               lower = double(1), upper = double(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
       .sx_rc(r$rc, "Turnbull median")
       ci <- ifelse(is.nan(c(r$lower, r$upper)), NA_real_, c(r$lower, r$upper))
@@ -394,7 +394,7 @@ S7::method(predict, TurnbullFit) <- function(object, times, ...) {
     # bootstrap curves at the new times, interpolated linearly on the stored grid
     g <- sort(unique(c(x@times, times)))
     nb <- lapply(x@boot, function(bm) {
-      r <- .C("SX_approx_rows", nrow(bm), length(x@times), as.double(x@times), .rm(bm), length(g), as.double(g),
+      r <- .C(SX_approx_rows, nrow(bm), length(x@times), as.double(x@times), .rm(bm), length(g), as.double(g),
               out = double(nrow(bm) * length(g)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
       .sx_rc(r$rc, "interpolation")
       out <- .matrix_rm(r$out, nrow(bm), length(g))
@@ -439,7 +439,7 @@ S7::method(plot, TurnbullFit) <- function(x, conf.int = !is.null(x@boot), col = 
   if (isTRUE(conf.int) && !is.null(x@boot)) {
     for (k in seq_len(G)) {
       bm <- x@boot[[k]]
-      r <- .C("SX_column_limits", nrow(bm), ncol(bm), .rm(bm), as.double(x@level), 10L, lower = double(ncol(bm)),
+      r <- .C(SX_column_limits, nrow(bm), ncol(bm), .rm(bm), as.double(x@level), 10L, lower = double(ncol(bm)),
               upper = double(ncol(bm)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
       .sx_rc(r$rc, "bootstrap band")
       .band(x@times, ifelse(is.nan(r$lower), NA_real_, r$lower), ifelse(is.nan(r$upper), NA_real_, r$upper), col[k])

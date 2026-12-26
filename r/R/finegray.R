@@ -375,7 +375,7 @@ fg <- function(formula, data, cause = 1L, variance = c("robust", "model", "boots
                  scan = scan, cens_z = if (!is.null(cz)) cz$X, cens_formula = if (!is.null(cz)) cz$text,
                  trunc_z = if (!is.null(tz)) tz$X, trunc_formula = if (!is.null(tz)) tz$text)
   if (scan) {
-    r <- .C("SX_fg", as.integer(n), as.integer(p), f$time, f$status, .rm(f$X), as.integer(cause),
+    r <- .C(SX_fg, as.integer(n), as.integer(p), f$time, f$status, .rm(f$X), as.integer(cause),
             as.integer(max_iter), as.double(tol), beta = double(p), var_model = double(p * p), var_robust = double(p * p),
             info_d = double(3), info_i = integer(4), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "fg")
@@ -474,7 +474,7 @@ fg <- function(formula, data, cause = 1L, variance = c("robust", "model", "boots
     i <- if (is.null(units)) draws[b, ] else unlist(units[draws[b, ]], use.names = FALSE)
     est[b, ] <- tryCatch(.fg_coef(f, i, weights, group, cause, entry_weights, scan, max_iter, tol, cens_z, trunc_z), error = function(e) rep(NA_real_, p))
   }
-  r <- .C("SX_cov_complete", as.integer(B), as.integer(p), .rm(est), out = double(p * p), nok = integer(1), rc = integer(1),
+  r <- .C(SX_cov_complete, as.integer(B), as.integer(p), .rm(est), out = double(p * p), nok = integer(1), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")                  # covariance of the samples that could be fitted
   .sx_rc(r$rc, "bootstrap variance")
   nok <- r$nok
@@ -487,7 +487,7 @@ fg <- function(formula, data, cause = 1L, variance = c("robust", "model", "boots
 .fg_coef <- function(f, i, weights, group, cause, entry_weights, scan, max_iter, tol, cens_z = NULL, trunc_z = NULL) {
   X <- f$X[i, , drop = FALSE]; p <- ncol(X)
   if (scan) {
-    r <- .C("SX_fg", as.integer(length(i)), as.integer(p), as.double(f$time[i]), as.integer(f$status[i]), .rm(X), as.integer(cause),
+    r <- .C(SX_fg, as.integer(length(i)), as.integer(p), as.double(f$time[i]), as.integer(f$status[i]), .rm(X), as.integer(cause),
             as.integer(max_iter), as.double(tol), beta = double(p), var_model = double(p * p), var_robust = double(p * p),
             info_d = double(3), info_i = integer(4), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     return(if (r$rc != 0L || !as.logical(r$info_i[2L])) rep(NA_real_, p) else r$beta)
@@ -508,7 +508,7 @@ fg <- function(formula, data, cause = 1L, variance = c("robust", "model", "boots
   ng <- if (hg) max(1L, as.integer(max(group)) + 1L) else 1L
   # with cens_z (and trunc_z) the weights come from the Cox models of fg(censoring = , truncation = ) (plan R8), in the core
   pc <- if (is.null(cens_z)) 0L else ncol(cens_z); pt <- if (is.null(trunc_z)) 0L else ncol(trunc_z)
-  call <- function(cap) .C("SX_fg_expand_ext", as.integer(n), as.double(time), as.integer(status), as.integer(he),
+  call <- function(cap) .C(SX_fg_expand_ext, as.integer(n), as.double(time), as.integer(status), as.integer(he),
                            if (he) as.double(entry) else double(1), as.integer(cause), as.integer(hw), if (hw) as.double(weights) else double(1),
                            as.integer(hg), if (hg) as.integer(group) else integer(1), as.integer(ng), as.integer(entry_weights == "geskus"),
                            as.integer(hs), if (hs) as.integer(strata) else integer(1), as.integer(pc), if (pc) .rm(cens_z) else double(1),
@@ -534,7 +534,7 @@ fg <- function(formula, data, cause = 1L, variance = c("robust", "model", "boots
   pt <- if (is.null(trunc_z)) 0L else ncol(trunc_z)                  # covariates of the Cox model (reversed time) for the entry time
   cl <- if (is.null(cluster)) NULL else match(cluster, unique(cluster)) - 1L
   nc <- if (is.null(cl)) n else max(cl) + 1L        # rows of infl: one per cluster (per subject without cluster())
-  r <- .C("SX_fg_fit", as.integer(n), as.integer(p), as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry),
+  r <- .C(SX_fg_fit, as.integer(n), as.integer(p), as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry),
           as.double(time), as.integer(status), as.integer(cause), .rm(X), as.integer(!is.null(weights)),
           if (is.null(weights)) double(1) else as.double(weights), as.integer(!is.null(offset)),
           if (is.null(offset)) double(1) else as.double(offset), as.integer(!is.null(strata)),
@@ -569,7 +569,7 @@ fg <- function(formula, data, cause = 1L, variance = c("robust", "model", "boots
   n <- length(time); p <- ncol(X)
   pc <- if (is.null(cens_z)) 0L else ncol(cens_z)
   pt <- if (is.null(trunc_z)) 0L else ncol(trunc_z)
-  r <- .C("SX_fg_fit_baseline", as.integer(n), as.integer(p), as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry),
+  r <- .C(SX_fg_fit_baseline, as.integer(n), as.integer(p), as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry),
           as.double(time), as.integer(status), as.integer(cause), .rm(X), as.integer(!is.null(weights)),
           if (is.null(weights)) double(1) else as.double(weights), as.integer(!is.null(offset)),
           if (is.null(offset)) double(1) else as.double(offset), as.integer(!is.null(strata)),
@@ -591,7 +591,7 @@ fg <- function(formula, data, cause = 1L, variance = c("robust", "model", "boots
 # so the extended rows are cut there. Without entry the weights are those of Fine & Gray (1999).
 .fg_expand <- function(time, status, entry, cause) {
   n <- length(time); he <- !is.null(entry)
-  call <- function(cap) .C("SX_fg_expand", as.integer(n), as.double(time), as.integer(status), as.integer(he),
+  call <- function(cap) .C(SX_fg_expand, as.integer(n), as.double(time), as.integer(status), as.integer(he),
                            if (he) as.double(entry) else double(1), as.integer(cause), as.integer(cap), id = integer(max(cap, 1L)),
                            start = double(max(cap, 1L)), stop = double(max(cap, 1L)), st = integer(max(cap, 1L)), w = double(max(cap, 1L)),
                            nrow = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
@@ -614,7 +614,7 @@ S7::method(predict, FineGrayFit) <- function(object, newdata = NULL, times, se =
   Xn <- .sx_newX(object, newdata); nr <- nrow(Xn); nt <- length(times)
   out <- matrix(0, nr, nt, dimnames = list(NULL, paste0("t=", times)))
   cif <- function(X, H, o) {                                    # one baseline H for all rows of X (offset o, or none)
-    r <- .C("SX_subdist_cif", as.integer(nrow(X)), as.integer(ncol(X)), .rm(X), as.integer(!is.null(o)),
+    r <- .C(SX_subdist_cif, as.integer(nrow(X)), as.integer(ncol(X)), .rm(X), as.integer(!is.null(o)),
             if (is.null(o)) double(1) else as.double(o), as.double(object@coefficients), as.integer(nt), as.double(H),
             out = double(nrow(X) * nt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "prediction")
@@ -623,7 +623,7 @@ S7::method(predict, FineGrayFit) <- function(object, newdata = NULL, times, se =
   at <- .sx_centred(object@X, object@coefficients, Xn); Xn <- at$Xn
   if (isTRUE(object@scan)) {
     n <- object@n; p <- length(object@coefficients)
-    r <- .C("SX_fg_baseline", as.integer(n), as.integer(p), object@time, object@status, .rm(at$X), object@cause,
+    r <- .C(SX_fg_baseline, as.integer(n), as.integer(p), object@time, object@status, .rm(at$X), object@cause,
             as.double(object@coefficients), time = double(n), cumhaz = double(n), m = integer(1), rc = integer(1),
             NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "baseline subdistribution hazard")
@@ -986,7 +986,7 @@ csc <- function(formula, data, ties = c("efron", "breslow"), product_limit = TRU
   if (!nr || !length(tj)) return(out)
   sv <- if (is.null(sn)) integer(nr) else as.integer(sn)
   # hazard increments of every row on the common grid (zero where a stratum has no jump)
-  lp <- .C("SX_limit_predictors", as.integer(K), as.integer(nr), lp = as.double(unlist(lapply(seq_len(K), function(k) .sx_linpred(Xn, object@models[[k]]$coefficients, offs[[k]])))),
+  lp <- .C(SX_limit_predictors, as.integer(K), as.integer(nr), lp = as.double(unlist(lapply(seq_len(K), function(k) .sx_linpred(Xn, object@models[[k]]$coefficients, offs[[k]])))),
            rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(lp$rc, "linear predictors")
   lp <- matrix(lp$lp, nr, K)
@@ -995,7 +995,7 @@ csc <- function(formula, data, ties = c("efron", "breslow"), product_limit = TRU
     keep <- matrix(.sx_ew("add", .sx_cmp("gt", tj, from), 0), nr, length(tj), byrow = TRUE)
     dHs <- lapply(dHs, function(h) .sx_ew("mul", h, keep))
   }
-  r <- .C("SX_cum_predict", 2L, as.integer(nr), length(tj), as.double(tj), as.integer(K), unlist(lapply(dHs, .rm)),
+  r <- .C(SX_cum_predict, 2L, as.integer(nr), length(tj), as.double(tj), as.integer(K), unlist(lapply(dHs, .rm)),
           as.integer(cause - 1L), as.integer(isTRUE(object@product_limit)), length(times), as.double(times),
           out = double(nr * length(times)), capped = integer(nr), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "cumulative incidence")
@@ -1022,7 +1022,7 @@ S7::method(predict, CSCFit) <- function(object, newdata = NULL, times, cause = 1
   has_o <- !is.null(object@offset); has_oc <- !is.null(object@cause_offset)
   oc <- function(L, m) if (!has_oc) double(1) else .rm(do.call(rbind, lapply(seq_len(K), function(k) if (is.null(L[[k]])) double(m) else L[[k]])))
   ocn <- if (has_oc) lapply(seq_len(K), function(k) .csc_cause_only(object, k, newdata)) else NULL
-  r <- .C("SX_csc_cif", as.integer(n), as.integer(p), object@time, object@status, .rm(object@X), as.integer(K),
+  r <- .C(SX_csc_cif, as.integer(n), as.integer(p), object@time, object@status, .rm(object@X), as.integer(K),
           .rm(B), as.integer(object@ties == "efron"), as.integer(nn), .rm(Xn), as.integer(object@product_limit),
           as.integer(has_o), if (has_o) as.double(object@offset) else double(1),
           as.integer(has_oc), oc(object@cause_offset, n),

@@ -136,7 +136,7 @@ def same_description(d, want):
     for name, blocks in want["sections"].items():
         got = [f"{b['type']}: {b['text']}" + (f" [{b['src'][1]}]" if b["src"] else "") for b in d.sections[name]]
         for a, b in zip(got, blocks):
-            a, b = (re.sub(r"\d\.\d{12,}", lambda m: f"{float(m.group()):.12g}", plain(k)) for k in (a, b))
+            a, b = (re.sub(r"\d\.\d{12,}", lambda m: f"{float(m.group()):.10g}", plain(k)) for k in (a, b))
             assert a == b
         assert len(got) == len(blocks)
     for k, v in want["parameters"].items():

@@ -141,7 +141,7 @@
   layers <- list()
   if (isTRUE(conf.int) && !is.null(x@boot)) layers <- list(.fl("ribbon", .sx_rbind(lapply(seq_len(G), function(k) {
     bm <- x@boot[[k]]
-    r <- .C("SX_column_limits", nrow(bm), ncol(bm), .rm(bm), as.double(x@level), 10L, lower = double(ncol(bm)),
+    r <- .C(SX_column_limits, nrow(bm), ncol(bm), .rm(bm), as.double(x@level), 10L, lower = double(ncol(bm)),
             upper = double(ncol(bm)), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "bootstrap band")
     ok <- is.finite(r$lower) & is.finite(r$upper)

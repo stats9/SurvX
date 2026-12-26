@@ -47,7 +47,7 @@ test_that("a time-varying form is estimated and printed; the bootstrap runs; ent
   te_b <- time_effects(fit, forms = list("constant", "log"), fix = list(z1 = "log", z2 = "constant"), bootstrap = 20L, seed = 1)
   expect_true(S7::S7_inherits(te_b, TimeEffects))
   de <- .te_cens_data(200L, 9L, entry = TRUE); de$st <- as.integer(factor(de$g)) - 1L
-  r <- .C("SX_fg_expand_ext", as.integer(nrow(de)), as.double(de$time), as.integer(de$status), 1L, as.double(de$entry), 1L, 0L, double(1), 0L, integer(1),
+  r <- .C(SurvX:::SX_fg_expand_ext, as.integer(nrow(de)), as.double(de$time), as.integer(de$status), 1L, as.double(de$entry), 1L, 0L, double(1), 0L, integer(1),
           1L, 0L, 1L, as.integer(de$st), 1L, SurvX:::.rm(as.matrix(de[, "z1", drop = FALSE])), 0L, double(1), 50L, 1e-10, 0L, integer(1), double(1),
           double(1), integer(1), double(1), nrow = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   expect_identical(r$rc, -8L)

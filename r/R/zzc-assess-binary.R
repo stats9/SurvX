@@ -24,7 +24,7 @@
 # logistic calibration of one vector of probabilities (core: sc_binary_calibration)
 .sx_binary_calibration <- function(y, risk, z = 0, wt = NULL, cl = NULL, grid = numeric(0)) {
   n <- length(y); ng <- length(grid)
-  r <- .C("SX_binary_calibration", as.integer(n), as.integer(y), as.double(risk), as.double(z), as.integer(!is.null(wt)), if (is.null(wt)) double(1) else as.double(wt),
+  r <- .C(SX_binary_calibration, as.integer(n), as.integer(y), as.double(risk), as.double(z), as.integer(!is.null(wt)), if (is.null(wt)) double(1) else as.double(wt),
           as.integer(!is.null(cl)), if (is.null(cl)) integer(1) else as.integer(cl), observed = double(n), out = double(11L), as.integer(ng), if (ng) as.double(grid) else double(1),
           grid_obs = double(max(ng, 1L)), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
   if (r$rc < 0L) .sx_rc(r$rc, "calibration")
@@ -85,7 +85,7 @@
 # calibration() for a binary outcome: the risk groups of the core, the smooth curve of the logistic model
 .binary_calibration_table <- function(y, risk, groups, level, wt, cl, band, seed, sm) {
   n <- length(y); tm <- ifelse(y == 1L, 1, 2)
-  r <- .C("SX_calibration", as.integer(n), as.double(tm), as.integer(y), 1L, as.double(risk), 1, as.integer(groups), pred = double(groups), obs = double(groups), size = double(groups),
+  r <- .C(SX_calibration, as.integer(n), as.double(tm), as.integer(y), 1L, as.double(risk), 1, as.integer(groups), pred = double(groups), obs = double(groups), size = double(groups),
           error = double(1), m = integer(1), as.integer(!is.null(wt)), if (is.null(wt)) double(1) else as.double(wt), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "calibration")
   k <- seq_len(r$m); a <- .binary_assess(y, list(risk), groups, level, 12L, wt, cl)$a[, 1L, 1L]

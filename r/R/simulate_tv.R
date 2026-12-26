@@ -87,8 +87,8 @@
   q <- ncol(x$X)
   Z <- as.double(if (q) t(x$X) else 0); g <- as.double(if (q) x$coef else 0)
   s <- as.double(if (is.null(seed)) 0 else seed); ur <- as.integer(!.seed_core(seed))
-  r <- .with_seed(seed, if (z$type == "binary") .C("SX_sim_binary_logit", as.integer(n), as.integer(q), Z, m$intercept, g, s, ur, out = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
-                        else .C("SX_sim_normal_linear", as.integer(n), as.integer(q), Z, m$intercept, g, m$sd, s, ur, out = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
+  r <- .with_seed(seed, if (z$type == "binary") .C(SX_sim_binary_logit, as.integer(n), as.integer(q), Z, m$intercept, g, s, ur, out = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
+                        else .C(SX_sim_normal_linear, as.integer(n), as.integer(q), Z, m$intercept, g, m$sd, s, ur, out = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
   .sx_rc(r$rc, "draw of a time-varying covariate")
   r$out
 }
@@ -147,7 +147,7 @@
     Xy <- .sim_tv_design(q$y, base, cur, lag, j, paste0("cause '", lab[1L], "'")); Xd <- .sim_tv_design(q$d, base, cur, lag, j, paste0("cause '", lab[2L], "'"))
     X <- cbind(Xy, Xd); p <- ncol(X)
     s <- .seed_plus(seed, off)
-    ev <- .with_seed(s, .C("SX_sim_discrete", as.integer(n), 1L, c(0, 1), as.integer(q$y$p), as.integer(p), as.double(if (p) t(X) else 0), c(q$y$alpha[j], q$d$alpha[j]),
+    ev <- .with_seed(s, .C(SX_sim_discrete, as.integer(n), 1L, c(0, 1), as.integer(q$y$p), as.integer(p), as.double(if (p) t(X) else 0), c(q$y$alpha[j], q$d$alpha[j]),
       as.double(if (p) c(q$y$B[, j], q$d$B[, j]) else 0), 1, as.double(if (is.null(s)) 0 else s), as.integer(!.seed_core(s)),
       time = double(n), cause = integer(n), tlat = double(n), clat = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
     .sx_rc(ev$rc, "simulation of competing events in discrete time")
@@ -155,7 +155,7 @@
     if (!is.null(q$c)) {
       Xc <- .sim_tv_design(q$c, base, cur, lag, j, "'censoring'")
       s <- .seed_plus(seed, off + 1L)
-      cb <- .with_seed(s, .C("SX_sim_binary_logit", as.integer(n), as.integer(q$c$p), as.double(if (q$c$p) t(Xc) else 0), q$c$alpha[j], as.double(if (q$c$p) q$c$B[, j] else 0),
+      cb <- .with_seed(s, .C(SX_sim_binary_logit, as.integer(n), as.integer(q$c$p), as.double(if (q$c$p) t(Xc) else 0), q$c$alpha[j], as.double(if (q$c$p) q$c$B[, j] else 0),
         as.double(if (is.null(s)) 0 else s), as.integer(!.seed_core(s)), out = double(n), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX"))
       .sx_rc(cb$rc, "censoring in discrete time")
       cens <- cb$out == 1
@@ -205,7 +205,7 @@
     new <- .sim_tv_measure(tv, frame_of, cur, j, j == 1L, seed, 1000000L + if (j == 1L) 19900L else 20000L + 100L * j)
     lag <- if (j == 1L) new else cur; cur <- new
     X <- cbind(.sim_tv_design(q$y, base_y, cur, lag, j, "truth"), .sim_tv_design(q$d, base_d, cur, lag, j, "truth")); p <- ncol(X)
-    r <- .C("SX_sim_discrete_truth", as.integer(N), 1L, c(0, 1), as.integer(q$y$p), as.integer(p), as.double(if (p) t(X) else 0), c(q$y$alpha[j], q$d$alpha[j]),
+    r <- .C(SX_sim_discrete_truth, as.integer(N), 1L, c(0, 1), as.integer(q$y$p), as.integer(p), as.double(if (p) t(X) else 0), c(q$y$alpha[j], q$d$alpha[j]),
             as.double(if (p) c(q$y$B[, j], q$d$B[, j]) else 0), 1L, 1, 1, cif = double(2L * N), surv = double(N), rmst = double(N), rc = integer(1L), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(r$rc, "truth of the simulated data")
     F1 <- .sx_ew("add", F1, .sx_ew("mul", S, r$cif[c(TRUE, FALSE)]))

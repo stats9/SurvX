@@ -325,7 +325,7 @@ cure <- function(formula, data, cure = NULL, baseline = "weibull", scale = NULL,
   if (!is.null(init) && length(init) != P)
     stop("init must have ", P, " values (latency: intercept, covariates, shape parameters; cure: intercept, covariates)", call. = FALSE)
   C <- if (is.null(clu)) n else max(clu) + 1L
-  r <- .C("SX_cure_fit2", as.integer(n), as.integer(pl), as.integer(pc), .par_dists[[dist]], as.integer(scale == "AFT"),
+  r <- .C(SX_cure_fit2, as.integer(n), as.integer(pl), as.integer(pc), .par_dists[[dist]], as.integer(scale == "AFT"),
           as.integer(length(kn)), if (length(kn)) as.double(kn) else double(1), as.integer(mixture),
           as.integer(!is.null(entry)), if (is.null(entry)) double(1) else as.double(entry),
           as.double(time), as.integer(status), .rm(Xl), .rm(Xc),
@@ -362,7 +362,7 @@ cure <- function(formula, data, cure = NULL, baseline = "weibull", scale = NULL,
   usevar <- isTRUE(se) && all(is.finite(object@vcov))
   cells <- if (average) nt else nn * nt
   kn <- object@knots
-  r <- .C("SX_cure_predict", object@dist_code, object@aft, as.integer(length(kn)), if (length(kn)) as.double(kn) else double(1),
+  r <- .C(SX_cure_predict, object@dist_code, object@aft, as.integer(length(kn)), if (length(kn)) as.double(kn) else double(1),
           as.integer(ncol(Xl)), as.integer(ncol(Xc)), as.integer(object@mixture), as.double(object@coefficients),
           as.integer(usevar), if (usevar) as.double(object@vcov) else double(1), as.integer(nn), .rm(Xl), .rm(Xc),
           as.integer(nt), as.double(at), .cure_types[[type]], as.integer(average),
@@ -396,7 +396,7 @@ S7::method(residuals, CureFit) <- function(object, type = c("martingale", "devia
   .sx_method_cause(list(...), object, "residuals()")
   type <- match.arg(type)
   kn <- object@knots; he <- !is.null(object@entry); n <- object@n
-  r <- .C("SX_cure_residuals", object@dist_code, object@aft, as.integer(length(kn)), if (length(kn)) as.double(kn) else double(1),
+  r <- .C(SX_cure_residuals, object@dist_code, object@aft, as.integer(length(kn)), if (length(kn)) as.double(kn) else double(1),
           as.integer(ncol(object@X)), as.integer(ncol(object@Xc)), as.integer(object@mixture), as.double(object@coefficients),
           as.integer(n), .rm(object@X), .rm(object@Xc), as.double(object@time), as.integer(he), if (he) as.double(object@entry) else double(1),
           as.integer(object@status), match(type, c("coxsnell", "martingale", "deviance")) - 1L, out = double(n), rc = integer(1),

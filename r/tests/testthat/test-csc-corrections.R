@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # Checks of arguments, tests between models and curves of csc() corrected in version 1.0.1
 
 csc_data <- function(n = 240) {

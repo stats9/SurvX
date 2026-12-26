@@ -24,24 +24,24 @@
     init <- as.double(c(c0$coefficients, .sx_ew("log", 0.5)))
     Xk <- .rm(X[k, , drop = FALSE]); ok <- if (is.null(offset)) double(1) else as.double(offset[k])
     r <- if (is.null(strata))
-      .C("SX_cox_frailty_ext", as.integer(nr), as.integer(p), 1L, as.double(rows$start), as.double(rows$stop), as.integer(rows$status), 1L, as.double(rows$w),
+      .C(SX_cox_frailty_ext, as.integer(nr), as.integer(p), 1L, as.double(rows$start), as.double(rows$stop), as.integer(rows$status), 1L, as.double(rows$w),
          Xk, as.integer(!is.null(offset)), ok, as.integer(g)[k] - 1L, as.integer(C), init, as.integer(max(max_iter, 100L)), as.double(tol), est = double(p + 1L), var = double((p + 1L)^2),
          info_d = double(3), info_i = integer(4), K = integer(1), tk = double(nr), hk = double(nr), shape = double(C), rate = double(C), rc = integer(1),
          NAOK = TRUE, PACKAGE = "SurvX")
     else
-      .C("SX_cox_frailty_strata", as.integer(nr), as.integer(p), 1L, as.double(rows$start), as.double(rows$stop), as.integer(rows$status), 1L, as.double(rows$w),
+      .C(SX_cox_frailty_strata, as.integer(nr), as.integer(p), 1L, as.double(rows$start), as.double(rows$stop), as.integer(rows$status), 1L, as.double(rows$w),
          Xk, as.integer(!is.null(offset)), ok, as.integer(g)[k] - 1L, as.integer(C), as.integer(strata)[k], as.integer(n_strata), init,
          as.integer(max(max_iter, 100L)), as.double(tol), est = double(p + 1L), var = double((p + 1L)^2),
          info_d = double(3), info_i = integer(4), K = integer(1), tk = double(nr), hk = double(nr), sk = integer(nr), shape = double(C), rate = double(C), rc = integer(1),
          NAOK = TRUE, PACKAGE = "SurvX")
   } else {
     # the Fine-Gray model without frailty (the scan of the core): starting values, the variance at theta = 0 and loglik_null
-    c0 <- .C("SX_fg", as.integer(n), as.integer(p), as.double(time), as.integer(status), .rm(X), as.integer(cause),
+    c0 <- .C(SX_fg, as.integer(n), as.integer(p), as.double(time), as.integer(status), .rm(X), as.integer(cause),
              50L, 1e-10, beta = double(p), var_model = double(p * p), var_robust = double(p * p), info_d = double(3),
              info_i = integer(4), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(c0$rc, "fg")
     c0 <- list(coefficients = stats::setNames(c0$beta, nm), vcov = matrix(c0$var_model, p, p, dimnames = list(nm, nm)), loglik_null = c0$info_d[1L])
-    r <- .C("SX_fg_frailty", as.integer(n), as.integer(p), as.double(time), as.integer(status), as.integer(cause), .rm(X),
+    r <- .C(SX_fg_frailty, as.integer(n), as.integer(p), as.double(time), as.integer(status), as.integer(cause), .rm(X),
             as.integer(g) - 1L, as.integer(C), as.double(c(c0$coefficients, .sx_ew("log", 0.5))),
             as.integer(max(max_iter, 100L)), as.double(tol), est = double(p + 1L), var = double((p + 1L)^2), info_d = double(3),
             info_i = integer(4), K = integer(1), tk = double(n), hk = double(n), shape = double(C), rate = double(C), rc = integer(1),
@@ -101,7 +101,7 @@
       i <- unlist(idx, use.names = FALSE)
       est[b, ] <- .fg_frailty_boot_fit(f, weights, g, cgc, czm, tzm, i, rep(seq_along(idx), lengths(idx)), cause, entry_weights, max_iter, tol)
     }
-    rb <- .C("SX_cov_complete", as.integer(B), as.integer(p), .rm(est), out = double(p * p), nok = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
+    rb <- .C(SX_cov_complete, as.integer(B), as.integer(p), .rm(est), out = double(p * p), nok = integer(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
     .sx_rc(rb$rc, "bootstrap variance")
     if (rb$nok < max(10L, B / 2)) stop("the bootstrap failed: only ", rb$nok, " of ", B, " samples could be fitted", call. = FALSE)
     if (rb$nok < B) warning(B - rb$nok, " of ", B, " bootstrap samples could not be fitted and were left out", call. = FALSE)

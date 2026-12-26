@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # Which models and which inputs the evaluators accept, and that a wrong input is named and not scored in silence (validation/evaluators).
 set.seed(11)
 n <- 240L

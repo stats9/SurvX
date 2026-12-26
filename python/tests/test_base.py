@@ -150,7 +150,7 @@ def test_import_loads_neither_pandas_nor_matplotlib():
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip() == "[]"
 
 
-@pytest.mark.parametrize("module", sorted(m.name for m in pkgutil.iter_modules(survx.__path__) if not m.name.startswith("_")))
+@pytest.mark.parametrize("module", sorted(m.name for m in pkgutil.iter_modules(survx.__path__) if not m.name.startswith(("_", "libsurvcore"))))   # the compiled library is no module
 def test_examples_of_the_docstrings(module):
     pytest.importorskip("matplotlib").use("Agg")
     pytest.importorskip("pandas")

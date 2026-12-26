@@ -5,7 +5,7 @@
 # martingale residuals and Schoenfeld means from the C++ core (Efron or Breslow form, as survival)
 .cox_resid_c <- function(time, status, X, w, ties, beta, entry, strata, offset = NULL) {
   n <- length(time); p <- ncol(X)
-  r <- do.call(.C, c(list("SX_cox_resid"), .cox_args(time, status, X, w, entry, strata, offset),
+  r <- do.call(.C, c(list(SX_cox_resid), .cox_args(time, status, X, w, entry, strata, offset),
                      list(as.integer(ties == "efron"), as.double(beta), mart = double(n), xbar = double(n * p), rc = integer(1),
                           NAOK = TRUE, PACKAGE = "SurvX")))
   .sx_rc(r$rc, "residuals")
@@ -29,7 +29,7 @@
   if (type == "schoenfeld") return(structure(sch, time = time[ev]))
   nd <- length(ev)
   p <- ncol(sch)
-  r <- .C("SX_scaled_schoenfeld", as.integer(nd), as.integer(p), .rm(sch), .rm(vcov), as.double(beta), out = double(nd * p),
+  r <- .C(SX_scaled_schoenfeld, as.integer(nd), as.integer(p), .rm(sch), .rm(vcov), as.double(beta), out = double(nd * p),
           rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "scaled Schoenfeld residuals")
   sc <- .matrix_rm(r$out, nd, p, dimnames(sch))
@@ -38,7 +38,7 @@
 
 .sx_dfbeta <- function(U, V, scaled = FALSE) {
   n <- nrow(U); p <- ncol(U)
-  r <- .C("SX_dfbeta", as.integer(n), as.integer(p), .rm(U), .rm(V), as.integer(scaled), out = double(n * p), rc = integer(1),
+  r <- .C(SX_dfbeta, as.integer(n), as.integer(p), .rm(U), .rm(V), as.integer(scaled), out = double(n * p), rc = integer(1),
           NAOK = TRUE, PACKAGE = "SurvX")
   .sx_rc(r$rc, "dfbeta")
   .matrix_rm(r$out, n, p, list(NULL, colnames(U)))
@@ -51,7 +51,7 @@
   kn <- m@knots; he <- !is.null(m@entry)
   D <- .par_design(m, NULL)                            # covariates and strata, offset, shape covariates of the fit
   nv <- if (is.null(D$V)) 0L else ncol(D$V)
-  r <- .C("SX_par_residuals2", m@dist_code, m@aft, 0L, as.integer(length(kn)), if (length(kn)) as.double(kn) else double(1),
+  r <- .C(SX_par_residuals2, m@dist_code, m@aft, 0L, as.integer(length(kn)), if (length(kn)) as.double(kn) else double(1),
           as.integer(ncol(D$X)), as.integer(nv), if (nv) as.integer(t(D$vuse)) else integer(1), as.double(m@coefficients),
           as.integer(m@n), .rm(D$X), as.integer(!is.null(D$offset)), if (is.null(D$offset)) double(1) else as.double(D$offset),
           if (nv) .rm(D$V) else double(1), as.double(m@time), as.integer(he), if (he) as.double(m@entry) else double(1),
@@ -255,7 +255,7 @@ S7::method(residuals, ParCSCFit) <- function(object, type = c("martingale", "dev
   n <- length(time); p <- ncol(X)
   term_of <- term_of %||% seq_len(p)
   tf <- factor(term_of, levels = unique(term_of)); nterm <- nlevels(tf)
-  r <- .C("SX_ph_test", as.integer(n), as.integer(p), as.double(time), as.integer(status), .rm(X), as.double(beta), .rm(vcov),
+  r <- .C(SX_ph_test, as.integer(n), as.integer(p), as.double(time), as.integer(status), .rm(X), as.double(beta), .rm(vcov),
           as.integer(!is.null(w)), if (is.null(w)) double(1) else as.double(w), as.integer(!is.null(offset)),
           if (is.null(offset)) double(1) else as.double(offset), as.integer(!is.null(entry)),
           if (is.null(entry)) double(1) else as.double(entry), as.integer(!is.null(strata)),
@@ -610,7 +610,7 @@ ph_test <- function(fit, transform = c("km", "rank", "identity", "log")) {
   cz <- cens_z; tz <- trunc_z
   pc <- if (is.null(cz)) 0L else ncol(cz); pt <- if (is.null(tz)) 0L else ncol(tz)
   cl <- if (is.null(cluster)) NULL else match(cluster, unique(cluster)) - 1L
-  r <- .C("SX_fg_psh_test", as.integer(n), as.integer(p), as.integer(!is.null(entry)),
+  r <- .C(SX_fg_psh_test, as.integer(n), as.integer(p), as.integer(!is.null(entry)),
           if (is.null(entry)) double(1) else as.double(entry), as.double(time), as.integer(status),
           as.integer(cause), .rm(X), as.integer(!is.null(weights)), if (is.null(weights)) double(1) else as.double(weights),
           as.integer(!is.null(offset)), if (is.null(offset)) double(1) else as.double(offset),
@@ -696,7 +696,7 @@ S7::method(print, PHTest) <- function(x, ...) {
 # stats::lm(y ~ splines::ns(x, df))); NULL when the fit is not possible
 .ns_smooth <- function(x, y, df, level, ng = 101L) {
   grid <- .sx_seq(min(x), max(x), ng)
-  r <- .C("SX_ns_smooth", length(x), as.double(x), as.double(y), as.integer(df), as.integer(ng), as.double(grid), as.double(.zq(level)),
+  r <- .C(SX_ns_smooth, length(x), as.double(x), as.double(y), as.integer(df), as.integer(ng), as.double(grid), as.double(.zq(level)),
           fit = double(ng), lower = double(ng), upper = double(ng), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   if (r$rc == -4L) return(NULL)
   .sx_rc(r$rc, "smoother")

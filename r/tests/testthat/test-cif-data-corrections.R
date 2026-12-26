@@ -1,3 +1,4 @@
+skip_on_cran()   # time on CRAN; the continuous integration runs every test file
 # cif_data() and predictions: corrections of the stage in which cif_data() was compared with other implementations.
 sample_cif <- function(n = 300, seed = 1) {
   set.seed(seed)

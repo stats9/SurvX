@@ -1,5 +1,11 @@
 # SurvX 1.0.1
 
+- **Numerical change** `roc_curve(smooth = "binormal")`: the negative predictive value at the upper end of the curve (sensitivity within about 1e-12 of 1) lost digits, and was 1 or `NaN` at the last points; it is
+  computed from the complementary probabilities. Elsewhere nothing changes.
+- **Numerical change** deviance residuals next to zero (martingale residual below about 1e-7 in size) had few right digits and could be `NaN` on Apple silicon; they are computed by a series. Other residuals agree to
+  about 1e-13.
+- The compiled routines are called by their registered symbols only (`R_forceSymbols`), as R-devel recommends.
+- The results are the same on processors with a fused multiply-add (Apple silicon) as on others: products and sums are rounded one after the other.
 - **Numerical change** `ph_test()` with covariates that are nearly the same (two columns that differ by less than about 1e-3 of their size): the global test and the tests of terms with several columns lost digits, down to a wrong
   value (difference 1e-6: 3.49 instead of 4.06 for a Fine-Gray model, 22% wrong for a Cox model). They are now computed in orthogonal covariates with the same span and are right to about 1e-9. Other data: nothing changes.
 - `parsurv()`: a fit whose data hold no information (for example interval-censored times whose intervals are all very wide) is marked as not reliable; before, the log-normal model could end as converged with

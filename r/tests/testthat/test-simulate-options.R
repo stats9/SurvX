@@ -192,7 +192,7 @@ test_that("the truths and restricted means hold for extreme shapes", {
   s <- sim_surv(n = 2, causes = list(baseline = "weibull", rate = 0.001, shape = 1000), tau = 100, times = 100, seed = 1, rng = "core")
   expect_equal(as.numeric(s@truth$rmst)[1], 0.001^(-1 / 1000) * gamma(1 + 1 / 1000), tolerance = 1e-8)
   # one covariate interval, a very steep and a very flat cause: values from an integral on the log-time scale
-  o <- .C("SX_sim_piece_truth", 1L, 2L, 0L, c(1L, 1L), c(0L, 0L), c(0L, 0L), c(0L, 0L), c(0L, 0L), 0, c(log(0.02), log(60), log(0.3), log(0.08)),
+  o <- .C(SurvX:::SX_sim_piece_truth, 1L, 2L, 0L, c(1L, 1L), c(0L, 0L), c(0L, 0L), c(0L, 0L), c(0L, 0L), 0, c(log(0.02), log(60), log(0.3), log(0.08)),
           0, 0, 6, dF = double(2), surv = double(1), rm = double(1), rc = integer(1), NAOK = TRUE, PACKAGE = "SurvX")
   expect_equal(sum(o$dF) + o$surv, 1, tolerance = 1e-9)
   expect_equal(o$dF[1], 0.7398282601, tolerance = 1e-9)
