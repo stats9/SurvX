@@ -7,6 +7,7 @@
 [![Windows](https://github.com/stats9/SurvX/actions/workflows/check-windows.yaml/badge.svg)](https://github.com/stats9/SurvX/actions/workflows/check-windows.yaml)
 [![CRAN check](https://github.com/stats9/SurvX/actions/workflows/check-cran.yaml/badge.svg)](https://github.com/stats9/SurvX/actions/workflows/check-cran.yaml)
 [![Python](https://github.com/stats9/SurvX/actions/workflows/python.yaml/badge.svg)](https://github.com/stats9/SurvX/actions/workflows/python.yaml)
+[![PyPI](https://img.shields.io/pypi/v/survx.svg)](https://pypi.org/project/survx/)
 [![License: GPL (>= 3)](https://img.shields.io/badge/license-GPL%20(%3E%3D%203)-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 <!-- badges: end -->
 
@@ -23,7 +24,7 @@ in Python these are methods (`fit.summary()`, `fit.predict()`, `fit.plot()`, ...
 | | R | Python |
 | --- | --- | --- |
 | Package | `SurvX` | `survx` |
-| Install | [from GitHub](#r) (CRAN: planned) | [from GitHub](#python) (PyPI: planned) |
+| Install | [from GitHub](#r) (CRAN: planned) | [from PyPI](#python): `pip install survx` |
 | Introduction | `vignette("overview", "SurvX")` | `survx.guide("overview")` |
 | Guides | [18 vignettes](#vignettes-and-notebooks) | [19 Jupyter notebooks](#vignettes-and-notebooks) |
 | Help | `?fg`; table from questions to functions: `?SurvX` | `help(survx.fg)`; table from questions to functions: `help(survx)` |
@@ -100,14 +101,16 @@ From a source archive: `R CMD INSTALL SurvX_<version>.tar.gz`.
 
 ### Python
 
-Python 3.12 or later. Until the first release on PyPI the package is built from this repository, which needs a C++17 compiler (Visual Studio Build Tools
-on Windows, `xcode-select --install` on macOS, `g++` on Linux); CMake and Ninja are fetched by pip.
+Python 3.12 or later. Wheels for Windows, macOS (Intel and Apple silicon) and Linux (x86_64 and ARM) are on [PyPI](https://pypi.org/project/survx/); no compiler is needed.
 
 ```sh
-pip install "git+https://github.com/stats9/SurvX.git#subdirectory=python"
+pip install survx
 
 # with data frames, figures and the scikit-learn interface
-pip install "survx[pandas,plot,sklearn] @ git+https://github.com/stats9/SurvX.git#subdirectory=python"
+pip install "survx[pandas,plot,sklearn]"
+
+# development version from GitHub (needs a C++17 compiler: Visual Studio Build Tools on Windows, xcode-select --install on macOS, g++ on Linux)
+pip install "git+https://github.com/stats9/SurvX.git#subdirectory=python"
 ```
 
 Only NumPy is required. Data may be a dict of columns, a pandas or a polars data frame; figures need matplotlib. Check the installation with

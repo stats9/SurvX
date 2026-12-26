@@ -1,5 +1,7 @@
 # survx
 
+[![PyPI](https://img.shields.io/pypi/v/survx.svg)](https://pypi.org/project/survx/)
+
 **Survival analysis, competing risks, prediction and trial design in Python.** survx is the Python front end of
 [SurvX](https://github.com/stats9/SurvX): the same C++ core as the R package and a complete port of it, with the same 105 functions, arguments, defaults,
 results and printed output. R is not needed.
@@ -13,14 +15,16 @@ results and printed output. R is not needed.
 
 ## Installation
 
-Python 3.12 or later. Until the first release on PyPI the package is built from the repository, which needs a C++17 compiler (Visual Studio Build Tools on Windows,
-`xcode-select --install` on macOS, `g++` on Linux); CMake and Ninja are fetched by pip.
+Python 3.12 or later. Wheels for Windows, macOS (Intel and Apple silicon) and Linux (x86_64 and ARM) are on [PyPI](https://pypi.org/project/survx/); no compiler is needed.
 
 ```sh
-pip install "git+https://github.com/stats9/SurvX.git#subdirectory=python"
+pip install survx
 
 # with data frames, figures and the scikit-learn interface
-pip install "survx[pandas,plot,sklearn] @ git+https://github.com/stats9/SurvX.git#subdirectory=python"
+pip install "survx[pandas,plot,sklearn]"
+
+# development version from GitHub (needs a C++17 compiler: Visual Studio Build Tools on Windows, xcode-select --install on macOS, g++ on Linux)
+pip install "git+https://github.com/stats9/SurvX.git#subdirectory=python"
 ```
 
 Only NumPy is required; figures need matplotlib, `to_frame()` needs pandas, `survx.sklearn` scikit-learn. `survx.show_versions()` prints what is installed.
