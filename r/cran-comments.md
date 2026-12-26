@@ -28,7 +28,7 @@ dependencies, with an S7 interface.
 `R CMD check` with the complete test suite, including the long-running files that are skipped on CRAN, gives no error,
 warning or note on macOS 26 (arm64), Windows and Ubuntu with R 4.6.2, and on Ubuntu with R-devel (2026-12-21 r91136).
 
-With the settings of CRAN the check takes about 8 to 9 minutes on Windows and 6 to 9 minutes on Ubuntu. The C++ core was also
+With the settings of CRAN the check takes about 6 minutes on Windows, 7 on Ubuntu with R 4.6.2 and 9 with R-devel. The C++ core was also
 run under the address and undefined-behaviour sanitizers and under valgrind, without a report.
 
 ## Notes for the reviewers

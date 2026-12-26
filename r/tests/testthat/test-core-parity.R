@@ -351,7 +351,7 @@ test_that("predictions, residuals and summaries built on the toolkit agree with 
   for (ty in c("martingale", "deviance", "coxsnell")) {
     m <- residuals(f0, "martingale")
     ref <- switch(ty, martingale = m, coxsnell = d$dead - m, deviance = sign(m) * sqrt(-2 * (m + ifelse(d$dead == 1L, log(pmax(d$dead - m, 1e-300)), 0))))
-    expect_equal(residuals(f0, ty), ref, tolerance = 1e-14)
+    expect_equal(residuals(f0, ty), ref, tolerance = if (ty == "deviance") 1e-11 else 1e-14)   # the formula of ref loses digits near zero, that of the core does not
   }
   sch <- residuals(f0, "schoenfeld"); sc <- residuals(f0, "scaledsch"); nd <- nrow(sch)
   expect_equal(unclass(sc)[, ], (sch %*% f0@vcov * nd + matrix(f0@coefficients, nd, 2, byrow = TRUE))[, ], tolerance = 1e-12)
