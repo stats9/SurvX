@@ -3,6 +3,7 @@
 # lists every NOTE in the log; a NOTE must be explained in cran-comments.md or removed.
 on:
   push:
+    branches: ['**']      # not for tags: a release tag names a commit that was checked on its branch
   pull_request:
   workflow_dispatch:
 

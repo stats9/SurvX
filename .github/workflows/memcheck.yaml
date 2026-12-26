@@ -4,6 +4,7 @@
 # The core sources are those vendored in python/core_vendor (identical to r/src/survcore).
 on:
   push:
+    branches: ['**']      # not for tags: a release tag names a commit that was checked on its branch
   pull_request:
   workflow_dispatch:
 

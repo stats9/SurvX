@@ -1,6 +1,7 @@
 # Python front end: build from source on three systems and run the test suite against the installed package.
 on:
   push:
+    branches: ['**']      # not for tags: a release tag names a commit that was checked on its branch
   pull_request:
   workflow_dispatch:
 

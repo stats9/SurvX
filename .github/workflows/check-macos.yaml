@@ -2,6 +2,7 @@
 # One workflow per system, so that the README shows one badge per system.
 on:
   push:
+    branches: ['**']      # not for tags: a release tag names a commit that was checked on its branch
   pull_request:
   workflow_dispatch:
 
