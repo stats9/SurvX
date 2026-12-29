@@ -11,6 +11,9 @@
 //   calibrated outcome regression  beta_COR = max{beta : mean(1 - F1{L_beta(X_i) | X_i}) >= c}      (sec. 3.4)
 // with c = 1 - alpha, V = Y ^ L_beta(X), Delta = 1{T ^ L_beta(X) <= C} (observed), xi = 1{T1 >= L_beta(X)}, G the censoring survival
 // function with the product-integral cumulative hazard (jumps 1 - G(u)/G(u-); sec. 3.5, essential for step estimates of G).
+// The curve that defines the bounds and the model of F1 in m and in the outcome regression may differ (F1 and H1 below): the bounds of a model
+// developed elsewhere are nested sets fixed in advance, and only H1, S and G are nuisance functions (Farina et al. 2026, sec. 3, for one event;
+// Ezzatabadipour & Delino, sec. 2: the curve of the bounds is an arbitrary working model).
 // Implementation choices (not in the sources): all functions are given on a common grid that contains 0, tau and every observed
 // time up to tau, so every integral is an exact sum over the grid; the truncation of m to [0, 1] is applied at every grid point
 // (the affine form of sec. 3.5 is used for the stretches of the grid without truncation, term by term elsewhere). Check: simulation with a known truth;
@@ -37,15 +40,16 @@ inline int floor_index(int g, const double* grid, double y) {
 }
 
 // means over the n calibration subjects at every beta of W (IPCW), U (AIPCW) and the coverage of the outcome regression
-// time, status: 0 censored, 1 cause of interest, 2 other cause; F1, S, G: n x g; out_w, out_u, out_c: nb
-inline void calibrate(int n, int g, const double* grid, const double* time, const int* status, const double* F1, const double* S,
+// time, status: 0 censored, 1 cause of interest, 2 other cause; F1 (bounds), H1 (outcome model), S, G: n x g; out_w, out_u, out_c: nb
+inline void calibrate(int n, int g, const double* grid, const double* time, const int* status, const double* F1, const double* H1, const double* S,
                       const double* G, int nb, const double* beta, double alpha, int nthreads, double* out_w, double* out_u,
                       double* out_c) {
   const double c = 1.0 - alpha;
   std::vector<double> sw(static_cast<std::size_t>(n) * nb, 0.0), su(static_cast<std::size_t>(n) * nb, 0.0),
       sc(static_cast<std::size_t>(n) * nb, 0.0);
   parallel_for(n, nthreads, [&](int i) {
-    const double* Fi = F1 + static_cast<std::size_t>(i) * g;
+    const double* Li = F1 + static_cast<std::size_t>(i) * g;   // the curve of the bounds
+    const double* Fi = H1 + static_cast<std::size_t>(i) * g;   // the incidence of the outcome model
     const double* Si = S + static_cast<std::size_t>(i) * g;
     const double* Gi = G + static_cast<std::size_t>(i) * g;
     const int iy = std::min(floor_index(g, grid, time[i]), g - 1);
@@ -69,7 +73,7 @@ inline void calibrate(int n, int g, const double* grid, const double* time, cons
     int il = 0, before = -1;
     double W = 0.0, U = 0.0;
     for (int b = 0; b < nb; ++b) {
-      while (il < g - 1 && !(Fi[il] >= beta[b])) ++il;   // the first index with F1 >= beta; the levels increase
+      while (il < g - 1 && !(Li[il] >= beta[b])) ++il;   // the first index with F1 >= beta; the levels increase
       if (il != before) {
         before = il;
         const bool past = iy >= il;                 // Y >= L: followed up to the bound

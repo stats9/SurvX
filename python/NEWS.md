@@ -4,6 +4,11 @@ Project rules: a change of numerical results needs an explicit "numerical change
 The Python package is a complete port of the R package (ADR-009); entries below record what
 changed in the shared core and in the Python formula layer, and what the port must still follow from R.
 
+# survx 1.2.0
+
+* `predictive_bound(incidence=)`: a second model of the cumulative incidence, fitted in the population of the calibration data, for bounds of a model that was developed in another population. The model given as `fit` then only
+  defines the bounds, and the augmented method keeps its level when either the censoring model or this local outcome model is correct. Without the argument nothing changes.
+
 # survx 1.1.0
 
 * `cifreg_binom(exposure=)`: joint model of the cumulative incidences of all causes (Tanaka and Scheike 2026) with one effect of an exposure on every cause: risk ratio, odds ratio or subdistribution hazard ratio

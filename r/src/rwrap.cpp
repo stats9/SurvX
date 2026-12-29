@@ -1188,8 +1188,8 @@ void SX_rf_tree_distance(int* ntree, int* tree_start, int* var, int* left, int* 
 void SX_rf_representative(int* ntree, double* dist, double* mean_out, int* best, int* rc) {
   *rc = sc_rf_representative(*ntree, dist, mean_out, best);
 }
-void SX_lpb_calibrate(int* n, int* g, double* grid, double* time, int* status, double* F1, double* S, double* G, int* nb, double* beta, double* alpha, int* nthreads, double* out_w, double* out_u, double* out_c, int* best, int* rc) {
-  *rc = sc_lpb_calibrate(*n, *g, grid, time, status, F1, S, G, *nb, beta, *alpha, *nthreads, out_w, out_u, out_c, best);
+void SX_lpb_calibrate(int* n, int* g, double* grid, double* time, int* status, double* F1, int* has_H1, double* H1, double* S, double* G, int* nb, double* beta, double* alpha, int* nthreads, double* out_w, double* out_u, double* out_c, int* best, int* rc) {
+  *rc = sc_lpb_calibrate(*n, *g, grid, time, status, F1, *has_H1 ? H1 : nullptr, S, G, *nb, beta, *alpha, *nthreads, out_w, out_u, out_c, best);
 }
 void SX_lpb_bounds(int* n, int* g, double* grid, double* F1, int* nb, double* beta, double* out, int* rc) {
   *rc = sc_lpb_bounds(*n, *g, grid, F1, *nb, beta, out);

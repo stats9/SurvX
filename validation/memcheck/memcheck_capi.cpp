@@ -2979,10 +2979,17 @@ int main(int argc, char** argv) {
       tl[i] = 0.5 + (i * 3) % 6; sl[i] = i % 3;
       for (int k = 0; k < g; ++k) { F[i * g + k] = 0.08 * k; S[i * g + k] = 1.0 - 0.12 * k; G[i * g + k] = std::exp(-0.1 * k); }
     }
-    auto lp = [&](double al, const double* gr, const int* ss, const double* GG) {
-      return sc_lpb_calibrate(nl, g, gr, tl.data(), ss, F.data(), S.data(), GG, nb, be.data(), al, 2, w.data(), u.data(), c.data(), best.data());
+    auto lp = [&](double al, const double* gr, const int* ss, const double* GG, const double* H = nullptr) {
+      return sc_lpb_calibrate(nl, g, gr, tl.data(), ss, F.data(), H, S.data(), GG, nb, be.data(), al, 2, w.data(), u.data(), c.data(), best.data());
     };
     tally(lp(0.1, grid.data(), sl.data(), G.data()));
+    std::vector<double> H = F;
+    for (double& v : H) v *= 0.7;
+    tally(lp(0.1, grid.data(), sl.data(), G.data(), H.data()));
+    H[5] = 1.2;
+    bad(lp(0.1, grid.data(), sl.data(), G.data(), H.data()));
+    H[5] = std::nan("");
+    bad(lp(0.1, grid.data(), sl.data(), G.data(), H.data()));
     tally(sc_lpb_bounds(nl, g, grid.data(), F.data(), nb, be.data(), L.data()));
     bad(lp(0.0, grid.data(), sl.data(), G.data()));
     bad(lp(1.0, grid.data(), sl.data(), G.data()));

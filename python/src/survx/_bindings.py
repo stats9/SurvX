@@ -336,7 +336,7 @@ SIGNATURES = {
     "sc_rf_proximity": ("int", [("int", "n"), ("int", "ntree"), ("const int*", "leaf"), ("const int*", "inbag"), ("int", "oob"), ("int", "nthreads"), ("double*", "prox")]),
     "sc_rf_linkage_order": ("int", [("int", "n"), ("const double*", "D"), ("int*", "out")]),
     "sc_rf_distance": ("int", [("int", "ntree"), ("const int*", "tree_start"), ("const int*", "var"), ("const int*", "left"), ("const int*", "right"), ("const int*", "coef_start"), ("const int*", "coef_n"), ("const int*", "level_start"), ("const int*", "coef_var"), ("const double*", "cut"), ("const double*", "miss"), ("const double*", "gain"), ("const double*", "coef_val"), ("const int*", "level_bits"), ("int", "n"), ("const int*", "leaf"), ("int", "nthreads"), ("double*", "out")]),
-    "sc_lpb_calibrate": ("int", [("int", "n"), ("int", "g"), ("const double*", "grid"), ("const double*", "time"), ("const int*", "status"), ("const double*", "F1"), ("const double*", "S"), ("const double*", "G"), ("int", "nb"), ("const double*", "beta"), ("double", "alpha"), ("int", "nthreads"), ("double*", "out_w"), ("double*", "out_u"), ("double*", "out_c"), ("int*", "best")]),
+    "sc_lpb_calibrate": ("int", [("int", "n"), ("int", "g"), ("const double*", "grid"), ("const double*", "time"), ("const int*", "status"), ("const double*", "F1"), ("const double*", "H1"), ("const double*", "S"), ("const double*", "G"), ("int", "nb"), ("const double*", "beta"), ("double", "alpha"), ("int", "nthreads"), ("double*", "out_w"), ("double*", "out_u"), ("double*", "out_c"), ("int*", "best")]),
     "sc_lpb_bounds": ("int", [("int", "n"), ("int", "g"), ("const double*", "grid"), ("const double*", "F1"), ("int", "nb"), ("const double*", "beta"), ("double*", "out")]),
     "sc_dstat": ("int", [("int", "n"), ("const double*", "time"), ("const int*", "status"), ("const double*", "pi"), ("int", "ties"), ("double", "level"), ("double*", "out")]),
     "sc_roc_at": ("int", [("int", "m"), ("const double*", "thr"), ("const double*", "sens"), ("const double*", "spec"), ("const double*", "ppv"), ("const double*", "npv"), ("int", "nq"), ("const double*", "q"), ("double*", "out")]),
@@ -693,7 +693,7 @@ def bind(lib):
     f = lib.sc_rf_proximity; f.restype = c_int; f.argtypes = [c_int, c_int, CI, CI, c_int, c_int, D]
     f = lib.sc_rf_linkage_order; f.restype = c_int; f.argtypes = [c_int, CD, I]
     f = lib.sc_rf_distance; f.restype = c_int; f.argtypes = [c_int, CI, CI, CI, CI, CI, CI, CI, CI, CD, CD, CD, CD, CI, c_int, CI, c_int, D]
-    f = lib.sc_lpb_calibrate; f.restype = c_int; f.argtypes = [c_int, c_int, CD, CD, CI, CD, CD, CD, c_int, CD, c_double, c_int, D, D, D, I]
+    f = lib.sc_lpb_calibrate; f.restype = c_int; f.argtypes = [c_int, c_int, CD, CD, CI, CD, CD, CD, CD, c_int, CD, c_double, c_int, D, D, D, I]
     f = lib.sc_lpb_bounds; f.restype = c_int; f.argtypes = [c_int, c_int, CD, CD, c_int, CD, D]
     f = lib.sc_dstat; f.restype = c_int; f.argtypes = [c_int, CD, CI, CD, c_int, c_double, D]
     f = lib.sc_roc_at; f.restype = c_int; f.argtypes = [c_int, CD, CD, CD, CD, CD, c_int, CD, D]

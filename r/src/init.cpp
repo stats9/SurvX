@@ -38,7 +38,7 @@ static const R_CMethodDef c_methods[] = {
   {"SX_rf_tree_table", (DL_FUNC) &SX_rf_tree_table, 30, NULL},
   {"SX_rf_tree_distance", (DL_FUNC) &SX_rf_tree_distance, 29, NULL},
   {"SX_rf_representative", (DL_FUNC) &SX_rf_representative, 5, NULL},
-  {"SX_lpb_calibrate", (DL_FUNC) &SX_lpb_calibrate, 17, NULL},
+  {"SX_lpb_calibrate", (DL_FUNC) &SX_lpb_calibrate, 19, NULL},
   {"SX_lpb_bounds", (DL_FUNC) &SX_lpb_bounds, 8, NULL},
 // ---- end of random forests ----
   {"SX_km", (DL_FUNC) &SX_km, 10, NULL},

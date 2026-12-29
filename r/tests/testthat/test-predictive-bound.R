@@ -142,3 +142,41 @@ test_that("a mean at 0 is not decided by rounding: without censoring the IPCW le
     out = double(nrow(ca)), rc = integer(1), PACKAGE = "SurvX")$out; sum(ca$cs == 1L & ca$time < L) }, 1)
   expect_equal(pb@beta_hat, max(pb@beta[bad <= 100]))
 })
+
+test_that("a model from another population is calibrated with a local outcome model", {
+  tr <- .pb_gen(800, 91); ca <- .pb_gen(800, 92); other <- .pb_gen(800, 93); other$time <- 3 * other$time
+  old <- csc(Event(time, status) ~ x, data = other); loc <- csc(Event(time, status) ~ x, data = tr)
+  pb <- predictive_bound(old, ca, horizon = 6, incidence = loc)
+  expect_match(paste(capture.output(print(pb)), collapse = " "), "Outcome model: ")
+  expect_null(predictive_bound(loc, ca, horizon = 6)@incidence_source)
+  # the same model twice is the call without incidence
+  a <- predictive_bound(loc, ca, horizon = 6); b <- predictive_bound(loc, ca, horizon = 6, incidence = loc)
+  expect_identical(a@mean_aipcw, b@mean_aipcw); expect_identical(a@coverage_cor, b@coverage_cor); expect_identical(a@bound, b@bound)
+  # the weights do not use the outcome model; the bounds come from the curve of the old model
+  expect_equal(pb@mean_ipcw, predictive_bound(old, ca, horizon = 6, censoring = cox(Event(time, status == 0) ~ 1 + x, data = tr))@mean_ipcw, tolerance = 0.02)
+  F1 <- predict(old, ca, pb@grid, cause = 1); k <- max.col(cbind(F1 >= pb@beta_hat, TRUE), "first")
+  expect_equal(pb@bound, pb@grid[pmin(k, length(pb@grid))])
+  te <- .pb_gen(15000, 94); cv <- .pb_cover(predict(pb, te), te)
+  expect_gt(cv, 0.88); expect_lt(cv, 0.93)
+  expect_lt(.pb_cover(predict(old, te, 6, cause = 1) * 0 + pb@grid[pmin(max.col(cbind(predict(old, te, pb@grid, cause = 1) >= 0.1, TRUE), "first"), length(pb@grid))], te), 0.8)
+  expect_error(predictive_bound(old, ca, horizon = 6, incidence = lm(time ~ x, ca)), "incidence must be a model")
+  expect_error(predictive_bound(old, ca, horizon = 6, incidence = cox(Event(time, status == 1) ~ x, data = tr)), "predictive_bound")
+  expect_error(predictive_bound(old, ca, horizon = 6, incidence = fg(Event(time, status) ~ x, data = tr, cause = 2)), "holds no cumulative incidence of cause 1")
+  expect_error(predictive_bound(old, ca, horizon = 6, incidence = fg(Event(time, status) ~ x, data = tr)), "survival = ")
+  expect_error(predictive_bound(Event(time, status) ~ x, tr, split = 0.5, seed = 1, horizon = 6, incidence = loc), "with a formula")
+  expect_warning(predictive_bound(old, tr, horizon = 6, incidence = loc), "given as incidence was fitted to")
+})
+
+test_that("with a wrong censoring model the local outcome model protects the level (double robustness)", {
+  mk <- function(n, seed) {      # the censoring depends on x; the default Kaplan-Meier estimate ignores this
+    set.seed(seed); x <- runif(n, -1, 1); h1 <- 0.3 * exp(1.5 * x); h2 <- 0.2
+    tt <- rexp(n, h1 + h2); cs <- ifelse(runif(n) < h1 / (h1 + h2), 1L, 2L); cc <- rexp(n, 0.4 * exp(2 * x))
+    data.frame(x = x, time = pmin(tt, cc), status = ifelse(tt <= cc, cs, 0L), t_true = tt, cs = cs)
+  }
+  tr <- mk(1200, 109); ca <- mk(1200, 110); so <- mk(1200, 111); so$time <- 3 * so$time; so$x <- -so$x; te <- mk(20000, 1)
+  old <- csc(Event(time, status) ~ x, data = so); loc <- csc(Event(time, status) ~ x, data = tr)
+  one <- function(...) .pb_cover(predict(predictive_bound(old, ca, horizon = 3, alpha = 0.2, ...), te), te)
+  expect_lt(abs(one(incidence = loc) - 0.8), 0.03)
+  expect_lt(one(incidence = loc, method = "ipcw"), 0.76)
+  expect_lt(one(), 0.72)
+})

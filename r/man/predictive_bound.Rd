@@ -17,7 +17,8 @@ predictive_bound(
   split = NULL,
   model = c("csc", "fg"),
   seed = NULL,
-  rng = c("R", "core")
+  rng = c("R", "core"),
+  incidence = NULL
 )
 }
 \arguments{
@@ -41,10 +42,10 @@ that the model gives no earlier bound with that level. It has no default: it is 
 \item{method}{\code{"aipcw"} (default; augmented inverse probability of censoring weights), \code{"ipcw"} or \code{"cor"}
 (calibrated outcome regression).}
 
-\item{survival}{all-cause survival model (\code{\link{cox}} of the time to any event) when \code{fit} holds only the cause of
+\item{survival}{all-cause survival model (\code{\link{cox}} of the time to any event) when \code{fit} (or \code{incidence}, if given) holds only the cause of
 interest and the data have other causes; not needed for \code{csc}, \code{directcif} and competing-risks forests.}
 
-\item{censoring}{\code{"km"} (default; Kaplan-Meier of the censoring times of the training data of \code{fit}) or a
+\item{censoring}{\code{"km"} (default; Kaplan-Meier of the censoring times of the training data of \code{fit}, or of \code{incidence} if given) or a
 \code{\link{cox}} model of the censoring time (status 0 as the event) fitted to the training data.}
 
 \item{beta}{increasing levels in \eqn{[0, 1]}{[0, 1]} searched, starting at 0.}
@@ -58,6 +59,10 @@ number of 20 folds, so that it is met to the nearest 5\% (0.7 takes 14 of 20). T
 
 \item{seed, rng}{seed of the split and generator, as in the other functions with random numbers: \code{rng = "R"} (default) uses
 R's generator after \code{set.seed(seed)}, \code{"core"} the generator of the core (needs a whole-number seed).}
+
+\item{incidence}{\code{NULL} (default: \code{fit}) or a second model of the cumulative incidence, of the classes allowed for \code{fit}, fitted to other subjects of
+the population of the calibration data. It is needed when \code{fit} was developed in another population: \code{fit} then only defines the
+bounds, and \code{incidence} is the outcome model of \code{"aipcw"} and \code{"cor"}. Not used by \code{"ipcw"}; refused with a formula.}
 }
 \value{
 an object of class \code{SurvXPredictiveBound}: \code{predict(object, newdata)} gives the bounds, \code{summary()} the
@@ -92,6 +97,13 @@ calibration data; the function warns when both have the same times and event typ
 The all-cause survival function \eqn{S} is needed for the augmentation: it is one minus the sum of the incidences when the
 model holds all causes, one minus the incidence when the data have one event type, and otherwise \code{survival}.
 Incidences that add up to more than 1 by at most 0.001 are tolerated; more is refused.
+
+\strong{A model from another population.} The curve that defines the bounds may be wrong; the calibration does not rely on it. The augmented method
+is valid when either the censoring model or the outcome model is correct for the calibration data (double robustness). Without \code{incidence} the
+model \code{fit} is also the outcome model, so that for a model from another population only the censoring model protects the level. Give a model fitted to a
+training part of the new population as \code{incidence} (a \code{\link{csc}} fit holds all causes, so no \code{survival} is needed) and a censoring model of the same part.
+The calibration corrects the level, not the order of the subjects: when \code{fit} does not separate the subjects of the new population
+(\code{\link{assess}}: AUC or C-index near 0.5), the bounds are not longer than one bound common to all subjects.
 }
 \section{Assumptions and how to check them}{
 
@@ -123,6 +135,8 @@ does not matter; curves that disagree show that the censoring or survival model 
   \item{"... add up to more than 1"}{the model gives impossible incidences for some subjects; give \code{survival =}.}
   \item{"data holds the subjects that the model was fitted to"}{a warning: the bounds have no guarantee; calibrate on other subjects.}
   \item{"the model has delayed entry, case weights, ..."}{the theory is for independent subjects followed from time 0.}
+  \item{"the model given as incidence ..."}{the second model does not hold the cause of interest, gives missing predictions for \code{data}, or (a warning) was fitted to the
+    calibration data.}
   \item{"the censoring survival function reaches 0 before the horizon"}{no subject is followed to the horizon; lower it.}
 }
 }
@@ -144,6 +158,9 @@ subjects, 300 or 1000 calibration subjects, a correct and a misspecified \code{c
 the 90\% bounds 0.898 to 0.907 (lowest single replication 0.876), of the 80\% bounds 0.792 to 0.810 (lowest 0.767). The
 guarantee is conditional on the training data and holds up to the sampling error of the calibration set, so single
 replications can fall a little below the level. A longer study is left to the final validation.
+
+A model from another population with a censoring model that ignores a covariate (12 replications, 1200 training and 1200 calibration subjects, 80\% bounds): mean
+coverage 0.81 with a local outcome model as \code{incidence}, 0.68 without it, 0.73 for \code{"ipcw"}.
 }
 
 \section{Editing the figure and drawing it yourself}{
@@ -176,6 +193,11 @@ pb
 ## the same from one data set: the function splits it
 predictive_bound(Event(time, status) ~ x, rbind(train, calib), split = 0.5, seed = 1, horizon = 6)
 predict(pb, data.frame(x = c(-1, 0, 1)))
+## a model from another population: local models of the outcome and of the censoring
+other <- gen(800); other$time <- 2 * other$time
+old <- csc(Event(time, status) ~ x, data = other)
+cens <- cox(Event(time, status == 0) ~ x, data = train)
+predictive_bound(old, calib, alpha = 0.1, horizon = 6, incidence = fit, censoring = cens)
 plot(pb)
 }
 \references{

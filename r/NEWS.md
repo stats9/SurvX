@@ -1,6 +1,14 @@
+# SurvX 1.2.1
+
+- An example data set is no longer part of the package; the examples that used it are based on simulated data. No function and no result changed.
+
+# SurvX 1.2.0
+
+- `predictive_bound(incidence = )`: a second model of the cumulative incidence, fitted in the population of the calibration data, for bounds of a model that was developed in another population. The model given as `fit` then only
+  defines the bounds, and the augmented method keeps its level when either the censoring model or this local outcome model is correct. Without the argument nothing changes.
+
 # SurvX 1.1.0
 
-- An example data set was withdrawn on 2026-12-29; the examples that used it are based on simulated data. No function and no result differs from the release.
 - `cifreg_binom(exposure = )`: joint model of the cumulative incidences of all causes (Tanaka and Scheike 2026) with one effect of an exposure on every cause: risk ratio, odds ratio or subdistribution hazard ratio
   (`effect`), also different for the causes. Any number of causes and of exposure levels, effect modifiers (`modifiers`), one or several times with effects common to the times (`constant = TRUE`) or separate with Wald tests of their
   equality; case weights, clusters and all censoring models. The fitted risks of the causes add up to less than 1. `cifmodeling::polyreg()`, 978 subjects: 4.4 s, here 0.01 s.

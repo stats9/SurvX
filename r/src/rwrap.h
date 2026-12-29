@@ -330,7 +330,7 @@ void SX_rf_holdout(int* n, int* d_without, double* without, int* d_with, double*
 void SX_rf_tree_table(int* ntree, int* tree_start, int* var, int* left, int* right, int* coef_start, int* coef_n, int* level_start, int* has_coef_var, int* coef_var, double* cut, double* miss, double* gain, int* has_coef_val, double* coef_val, int* has_level_bits, int* level_bits, int* b, int* n, int* leaf, double* w, int* has_status, int* status, int* cause, int* out_parent, int* out_depth, double* out_rows, double* out_ev_all, double* out_ev_cause, int* rc);
 void SX_rf_tree_distance(int* ntree, int* tree_start, int* var, int* left, int* right, int* coef_start, int* coef_n, int* level_start, int* has_coef_var, int* coef_var, double* cut, double* miss, double* gain, int* has_coef_val, double* coef_val, int* has_level_bits, int* level_bits, int* type, int* p, int* n, int* has_leaf, int* leaf, int* m, int* d, int* has_pred, double* pred, int* nthreads, double* out, int* rc);
 void SX_rf_representative(int* ntree, double* dist, double* mean_out, int* best, int* rc);
-void SX_lpb_calibrate(int* n, int* g, double* grid, double* time, int* status, double* F1, double* S, double* G, int* nb, double* beta, double* alpha, int* nthreads, double* out_w, double* out_u, double* out_c, int* best, int* rc);
+void SX_lpb_calibrate(int* n, int* g, double* grid, double* time, int* status, double* F1, int* has_H1, double* H1, double* S, double* G, int* nb, double* beta, double* alpha, int* nthreads, double* out_w, double* out_u, double* out_c, int* best, int* rc);
 void SX_lpb_bounds(int* n, int* g, double* grid, double* F1, int* nb, double* beta, double* out, int* rc);
 // ---- end of random forests ----
 #ifdef __cplusplus

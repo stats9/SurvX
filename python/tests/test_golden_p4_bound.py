@@ -31,7 +31,7 @@ def of(*fn):
 def make(args):
     a = {k: None if v is None else value(v) for k, v in args.items()}
     train, a["data"] = DATA[a.pop("train", "T")], DATA[a.get("data", "C")]
-    for k in ("fit", "survival", "censoring"):
+    for k in ("fit", "survival", "censoring", "incidence"):
         if isinstance(a.get(k), str) and a[k].startswith("m:"):
             a[k] = MODELS[a[k][2:]](train)
     if "seed" in a:
@@ -84,13 +84,17 @@ def test_coverage_on_new_subjects(method):
     assert 0.88 < np.mean(truth >= f.predict(new)) < 0.93
 
 
-def test_calibration_equals_an_independent_computation():
-    """The estimating functions of Farina et al. (2026), secs. 3.2-3.4, written with numpy from the predicted curves."""
+@pytest.mark.parametrize("local", [False, True])
+def test_calibration_equals_an_independent_computation(local):
+    """The estimating functions of Farina et al. (2026), secs. 3.2-3.4, written with numpy from the predicted curves; local: the outcome model is not the model of the bounds."""
     calib = sample(150, 5)[0]
     train = sample(300, 4)[0]
     fit = survx.csc("Event(time, status) ~ x", train)
-    f = survx.predictive_bound(fit, calib, horizon=5, beta=np.linspace(0, 1, 21))
+    source = sample(300, 6)[0]
+    old = survx.csc("Event(time, status) ~ x", {**source, "time": 2 * source["time"], "x": -source["x"]}) if local else fit
+    f = survx.predictive_bound(old, calib, horizon=5, beta=np.linspace(0, 1, 21), incidence=fit if local else None)
     u, t, s = f.grid, calib["time"], calib["status"]
+    Q = old.predict(calib, u, cause=1).values
     F1, F2 = (fit.predict(calib, u, cause=k).values for k in (1, 2))
     S = np.maximum(1 - F1 - F2, 1e-8)
     k, = survx.km("Event(time, c) ~ 1", {"time": train["time"], "c": (train["status"] == 0).astype(int)}).curves.values()
@@ -98,7 +102,7 @@ def test_calibration_equals_an_independent_computation():
     for j, beta in enumerate(f.beta):
         W, U, C = [], [], []
         for i in range(len(t)):
-            hit = np.flatnonzero(F1[i] >= beta)
+            hit = np.flatnonzero(Q[i] >= beta)
             il = hit[0] if len(hit) else len(u) - 1
             iy = np.searchsorted(u, t[i], side="right") - 1
             iv = min(il, iy)

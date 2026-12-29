@@ -375,18 +375,19 @@ int sc_roc_at(int m, const double* thr, const double* sens, const double* spec, 
   return 0;
 } catch (...) { return -9; }
 
-int sc_lpb_calibrate(int n, int g, const double* grid, const double* time, const int* status, const double* F1, const double* S, const double* G,
-                     int nb, const double* beta, double alpha, int nthreads, double* out_w, double* out_u, double* out_c, int* best) try {
+int sc_lpb_calibrate(int n, int g, const double* grid, const double* time, const int* status, const double* F1, const double* H1, const double* S,
+                     const double* G, int nb, const double* beta, double alpha, int nthreads, double* out_w, double* out_u, double* out_c, int* best) try {
   if (n < 1 || g < 2 || nb < 1 || !grid || !time || !status || !F1 || !S || !G || !beta || !out_w || !out_u || !out_c || !best) return -1;
+  if (!H1) H1 = F1;
   if (!(alpha > 0.0) || !(alpha < 1.0) || grid[0] != 0.0) return -2;
   for (int k = 1; k < g; ++k) if (!(grid[k] > grid[k - 1])) return -2;
   for (int b = 0; b < nb; ++b) if (!(beta[b] >= 0.0) || !(beta[b] <= 1.0) || (b > 0 && !(beta[b] > beta[b - 1]))) return -2;
   for (int i = 0; i < n; ++i) if (!std::isfinite(time[i]) || time[i] < 0.0 || status[i] < 0 || status[i] > 2) return -2;
   for (std::size_t a = 0; a < static_cast<std::size_t>(n) * g; ++a) {
-    if (!std::isfinite(F1[a]) || !std::isfinite(S[a]) || !std::isfinite(G[a])) return -2;
-    if (!(S[a] > 0.0) || !(S[a] <= 1.0) || !(G[a] > 0.0) || !(G[a] <= 1.0) || F1[a] < 0.0 || F1[a] > 1.0) return -3;
+    if (!std::isfinite(F1[a]) || !std::isfinite(H1[a]) || !std::isfinite(S[a]) || !std::isfinite(G[a])) return -2;
+    if (!(S[a] > 0.0) || !(S[a] <= 1.0) || !(G[a] > 0.0) || !(G[a] <= 1.0) || F1[a] < 0.0 || F1[a] > 1.0 || H1[a] < 0.0 || H1[a] > 1.0) return -3;
   }
-  lpb::calibrate(n, g, grid, time, status, F1, S, G, nb, beta, alpha, nthreads, out_w, out_u, out_c);
+  lpb::calibrate(n, g, grid, time, status, F1, H1, S, G, nb, beta, alpha, nthreads, out_w, out_u, out_c);
   best[0] = lpb::largest_index(nb, out_w, 0.0);
   best[1] = lpb::largest_index(nb, out_u, 0.0);
   best[2] = lpb::largest_index(nb, out_c, 1.0 - alpha);

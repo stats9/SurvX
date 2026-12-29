@@ -1850,13 +1850,14 @@ int sc_rf_linkage_order(int n, const double* D, int* out);
 /* n x n forest distance of sidification clustering */
 int sc_rf_distance(int ntree, const int* tree_start, const int* var, const int* left, const int* right, const int* coef_start, const int* coef_n, const int* level_start, const int* coef_var, const double* cut, const double* miss, const double* gain, const double* coef_val, const int* level_bits, int n, const int* leaf, int nthreads, double* out);
 /* Lower predictive bounds (lpb.hpp; Farina et al. 2026; Ezzatabadipour & Delino, submitted; R9 step S6). grid g values with grid[0] = 0, increasing,
- * ending at tau and containing every observed time up to tau; F1, S, G n x g row-major (cumulative incidence of the cause of interest, all-cause
- * survival, censoring survival, each at grid points; F1 non-decreasing, G and S in (0, 1]). time, status (0 censored, 1 cause of interest, 2
+ * ending at tau and containing every observed time up to tau; F1, S, G n x g row-major (cumulative incidence of the cause of interest that defines
+ * the bounds, all-cause survival, censoring survival, each at grid points; F1 non-decreasing, G and S in (0, 1]). H1 (n x g, or null: F1): the
+ * cumulative incidence of the outcome model in the augmentation and in the outcome regression, for bounds of a model developed elsewhere. time, status (0 censored, 1 cause of interest, 2
  * other cause) of the calibration subjects. beta: nb increasing levels in [0, 1]; alpha in (0, 1). out_w, out_u, out_c (nb): mean of the IPCW
  * and the augmented estimating function and the coverage of the outcome regression; best[3]: index of the largest beta with mean W >= 0,
  * mean U >= 0 and out_c >= 1 - alpha (-1 when none). */
-int sc_lpb_calibrate(int n, int g, const double* grid, const double* time, const int* status, const double* F1, const double* S, const double* G,
-                     int nb, const double* beta, double alpha, int nthreads, double* out_w, double* out_u, double* out_c, int* best);
+int sc_lpb_calibrate(int n, int g, const double* grid, const double* time, const int* status, const double* F1, const double* H1, const double* S,
+                     const double* G, int nb, const double* beta, double alpha, int nthreads, double* out_w, double* out_u, double* out_c, int* best);
 /* nested bounds L_beta(x) = inf{t : F1(t | x) >= beta} (tau when empty): out n x nb */
 int sc_lpb_bounds(int n, int g, const double* grid, const double* F1, int nb, const double* beta, double* out);
 /* Royston-Sauerbrei D and R2_D of the prognostic index pi (dstat.hpp; Collett 2015, sec. 3.12.1): out = D, se, lower, upper, R2_D, R2 lower,
