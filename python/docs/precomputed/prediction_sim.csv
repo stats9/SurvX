@@ -1,0 +1,13 @@
+"setting","measure","mean"
+"n = 1000, no noise variables","apparent",0.18839090893325
+"n = 1000, no noise variables","cross-validated",0.189174018365522
+"n = 1000, no noise variables","new subjects",0.18889184343692
+"n = 200, no noise variables","apparent",0.187634736613619
+"n = 200, no noise variables","cross-validated",0.191751301880805
+"n = 200, no noise variables","new subjects",0.190374438504288
+"n = 200, 10 noise variables","apparent",0.181604584285314
+"n = 200, 10 noise variables","cross-validated",0.20058195779635
+"n = 200, 10 noise variables","new subjects",0.197369920228455
+"n = 200, 20 noise variables","apparent",0.175727702048135
+"n = 200, 20 noise variables","cross-validated",0.212164990484437
+"n = 200, 20 noise variables","new subjects",0.20554033872102

@@ -1,0 +1,29 @@
+{
+  "name": "rmtl_test",
+  "title": "Test of equal restricted mean time lost in two groups",
+  "aliases": "rmtl_test",
+  "description": "Wald test that the restricted mean time lost to a cause up to tau (the area under\nthe Aalen-Johansen cumulative incidence, see 'rmtl') is the same in two independent\ngroups: z = (\\hatmu_1 - \\hatmu_0) / sqrt{se_1^2 + se_0^2}. Delayed entry is allowed\n('Event(time, status, entry = e)').\n\n*Use it when* two groups (for example two arms of a trial) are to be compared by the\ntime lost to a cause over a fixed horizon, an effect measure that needs no\nproportional hazards and is reported in time units.\n\n*Use something else when* the cumulative incidence curves as a whole are to be\ncompared ('gray_test', 'area_test', 'pepe_mori_test'), the risk at one time\n('fixed_time_test'), more than two groups ('rmtl' gives every group against the\nreference), or covariates must be adjusted for ('pseudo_glm' with 'type = \"rmtl\"').",
+  "usage": "rmtl_test(\n  formula,\n  data,\n  tau,\n  cause = 1L,\n  level = 0.95,\n  variance = c(\"greenwood\", \"aalen\", \"ij\"),\n  B = 10000L,\n  seed = NULL,\n  rng = c(\"R\", \"core\")\n)",
+  "arguments": {
+    "formula": "'Event(time, status) ~ group' with exactly two groups; 'status' is 0 for censored\nand 1, 2, ... for the causes. 'Event(time, status, entry = e)' gives delayed entry\n(left truncation).",
+    "data": "a data frame.",
+    "tau": "one or several horizons. With several, the joint test (chi-square with one degree of\nfreedom per horizon) of a zero difference at every horizon is given, from the\ncovariance of the areas between the horizons.",
+    "cause": "the cause whose time lost is compared; the other causes are competing events.",
+    "level": "confidence level of the interval of the difference.",
+    "variance": "'\"greenwood\"' (default), '\"aalen\"' or '\"ij\"': the form of the variance of the hazard\nincrements of the Aalen-Johansen estimator, as in 'aj'. Without delayed entry '\"ij\"'\nequals '\"greenwood\"'.",
+    "B,seed,rng": "the number of simulated vectors, the seed and the generator of the max-|z| test (as\nin 'rmtl')."
+  },
+  "details": "The two groups are independent, so the variance of the difference is the sum of the\ntwo variances of 'rmtl' (delta method on the hazard increments, or the infinitesimal\njackknife with delayed entry). With several horizons the joint Wald statistic d^\\top\nV^{-1} d uses the covariance V of the differences between the horizons and has a\nchi-square distribution with one degree of freedom per horizon; the max-|z| test\ntakes the largest standardised difference and its p-value from the simulated\ndistribution of \\max_j |Z_j| under the same correlation (Hothorn, Bretz and Westfall\n2008).",
+  "value": "A list with 'method', 'cause', 'tau', 'estimate' (the RMTLs), 'difference', 'se',\n'statistic' (z for one horizon, the chi-square for several), 'p.value', 'conf.int'\nand 'level'; for several horizons also 'df', 'by_tau' (the difference, standard\nerror, z, p-value and interval at each horizon) and 'max_z' (the max-|z| test:\n'statistic', simulated 'p.value', the simultaneous 'critical' value and the\nsimultaneous 'lower' and 'upper' limits of the differences).",
+  "sections": {
+    "Interpreting the result": "'difference' is the time lost in the second group minus that in the first\n(reference) group, in the time unit of the data; a negative value means less time\nlost in the second group. A small p-value means that the times lost differ at tau;\nwith several horizons the chi-square tests whether they differ at any of them, and\n'max_z' says at which horizons (its limits are simultaneous). In the Monte Carlo of\nthe package the max-|z| test kept its size (0.044) and had more power than the\nchi-square test (0.655 against 0.57).",
+    "Assumptions and how to check them": "As for 'rmtl': independent censoring and entry, follow-up up to tau in both groups,\ntau fixed in advance. The two groups must be independent (different subjects).",
+    "Messages and common problems": "'rmtl_test() needs exactly two groups'\n     use 'rmtl' for more groups.\n\n'the covariance matrix of the differences at the horizons is singular'\n     horizons too close or without events between them; use fewer horizons.\n\nMessages of 'rmtl'\n     the estimates are computed by 'rmtl()', whose checks apply.",
+    "Works with": "The result is a list (see Value) with its own 'print' method; it is not a model and\nis not accepted by 'predict' or the prediction measures. The estimates behind it are\nthose of 'rmtl' with the same arguments.",
+    "Validation": "The difference and its standard error are those of 'rmtl' (validated there); the\ncovariance between horizons agrees with a bootstrap (standard errors within 1.6%,\ncorrelations within 0.007) and with a Monte Carlo with known truth (variance ratio\n0.996 to 1.028); the simultaneous critical value agrees with 'mvtnorm::qmvnorm' to\n0.0038."
+  },
+  "references": "Conner SC, Trinquart L (2021). Estimation and modeling of the restricted mean time\nlost in the presence of competing risks.  Statistics in Medicine 40:2177-2196.\n\nHothorn T, Bretz F, Westfall P (2008). Simultaneous inference in general parametric\nmodels. Biometrical Journal 50:346-363.\n\nAll references: 'sx_references(\"rmtl_test\")'.",
+  "seealso": "'rmtl', 'gray_test', 'area_test'",
+  "examples": "set.seed(2)\nn <- 200\nd <- data.frame(arm = rep(c(\"A\", \"B\"), each = n / 2))\nt1 <- rexp(n, ifelse(d$arm == \"B\", 0.06, 0.1)); t2 <- rexp(n, 0.04); cens <- runif(n, 2, 10)\nd$time <- pmin(t1, t2, cens)\nd$status <- ifelse(d$time == cens, 0, ifelse(t1 < t2, 1, 2))\nrmtl_test(Event(time, status) ~ arm, d, tau = 5)",
+  "links": ["aj", "rmtl", "gray_test", "area_test", "pepe_mori_test", "fixed_time_test", "pseudo_glm"]
+}

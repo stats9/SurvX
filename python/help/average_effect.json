@@ -1,0 +1,26 @@
+{
+  "name": "average_effect",
+  "title": "Average treatment effect of a causal forest",
+  "aliases": "average_effect",
+  "description": "The augmented inverse probability weighted (doubly robust) average of the effects,\nwith a standard error that respects clusters (Athey and Wager 2019).\n\n*Use it when* you want one number for the population or for a subgroup chosen before\nlooking at the effects.\n\n*Use something else when* you want effects for single subjects ('predict()' of a\n'causal_forest') or an average effect from regression models ('adjusted_risk').",
+  "usage": "average_effect(object, ..., subset = NULL, level = 0.95)",
+  "arguments": {
+    "object": "a 'causal_forest'.",
+    "...": "not used.",
+    "subset": "logical vector or row numbers of a subgroup; default every row.",
+    "level": "level of the interval."
+  },
+  "details": "Each row gives a score: its estimated effect plus a correction by its residual,\nweighted by the inverse of the estimated probability of the treatment it received.\nThe estimate is the mean of the scores and its standard error their standard\ndeviation over the square root of their number; with 'cluster' the scores are first\nsummed within clusters (Athey and Wager 2019). The estimate stays consistent when\nthe forest of effects is biased, provided the two preliminary regressions are good\nenough.",
+  "value": "A data frame with 'estimate', 'se', 'lower', 'upper' and 'n'.",
+  "sections": {
+    "Interpreting the result": "'estimate = 1.2, se = 0.3, lower = 0.6, upper = 1.8' means: on average over the rows\nused, the second treatment raises the outcome (or the restricted mean survival time,\nor the survival probability) by 1.2 units, and values from 0.6 to 1.8 are compatible\nwith the data. A subgroup chosen after looking at the estimated effects gives limits\nthat are too narrow.",
+    "Assumptions and how to check them": "Those of 'causal_forest': no unmeasured confounding, overlap ('plot(fit,\n\"overlap\")'), no interference, and for censored times independent censoring.\nProbabilities of treatment near 0 or 1 make the estimate unstable.",
+    "Messages and common problems": "\"subset must be a logical vector with one value per row, or row numbers\"\n     give the subgroup in one of these two forms.\n\n\"subset holds fewer than two rows\"\n     a standard error needs at least two.",
+    "Works with": "The result is an ordinary data frame and can be printed, bound and plotted as such.",
+    "Validation": "Against 'grf::average_treatment_effect' on 10 simulated data sets (n = 2000): errors\nand standard errors agree (continuous outcome 0.0495 and 0.0494; survival 0.0157 and\n0.0156; register of oracles, section 111)."
+  },
+  "references": "Athey S, Wager S (2019). Estimating treatment effects with causal forests: an\napplication. Observational Studies 5:37-51.\n\nCui Y, Kosorok MR, Sverdrup E, Wager S, Zhu R (2023). Estimating heterogeneous\ntreatment effects with right-censored data via causal survival forests. Journal of\nthe Royal Statistical Society, Series B 85:179-211.\n\nAll references: 'sx_references(\"average_effect\")'.",
+  "seealso": "'causal_forest'",
+  "examples": "set.seed(1)\nd <- data.frame(x1 = runif(500), x2 = runif(500), a = rbinom(500, 1, 0.5))\nd$y <- d$x2 + 2 * d$a * d$x1 + rnorm(500)\nf <- causal_forest(y ~ x1 + x2, d, \"a\", ntree = 500, seed = 1, rng = \"core\")\naverage_effect(f)\naverage_effect(f, subset = d$x1 > 0.5)",
+  "links": ["causal_forest", "adjusted_risk"]
+}

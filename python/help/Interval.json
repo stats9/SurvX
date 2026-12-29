@@ -1,0 +1,21 @@
+{
+  "name": "Interval",
+  "title": "Interval-censored event times",
+  "aliases": ["Interval", "SurvXInterval"],
+  "description": "Builds the outcome of a model formula when the event time is not seen exactly but is\nknown to lie in an interval: the subject was event-free at the visit at time 'left'\nand had had the event by the visit at time 'right'. Typical sources: periodic\nexaminations (tumour recurrence or progression seen at scheduled scans, HIV or HPV\ninfection found at a test, dental caries, onset of a chronic condition between two\nsurveys). Use it on the left-hand side of 'turnbull' (non-parametric), 'parsurv'\n(parametric regression) and 'directcif' (competing risks), for example\n'parsurv(Interval(last_neg, first_pos) ~ age, data)'.\n\n*Use it when* the event is detected only at visits, so that its time is known to lie\nbetween the last negative and the first positive visit. Replacing that interval by\nthe time of the first positive visit (and using 'Event') makes the event times\nsystematically too late and biases the estimates; when the visits are frequent\ncompared with the time scale of the event, the difference is small.",
+  "usage": "Interval(left, right, cause = NULL)",
+  "arguments": {
+    "left": "the last time the subject was known to be event-free. '0' or 'NA': the event was\nalready there at the first visit (left censoring, the event lies in '(0, right]').",
+    "right": "the first time the event was known to have happened. 'NA' or 'Inf': no event was\nseen (right censoring at 'left'). 'right = left': the event time is known exactly.",
+    "cause": "competing risks only: the type of event (1, 2, ...) of the subjects with an event\n(finite 'right'); ignored for right-censored subjects. A factor is read with its\nlevels as causes 1, 2, ... (no censoring level: censoring is given by 'right')."
+  },
+  "details": "Every subject contributes the probability of the interval in which the event is\nknown to lie:\n\n  'left < right < Inf'     interval-censored  S(L) - S(R)\n  'left = 0, right < Inf'  left-censored      1 - S(R)\n  'right = Inf'            right-censored     S(L)\n  'left = right'           exact              density f(L)\n\n(with competing risks F_k(R) - F_k(L), 1 - sum_k F_k(L) and f_k(L)). Imputing the\nmidpoint or the right end point of the interval and then treating the times as exact\nbiases the estimates and understates their uncertainty (Lindsey and Ryan 1998; Law\nand Brookmeyer 1992). The inspection process must be non-informative: the visit\ntimes may differ between subjects but must not depend on the event itself (given the\ncovariates). Rows with 'left = 0' and 'right = Inf' carry no information and are\ndropped by the model functions.",
+  "value": "A numeric matrix of class '\"SurvXInterval\"' with the columns 'left', 'right' ('Inf'\nfor right censoring) and 'status' (0 right-censored, otherwise the cause). It prints\nas '(2, 5]', '3' (exact), '4+' (right-censored) and '(0, 5]' (left-censored).",
+  "sections": {
+    "Messages": "'right must be at least left'\n     an interval with its end before its start.\n\n'cause must be 1, 2, ...'\n     a subject with an event and no (or a zero) cause."
+  },
+  "references": "Turnbull BW (1976). The empirical distribution function with arbitrarily grouped,\ncensored and truncated data. Journal of the Royal Statistical Society B 38:290-295.\n\nLindsey JC, Ryan LM (1998). Tutorial in biostatistics: methods for interval-censored\ndata.  Statistics in Medicine 17:219-238.\n\nLaw CG, Brookmeyer R (1992). Effects of mid-point imputation on the analysis of\ndoubly censored data. Statistics in Medicine 11:1569-1578.\n\nSun J (2006). The Statistical Analysis of Interval-censored Failure Time Data.\nSpringer.\n\nAll references: 'sx_references(\"Interval\")'.",
+  "seealso": "'turnbull', 'parsurv', 'directcif', 'Event'.",
+  "examples": "## event between visits, exact, right-censored, left-censored\nInterval(left = c(2, 3, 4, 0), right = c(5, 3, NA, 6))\n\n## competing risks: the type of event is known\nInterval(c(2, 1, 4), c(5, 3, Inf), cause = c(1, 2, 0))",
+  "links": ["turnbull", "parsurv", "directcif", "Event"]
+}

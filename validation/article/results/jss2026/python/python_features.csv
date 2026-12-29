@@ -1,0 +1,26 @@
+task,survx,lifelines,scikit-survival,statsmodels,surpyval,comprisk,pycmprsk
+Kaplan-Meier estimate and log-rank test,yes,yes,yes,yes,yes,,
+Cox regression,yes,yes,yes,yes,yes,,
+  with a shared frailty,yes,,,,yes,,
+Parametric survival regression,yes,yes,,,yes,,
+Interval-censored times,yes,yes,,,yes,,
+Mixture cure model with covariates,yes,,,,yes,,
+Cumulative incidence (Aalen-Johansen),yes,yes,yes,yes,yes,yes,yes
+Gray's test,yes,,,,yes,yes,yes
+Cause-specific Cox models,yes,,,,yes,yes,
+Fine-Gray regression,yes,,,,yes,yes,yes
+  with delayed entry,yes,,,,yes,,
+  with a lasso penalty,yes,,,,yes,yes,
+Direct parametric model of the incidence,yes,,,,,,
+Adjusted (standardised) absolute risks with competing risks,yes,,,,,,
+Brier score and AUC with competing risks,yes,,,,yes,yes,
+Calibration with competing risks,yes,,,,,yes,
+Decision curve with competing risks,yes,,,,,,
+Random forest for competing risks,yes,,,,yes,yes,
+Causal survival forest,yes,,,,,,
+Group-sequential design,yes,,,,yes,,
+Adaptive two-stage design with its analysis,yes,,,,,,
+Guidance on the choice of a model,yes,,,,,,
+Simulation that returns the true incidences,yes,,,,,,
+Multi-state models beyond competing risks,,,,,yes,,
+Recurrent events,,,,,yes,,

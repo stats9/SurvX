@@ -1,0 +1,25 @@
+{
+  "name": "roc_multiclass",
+  "title": "Area under the ROC curve for more than two classes",
+  "aliases": ["roc_multiclass", "SurvXMultiROC"],
+  "description": "The measure M of Hand and Till (2001): the mean over all pairs of classes of the\nprobability that the classes of the pair are ordered correctly.",
+  "usage": "roc_multiclass(\n  x,\n  outcome,\n  data = NULL,\n  weights = NULL,\n  level = 0.95,\n  B = 1000L,\n  seed = NULL,\n  rng = c(\"R\", \"core\")\n)",
+  "arguments": {
+    "x": "a matrix or data frame of the probabilities of the classes, one column per class\n(named like the classes, or in the order of the levels), or one numeric marker when\nthe classes are ordered.",
+    "outcome": "the classes: a factor, a character vector or whole numbers; or the name of a column\nof 'data'.",
+    "data": "data frame holding 'outcome' (and 'x' given as column names).",
+    "weights": "case weights (an extension of the measure).",
+    "level": "confidence level of the bootstrap interval.",
+    "B": "number of bootstrap samples (at least 100); 0 for no interval.",
+    "seed,rng": "as in 'roc_curve'."
+  },
+  "details": "*Use it when* the outcome has three or more classes and a probability of every class\n(from a multinomial or similar model) or one marker for ordered classes is to be\njudged. *Use something else when* the outcome is binary or a time to an event\n('roc_curve').\n\nA(i|j) is the probability that a member of class j has a smaller probability of\nclass i than a member of class i (ties one half); A(i,j) is the mean of A(i|j) and\nA(j|i), and M the mean of A(i,j) over the c(c-1)/2 pairs (Hand and Till 2001,\nequations 3 and 7). With one marker A(i,j) is the probability that the later class\nhas the larger value, so values below 0.5 are possible (an extension). The measure\ndoes not depend on the proportions of the classes. No analytic variance is given by\nthe source; the interval is the percentile bootstrap of the subjects.\n\n*Interpreting the result:* 1 means that every pair of classes is separated\ncompletely, 0.5 that there is no separation on average. The table of pairs shows\nwhich classes are hard to tell apart.",
+  "value": "An S7 object of class 'SurvXMultiROC': 'auc' (M, se, lower, upper), 'pairs' (class1,\nclass2, a12, a21, auc), 'curves' (the empirical curve of every ordered pair),\n'counts' and 'notes'.",
+  "sections": {
+    "Editing the figure and drawing it yourself": "The texts of the figure are arguments ('title', 'subtitle', 'xlab', 'ylab',\n'caption'; a string replaces the text of the package, 'NULL' removes it). The\nggplot2 figure ('ggplot2::autoplot()', or 'engine = \"ggplot2\"' where offered) is an\nordinary 'ggplot' object that is changed with '+', and the numbers drawn are in\n'p$data' and 'p$layers[[i]]$data'. Every base figure accepts 'xlim' and 'ylim'. See\n'SurvX-figures', also for what cannot be changed in a base figure."
+  },
+  "references": "Hand DJ, Till RJ (2001). _Machine Learning_ 45:171-186.\n\nAll references: 'sx_references(\"roc_multiclass\")'.",
+  "seealso": "'roc_curve'.",
+  "examples": "set.seed(1)\ny <- factor(sample(c(\"a\", \"b\", \"c\"), 150, TRUE))\nm <- rnorm(150, as.integer(y))\nr <- roc_multiclass(m, y, B = 200, seed = 1)\nr\nplot(r)",
+  "links": ["roc_curve", "SurvX-figures"]
+}

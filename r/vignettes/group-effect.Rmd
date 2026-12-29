@@ -1,0 +1,379 @@
+---
+title: "1. Does a group or treatment change survival?"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{1. Does a group or treatment change survival?}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+<!-- Written by source/build.R from source/group-effect.Rmd: edit that file, not this one. -->
+
+
+
+## The question
+
+Two groups of patients were followed until death or the end of the study. Does the group change survival, by how
+much, and does the difference stay the same over time? These are three questions, and a single p-value answers
+only the first.
+
+This document works through them for a randomised trial, and then for a comparison in which another event can
+prevent the one of interest.
+
+## The data
+
+`colon` (survival package) comes from a trial of adjuvant chemotherapy after surgery for colon cancer (Moertel et
+al. 1990). The comparison here is levamisole plus fluorouracil (`Lev+5FU`) against observation (`Obs`), with death
+as the event.
+
+
+``` r
+library(SurvX)
+d <- subset(survival::colon, etype == 2 & rx != "Lev")
+d$rx <- factor(d$rx)                                  # first level (Obs) is the reference
+d$years <- d$time / 365.25
+d <- d[stats::complete.cases(d[, c("years", "status", "rx", "age", "sex", "node4", "extent")]), ]
+table(d$rx, d$status)
+#>          
+#>             0   1
+#>   Obs     147 168
+#>   Lev+5FU 181 123
+```
+
+## Look before testing
+
+
+``` r
+k <- km(Event(years, status) ~ rx, d)
+k
+#> Kaplan-Meier estimate of the survival function
+#>   group      n  events  median survival                   95% CI
+#>   Obs      315     168         5.702943     4.533881 to 7.635866
+#>   Lev+5FU  304     123      not reached  7.460643 to not reached
+#> Log-rank test: chi-square = 9.97 on 1 df, p = 0.002
+#> 
+#> Methods: Kaplan & Meier (1958); Greenwood (1926); Brookmeyer & Crowley (1982); Mantel (1966). Full
+#>   references: sx_references(fit).
+plot(k, conf.int = TRUE, xlab = "Years", title = "Survival after surgery for colon cancer")
+```
+
+![Kaplan-Meier estimates of survival with 95% confidence bands and numbers at risk.](figures/group-effect-km-1.png)
+
+The curves separate and stay separated. The median is reached only under observation. The table under the figure
+says how much information there is at each time; the curves are not to be read where few patients remain.
+
+The hazard shows *when* the deaths happen:
+
+
+``` r
+h <- hazard_np(Event(years, status) ~ rx, d)
+#> Warning: hazard_np(): the smoothed hazard is zero or negative at some times (no
+#> event within one bandwidth, or a boundary kernel with few events); the
+#> confidence limits are NA there. Curves: Obs
+plot(h, xlab = "Years", title = "Death rate over follow-up")
+```
+
+![Smoothed hazard of death in each arm.](figures/group-effect-hazard-1.png)
+
+Under observation the death rate rises over the first two years and then falls; under treatment it stays nearly
+flat. The difference between the arms is concentrated between years 1 and 4. Kernel estimates are uncertain at the ends of follow-up; a
+warning appears where no event lies within one bandwidth.
+
+## Is there a difference?
+
+
+``` r
+lr <- logrank_test(d$years, d$status, d$rx)
+pp <- logrank_test(d$years, d$status, d$rx, rho = 1)
+five <- fixed_time_test(d$years, d$status, d$rx, t0 = 5)
+c(logrank = lr$p.value, peto_peto = pp$p.value, survival_at_5_years = five$p.value)
+#>             logrank           peto_peto survival_at_5_years 
+#>         0.001594865         0.003583346         0.006085230
+five$estimates
+#>     group  survival         se at_risk
+#> 1     Obs 0.5256685 0.02818006     160
+#> 2 Lev+5FU 0.6340147 0.02767477     187
+```
+
+The log-rank test compares the whole follow-up and has most power when the hazard ratio is constant; the
+Peto-Peto test (`rho = 1`) gives more weight to early differences; `fixed_time_test()` asks only about survival at
+one time (Klein and Moeschberger 2003, section 7.8). The test is chosen in the protocol, before the data are seen.
+
+## How large is the difference?
+
+Two measures answer on different scales. The **hazard ratio** compares death rates:
+
+
+``` r
+fit <- cox(Event(years, status) ~ rx + age + sex + node4 + extent, d)
+fit
+#> Cox proportional hazards regression (efron method for ties)
+#>   Subjects: 619   events: 291   censored: 328
+#> 
+#> Effect of covariates: hazard ratio (HR)
+#>                          HR          95% CI      z       p
+#>   rx: Lev+5FU vs Obs   0.68    0.54 to 0.86  -3.25   0.001
+#>   age                 1.004  0.994 to 1.013   0.80   0.424
+#>   sex                 0.911  0.723 to 1.148  -0.79   0.429
+#>   node4                2.48    1.95 to 3.15   7.46  <0.001
+#>   extent               1.58    1.22 to 2.03   3.48  <0.001
+#> 
+#> Reading (effects with p < 0.05):
+#>   - rx (Lev+5FU vs Obs): 32% lower rate of the event (HR 0.68, 95% CI 0.54 to 0.86).
+#>   - node4 (per one-unit increase): 2.48 times the rate of the event (HR 2.48, 95% CI 1.95 to 3.15).
+#>   - extent (per one-unit increase): 58% higher rate of the event (HR 1.58, 95% CI 1.22 to 2.03).
+#> 
+#> Fit: log partial likelihood -1733.22 | AIC 3476.43 | 5 coefficients
+#>      likelihood ratio test against no covariates: chi-square 78.33 on 5 df, p < 0.001
+#>      concordance (Harrell's C): 0.659 (se 0.016)
+#> 
+#> Methods: Cox (1972); Efron (1977); Breslow (1974); Harrell et al. (1982). Full references:
+#>   sx_references(fit).
+```
+
+`node4` marks more than four positive lymph nodes and `extent` the depth of the tumour. In a randomised trial the
+adjustment is not needed to remove confounding; it sharpens the comparison within patients of similar prognosis.
+
+The **restricted mean time lost** compares years (Uno et al. 2014): the average time lost to death within the first five years.
+
+
+``` r
+rm <- rmtl_test(Event(years, status) ~ rx, d, tau = 5, seed = 1)
+round(c(rm$estimate, difference = rm$difference, lower = rm$conf.int[1], upper = rm$conf.int[2]), 3)
+#>     Obs, tau = 5 Lev+5FU, tau = 5       difference            lower 
+#>            1.333            1.028           -0.305           -0.558 
+#>            upper 
+#>           -0.053
+```
+
+The treated arm lost about 3.7 months less of the first five years. This needs no
+assumption about the hazards, but it depends on the horizon `tau`, which belongs in the protocol.
+
+## Does the effect stay the same?
+
+
+``` r
+ph_test(fit)
+#> Test of proportional hazards (score test of Grambsch and Therneau; time scale: km)
+#> 
+#>              chi-square  df      p
+#>   rxLev+5FU        1.87   1  0.171
+#>   age              0.11   1  0.737
+#>   sex              2.56   1  0.109
+#>   node4            5.63   1  0.018
+#>   extent           3.24   1  0.072
+#>   GLOBAL          12.24   5  0.032
+#> Reading: the effect of node4 changes over time (p < 0.05); proportional hazards are doubtful for this covariate. 
+#> 
+#> plot(x, var) shows the scaled Schoenfeld residuals: a flat trend supports proportional hazards.
+#> time_effects(fit) compares forms of the change over time and refits the model with them.
+#> 
+#> Methods: Grambsch & Therneau (1994); Therneau & Grambsch (2000). Full references: sx_references(fit).
+```
+
+
+``` r
+plot(ph_test(fit), var = "rxLev+5FU")
+```
+
+![Scaled Schoenfeld residuals of the treatment effect; a flat trend supports a constant hazard ratio.](figures/group-effect-ph-plot-1.png)
+
+No evidence that the treatment effect changes (document 14 treats the case where one does). The global test is small because of `node4`, a covariate and not the
+treatment. `time_effects()` screens every term with Holm's adjustment and compares forms of change only for terms
+that fail the screen:
+
+
+``` r
+te <- time_effects(fit, times = c(1, 3, 5), seed = 1)
+te
+#> Time-varying effects in a Cox model
+#>   Screening: Grambsch-Therneau score test per term (time scale km), Holm-adjusted p < 0.05
+#>   Forms compared: constant, log, piecewise, spline; chosen by AIC
+#> 
+#> Test of a constant effect (291 events)
+#>   term    chi-square  df      p  p (Holm)  considered
+#>   rx            1.87   1  0.171     0.343          no
+#>   age           0.11   1  0.737     0.737          no
+#>   sex           2.56   1  0.109     0.328          no
+#>   node4         5.63   1  0.018     0.088          no
+#>   extent        3.24   1  0.072     0.287          no
+#>   global: chi-square 12.24 on 5 df, p 0.032
+#> 
+#> Chosen: every effect constant (proportional hazards kept).
+#> 
+#> Cautions:
+#> - The forms were chosen from the same data; the intervals of the final model do not include that choice.
+#>   Use bootstrap = 200 for intervals and a stability check that include it.
+#> - A non-significant test is not proof of proportional hazards; with few events the test has little power.
+#> - Judge the size of the change on plot(x), not only the p-values.
+#> 
+#> Methods: Grambsch & Therneau (1994); Therneau & Grambsch (2000); Holm (1979); Hess (1994); Gray (1992);
+#>   Akaike (1974); Buchholz & Sauerbrei (2011). Full references: sx_references(fit).
+```
+
+The test is that of Grambsch and Therneau (1994). All effects stay constant here. A test that is not significant does not prove proportional hazards; with few
+events it has little power.
+
+*A sentence for a report:* "Adjuvant levamisole plus fluorouracil was associated with a lower death rate than
+observation (hazard ratio 0.68, 95% CI 0.54 to 0.86); over the first five years, the mean time lost to death was
+1.33 years under observation and 1.03 years under treatment (difference 0.31 years, 95% CI 0.05 to 0.56)."
+
+What each variable adds to prediction, a different question from the size of an effect, is treated in document 13.
+
+## When another event can happen first
+
+In `mgus2` (Kyle et al. 2002) patients can progress to a plasma-cell malignancy (cause 1) or die without
+progression (cause 2). Is the cumulative incidence of progression different between women and men?
+
+
+``` r
+m <- survival::mgus2
+m$years <- ifelse(m$pstat == 1, m$ptime, m$futime) / 12
+m$status <- ifelse(m$pstat == 1, 1L, 2L * m$death)
+m <- m[m$years > 0, ]
+a <- aj(Event(years, status) ~ sex, m)
+```
+
+
+``` r
+plot(a, cause = 1, xlab = "Years")
+```
+
+![Aalen-Johansen estimates of the cumulative incidence of progression (cause 1).](figures/group-effect-mgus-plot-1.png)
+
+Three tests answer three versions of the question:
+
+
+``` r
+g <- gray_test(m$years, m$status, m$sex, cause = 1)     # subdistribution hazards (Gray 1988)
+p <- pepe_mori_test(m$years, m$status, m$sex, cause = 1)  # weighted difference of the curves
+ar <- area_test(m$years, m$status, m$sex, cause = 1, seed = 1)  # area between the curves
+c(gray = g$p.value, pepe_mori = p$p.value, area = ar$p.value)
+#>      gray pepe_mori      area 
+#> 0.2744222 0.2374642 0.2017982
+lost <- rmtl_test(Event(years, status) ~ sex, m, tau = 20, cause = 1, seed = 1)
+round(c(lost$estimate, difference = lost$difference), 2)
+#> F, tau = 20 M, tau = 20  difference 
+#>        1.32        1.06       -0.26
+```
+
+None of the three tests (Gray 1988; Pepe and Mori 1993; area between the curves) shows a difference. The time lost to progression within 20 years is about one year in both sexes. A test of
+the cause-specific hazard (`logrank_test()` with deaths censored) is a different question, about the rate among
+those still alive; see the document on absolute risk with competing events.
+
+## Which test? A simulation with known truth
+
+A two-arm trial with 400 patients, followed 3 to 6 years, in four situations: no effect; a constant hazard ratio
+of 0.70; an effect that starts after 1.5 years; an effect that lasts only 1.5 years. The script
+`precompute/group_effect_sim.R` (2000 replicates, `sim_study()`) produced the table.
+
+
+``` r
+s <- utils::read.csv("precomputed/group_effect_sim.csv")
+tab <- stats::reshape(s[, c("scenario", "method", "rejection")], idvar = "scenario", timevar = "method",
+                      direction = "wide")
+names(tab) <- sub("rejection.", "", names(tab), fixed = TRUE)
+```
+
+
+
+Table: Proportion of trials with p < 0.05.
+
+|scenario              | log-rank| Peto-Peto (rho = 1)| RMST difference, 4|
+|:---------------------|--------:|-------------------:|------------------:|
+|no effect             |    0.043|               0.044|              0.047|
+|constant hazard ratio |    0.810|               0.782|              0.732|
+|delayed effect        |    0.676|               0.403|              0.274|
+|early effect only     |    0.432|               0.649|              0.720|
+
+
+
+* **No effect:** all three keep the error rate near 0.05.
+* **Constant hazard ratio:** the log-rank test is the most powerful (0.81), the difference of restricted means the
+  least (0.73).
+* **Delayed effect:** all lose power; the Peto-Peto test (0.40) and the restricted mean up to 4 years (0.27), which
+  emphasise early times or stop early, lose most.
+* **Early effect:** the order reverses: restricted mean and Peto-Peto find it more often than the log-rank test.
+
+No test is best everywhere. The choice follows the expected shape of the effect, and is made before the analysis.
+
+## When not to use these methods
+
+* A comparison of groups that were not randomised needs adjustment for confounders, or the document on adjusted
+  effects; `km()` and the tests above do not adjust.
+* With crossing curves a single hazard ratio or a single test can say "no difference" where survival differs
+  greatly at particular times. Report curves and estimates at stated times.
+* Censoring that depends on the prognosis biases every method here.
+* Testing many subgroups or times inflates the error rate; `logrank_test()` does not adjust for it.
+
+## Using your own data
+
+1. Code `status` as 1 for the event and 0 for censoring (1, 2, ... for competing events).
+2. Put the reference group first: `factor(g, levels = c("control", "treated"))`.
+3. State in advance the test, the horizon `tau` and the adjustment variables.
+4. Read `ph_test()` and the curves before reporting one hazard ratio.
+5. Report the absolute difference at a meaningful time next to the hazard ratio.
+
+## References
+
+Gray RJ (1988). A class of K-sample tests for comparing the cumulative incidence of a competing risk. *Annals of
+Statistics* 16:1141-1154.
+
+Grambsch PM, Therneau TM (1994). Proportional hazards tests and diagnostics based on weighted residuals.
+*Biometrika* 81:515-526.
+
+Klein JP, Moeschberger ML (2003). *Survival Analysis: Techniques for Censored and Truncated Data*, 2nd ed.
+Springer.
+
+Kyle RA, Therneau TM, Rajkumar SV, et al. (2002). A long-term study of prognosis in monoclonal gammopathy of
+undetermined significance. *New England Journal of Medicine* 346:564-569.
+
+Moertel CG, Fleming TR, Macdonald JS, et al. (1990). Levamisole and fluorouracil for adjuvant therapy of resected
+colon carcinoma. *New England Journal of Medicine* 322:352-358.
+
+Pepe MS, Mori M (1993). Kaplan-Meier, marginal or conditional probability curves in summarizing competing risks
+failure time data? *Statistics in Medicine* 12:737-751.
+
+Uno H, Claggett B, Tian L, et al. (2014). Moving beyond the hazard ratio in quantifying the between-group
+difference in survival analysis. *Journal of Clinical Oncology* 32:2380-2385.
+
+All methods of a fitted object: `sx_references(fit)`.
+
+The output on this page was computed beforehand, with the versions below, from the file `vignettes/source/group-effect.Rmd` of the
+source package.
+
+
+``` r
+sessionInfo()
+#> R version 4.6.2 (2026-10-29 ucrt)
+#> Platform: x86_64-w64-mingw32/x64
+#> Running under: Windows 11 x64 (build 28000)
+#> 
+#> Matrix products: default
+#>   LAPACK version 3.12.1
+#> 
+#> locale:
+#> [1] LC_COLLATE=English_United States.utf8 
+#> [2] LC_CTYPE=English_United States.utf8   
+#> [3] LC_MONETARY=English_United States.utf8
+#> [4] LC_NUMERIC=C                          
+#> [5] LC_TIME=English_United States.utf8    
+#> 
+#> time zone: Asia/Tehran
+#> tzcode source: internal
+#> 
+#> attached base packages:
+#> [1] stats     graphics  grDevices utils     datasets  methods   base     
+#> 
+#> other attached packages:
+#> [1] SurvX_1.1.0
+#> 
+#> loaded via a namespace (and not attached):
+#>  [1] digest_0.6.39   R6_2.6.1        fastmap_1.2.0   Matrix_1.7-8   
+#>  [5] xfun_0.63       lattice_0.23-1  splines_4.6.2   cachem_1.1.0   
+#>  [9] parallel_4.6.2  knitr_1.52      htmltools_0.5.9 rmarkdown_2.32 
+#> [13] lifecycle_1.0.5 cli_3.6.6       S7_1.0.1        grid_4.6.2     
+#> [17] sass_0.5.0      jquerylib_0.1.4 compiler_4.6.2  tools_4.6.2    
+#> [21] evaluate_1.0.5  bslib_0.12.0    survival_3.8-13 yaml_2.3.12    
+#> [25] otel_0.3.0      rlang_1.3.0     jsonlite_2.0.0
+```

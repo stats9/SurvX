@@ -1,0 +1,13 @@
+"scenario","method","term","nsim","rejection","rejection_mcse","failures"
+"no effect","log-rank","logrank_test",2000,0.043,0.00453602248671675,0
+"no effect","Peto-Peto (rho = 1)","logrank_test",2000,0.0445,0.00461084319837489,0
+"no effect","RMST difference, 4","trt",2000,0.047,0.00473238840333293,0
+"constant hazard ratio","log-rank","logrank_test",2000,0.81,0.00877211491032807,0
+"constant hazard ratio","Peto-Peto (rho = 1)","logrank_test",2000,0.7825,0.00922479674572833,0
+"constant hazard ratio","RMST difference, 4","trt",2000,0.7315,0.00990978682919063,0
+"delayed effect","log-rank","logrank_test",2000,0.6765,0.0104605867426259,0
+"delayed effect","Peto-Peto (rho = 1)","logrank_test",2000,0.403,0.0109679305249441,0
+"delayed effect","RMST difference, 4","trt",2000,0.2735,0.00996739058129057,0
+"early effect only","log-rank","logrank_test",2000,0.4315,0.0110749209929462,0
+"early effect only","Peto-Peto (rho = 1)","logrank_test",2000,0.6495,0.0106688741205434,0
+"early effect only","RMST difference, 4","trt",2000,0.7195,0.0100453907340631,0

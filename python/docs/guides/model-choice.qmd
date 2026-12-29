@@ -1,0 +1,161 @@
+---
+title: "13. Which model should I use, and what does each variable add?"
+order: 13
+---
+
+## The question
+
+A data set with a follow-up time, an event and several covariates can be analysed by many models. Which of them
+answer the question asked, which fit these data, and how much does each variable contribute? Three functions take
+these in turn:
+
+1. `model_guide()` starts from the **goal** and the structure of the data and says which methods apply;
+2. `model_scan()` compares candidate models by **cross-validated** prediction;
+3. `term_value()` changes **one term** of a chosen model and reports what that does.
+
+The order matters: the goal is stated first, and data are not used to choose it.
+
+## The data
+
+`rotterdam` (survival package; Royston and Altman 2013), the 1546 women with node-positive breast cancer; the event
+is death.
+
+```{python}
+import numpy as np
+import pandas as pd
+import survx
+
+pd.set_option("display.width", 110, "display.max_columns", None)
+```
+
+```{python}
+d = pd.read_csv("../data/rotterdam.csv")
+d = d[d["nodes"] > 0].copy()
+d["years"] = d["dtime"] / 365.25
+d["size"] = pd.Categorical(d["size"], ["<=20", "20-50", ">50"])
+f = "Event(years, death) ~ age + meno + size + grade + nodes + hormon"
+```
+
+## Step 1: what does the question need?
+
+The goal here is the **effect** of covariates.
+
+```{python}
+g = survx.model_guide(f, d, goal="effect")
+print(g)
+```
+
+The guide reports the structure it found (events per coefficient, ties, entry, censoring of intervals), tests the
+assumption that decides between routes, and names the functions to use and why others do not apply. The codes in
+brackets point to the published recommendations listed in `?model_guide`. It does not fit the final model for you.
+
+## Step 2: which candidates predict well?
+
+```{python}
+s = survx.model_scan(f, d, goal="effect", depth="quick", rng=1)
+print(s)
+```
+
+```{python}
+#| fig-cap: "Cross-validated prediction error of the candidate models."
+s.plot();
+```
+
+Read the column `from best (SE)` before the order of the rows. Models marked `near best` cannot be told apart by their
+prediction; the choice among them rests on interpretation and assumptions. The last column flags doubtful assumptions: a model
+can predict well and still have them. Here the log-normal and the log-logistic model are near the best. The others are behind by about
+0.001, a difference without practical weight, and proportional hazards are doubtful for the Cox model (document 14). The choice below, a Cox model, is
+made for its familiar hazard ratios, not because it is first.
+
+## Step 3: what does each variable add?
+
+The model now has `log(nodes + 1)`, the usual form for node counts. `term_value()` tries the
+candidates given in `add` one at a time: progesterone receptor, oestrogen receptor and menopausal status. Without `add`
+it removes each term of the model in turn.
+
+```{python}
+fit = survx.cox("Event(years, death) ~ age + size + grade + log(nodes + 1) + hormon", d)
+tv = survx.term_value(fit, times=[5, 10], add=["pgr", "er", "meno"], rng=1)
+print(tv)
+```
+
+```{python}
+#| fig-cap: "Change in fit and in cross-validated error when one term is added."
+tv.plot();
+```
+
+Every row is one change compared with the fitted model; the rows are not added up. Three columns answer three
+different questions:
+
+* `p` and `dAIC`: does the term improve the **fit**?
+* `brier_cv` (model as fitted minus changed model): does it improve the **prediction** for new patients? A positive
+  value means the changed model has the smaller error.
+* `max_coef_change`: does it change the **other effects**, as a confounder would?
+
+Here the receptors improve both fit and prediction; menopausal status adds nothing to a model that already has age.
+A term can be clearly related to survival and still improve prediction very little.
+
+```{python}
+tv.print(change="add pgr")
+```
+
+*A sentence for a report:* "Adding the progesterone receptor level to the Cox model improved the fit (likelihood
+ratio test, p = 0.001) and slightly improved cross-validated accuracy."
+
+## Keeping a record
+
+```{python}
+print(survx.methods_used(tv))
+```
+
+## Does the ranking find the right family? A simulation with known truth
+
+300 data sets of 500 subjects for each of three mechanisms; the script `r/vignettes/precompute/model_choice_sim.R` produced the
+table. `first` is the share of data sets in which the family had the smallest cross-validated error.
+
+```{python}
+#| echo: false
+s = pd.read_csv("../precomputed/model_choice_sim.csv")
+s[s["first"] > 0.005].round(2)
+```
+
+* **Weibull truth:** the Weibull model ranks first in 86% of data sets, Cox in most of the rest.
+* **Log-normal truth:** the log-normal ranks first in 74%, the similar log-logistic in 20%.
+* **Effect that appears after time 2:** Cox ranks first in 97%, **although its assumption is false**. No candidate
+  has the right form, and prediction error does not say so.
+
+The ranking finds a family among those offered. It cannot discover a mechanism that is not offered: read the checks,
+then `ph_test()` and `time_effects()`.
+
+## When not to rely on these functions
+
+* The goal is a causal effect: choose confounders from subject knowledge (see the document on adjusted effects), not
+  by `term_value()` or by ranking.
+* Intervals and p-values of a model chosen on the same data are too optimistic (Berk et al. 2013). Choose on one part
+  of the data and estimate on another, or state that the analysis was exploratory.
+* With few events, cross-validated differences are dominated by noise.
+* A ranking within one data set is not an external validation.
+
+## Using your own data
+
+1. State the goal: `"effect"`, `"prediction"`, `"extrapolation"` or `"description"`.
+2. Run `model_guide()` and read the reasons.
+3. Scan with `depth="standard"` and a fixed `rng`.
+4. Among equivalent models take the simplest one whose checks pass.
+5. Use `term_value()` for named candidates, not for a search over all variables.
+
+## References
+
+Berk R, Brown L, Buja A, Zhang K, Zhao L (2013). Valid post-selection inference. *Annals of Statistics* 41:802-837.
+
+Latimer NR (2011). *NICE DSU Technical Support Document 14: survival analysis for economic evaluations alongside
+clinical trials.* University of Sheffield.
+
+Royston P, Altman DG (2013). External validation of a Cox prognostic model: principles and methods. *BMC Medical
+Research Methodology* 13:33.
+
+All sources of the methods: `sx_references(tv)`.
+
+```{python}
+survx.show_versions();
+```

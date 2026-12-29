@@ -1,0 +1,117 @@
+---
+title: "12. Evaluating a method by simulation"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{12. Evaluating a method by simulation}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.width = 7.5, fig.height = 4.5, dpi = 96)
+old_options <- options(width = 100)
+```
+
+## The question
+
+In a randomised trial, does it matter for the estimated treatment effect whether a strong prognostic variable is in
+the model, and whether the model assumes a constant baseline hazard? One data set cannot answer this; a simulation
+study can.
+
+## The plan
+
+A study is planned before it is run, with its aims, data-generating mechanisms, estimands, methods and performance
+measures (Morris, White and Crowther 2019):
+
+* **Aim:** bias, coverage and power of the estimated log hazard ratio of treatment.
+* **Mechanisms:** Weibull event times with shape 1 (constant hazard) or 2; 100 or 400 subjects.
+* **Estimand:** the conditional log hazard ratio, -0.5.
+* **Methods:** Cox with the covariate, Cox without it, exponential model with it.
+* **Measures:** bias, coverage, rejection proportion, each with its Monte Carlo error.
+
+## A small run
+
+```{r small}
+library(SurvX)
+sc <- expand_scenarios(n = c(100, 400), shape = c(1, 2),
+                       build = function(n, shape) list(
+                         n = n, covariates = list(trt = sim_binary(0.5), x = sim_normal()),
+                         causes = list(baseline = "weibull", rate = 0.15, shape = shape, formula = ~ trt + x,
+                                       coef = c(-0.5, 0.8)),
+                         censoring = cens_uniform(2, 8)))
+methods <- list("Cox, adjusted for x" = list(fit = "cox", formula = Event(time, status) ~ trt + x),
+                "Cox, without x" = list(fit = "cox", formula = Event(time, status) ~ trt))
+res <- sim_study(sc[1:2], methods, nrep = 20, seed = 1, rng = "core",
+                 truth = lapply(sc[1:2], function(s) c(trt = -0.5)))
+res
+```
+
+Twenty replicates are far too few: the Monte Carlo errors are as large as the effects of interest. The number of
+replicates is chosen so that the error of the key measure is small enough (for a coverage of 95% a Monte Carlo
+standard error of 0.7 points needs 1000 replicates).
+
+## The full study
+
+The script `precompute/method_eval_sim.R` runs 1000 replicates of every combination on 4 processes. With `file =`
+finished replicates are saved and an interrupted run continues from them.
+
+```{r sim-read}
+s <- utils::read.csv("precomputed/method_eval_sim.csv")
+knitr::kable(s[, c("scenario", "method", "bias", "bias_mcse", "coverage", "rejection")], row.names = FALSE,
+             digits = 3)
+```
+
+```{r sim-figure, fig.cap = "Coverage of the 95% intervals with their Monte Carlo errors.", echo = FALSE}
+x <- factor(s$scenario, levels = unique(s$scenario)); m <- factor(s$method, levels = unique(s$method))
+se <- sqrt(s$coverage * (1 - s$coverage) / s$nsim)
+col <- c("#0072B2", "#D55E00", "#009E73"); pos <- as.integer(x) + (as.integer(m) - 2) * 0.18
+old_par <- par(mar = c(4, 4, 1, 1), las = 1)
+plot(pos, s$coverage, col = col[m], pch = c(16, 17, 15)[m], xaxt = "n", xlab = "", ylab = "coverage",
+     ylim = c(0.6, 1))
+arrows(pos, s$coverage - 2 * se, pos, s$coverage + 2 * se, angle = 90, code = 3, length = 0.03, col = col[m])
+axis(1, seq_along(levels(x)), levels(x), cex.axis = 0.8)
+abline(h = 0.95, lty = 3)
+legend("bottomleft", levels(m), col = col, pch = c(16, 17, 15), bty = "n")
+par(old_par)
+```
+
+## What the study shows
+
+* **Leaving out a prognostic variable biases the conditional hazard ratio towards 1, even in a randomised trial**, and
+  lowers power. The hazard ratio is not collapsible: the model without `x` estimates a different quantity.
+* The **exponential model** is as good as Cox when the hazard is constant and badly biased when it is not (coverage
+  64% with 400 subjects): more data do not repair a wrong assumption.
+* The **adjusted Cox model** is unbiased with the planned coverage in every scenario.
+
+*A sentence for a report:* "Over 1000 replicates with 400 subjects, omitting the prognostic covariate biased the
+conditional log hazard ratio by 0.08 to 0.12 towards zero."
+
+## When not to rely on a simulation study
+
+* Its conclusions cover the mechanisms simulated.
+* A comparison is fair only if the estimand is the one each method claims to estimate; the difference seen for the
+  model without `x` is partly a difference of estimands, which is itself the point to report.
+* Report failures (`failures`): a method that only converges on easy data sets looks better than it is.
+
+## Using your own study
+
+1. Write the plan first, with the estimand and the number of replicates justified.
+2. Fix `seed` and `rng = "core"`; use `file =` for long runs.
+3. Report Monte Carlo errors and failures.
+
+## References
+
+Morris TP, White IR, Crowther MJ (2019). Using simulation studies to evaluate statistical methods. *Statistics in
+Medicine* 38:2074-2102.
+
+Gail MH, Wieand S, Piantadosi S (1984). Biased estimates of treatment effect in randomized experiments with
+nonlinear regressions and omitted covariates. *Biometrika* 71:431-444.
+
+```{r session}
+sx_references("sim_study")
+sessionInfo()
+```
+
+```{r reset-options, include = FALSE}
+options(old_options)
+```

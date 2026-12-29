@@ -1,0 +1,130 @@
+---
+title: "17. Survival models in scikit-learn pipelines"
+order: 17
+---
+
+## The question
+
+The covariates need steps before the model (imputation, scaling, dummy variables), and a tuning parameter has to be chosen. If these steps see the
+patients on which the model is then judged, its accuracy is overstated. How are all steps repeated inside every fold?
+
+`survx.sklearn` has the regression models and the forest as estimators of **scikit-learn**, so that `Pipeline`, `cross_val_score()` and `GridSearchCV` do this.
+
+```{python}
+import numpy as np
+import pandas as pd
+import survx
+from sklearn.compose import make_column_transformer
+from sklearn.impute import SimpleImputer
+from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_val_score
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from survx.sklearn import (CoxSurvival, FineGraySurvival, ForestSurvival, PenalizedFineGray, auc_scorer, brier_scorer,
+                           cumulative_incidence, make_outcome)
+
+pd.set_option("display.width", 110, "display.max_columns", None)
+```
+
+## The data
+
+`pbc` holds the patients of a trial in primary biliary cholangitis (Therneau and Grambsch 2000): death (2) and transplantation (1) compete. Some
+laboratory values are missing.
+
+```{python}
+d = pd.read_csv("../data/pbc.csv")
+d = d[d["trt"].notna()].reset_index(drop=True)
+d["logbili"] = np.log(d["bili"])
+numeric = ["age", "logbili", "albumin", "protime", "copper", "platelet"]
+X = d[numeric + ["edema", "sex"]].astype({"edema": str})
+y = make_outcome(d["time"] / 365.25, d["status"])       # 0 censored, 1, 2, ... the causes
+print(X.isna().sum()[lambda n: n > 0])
+```
+
+`make_outcome()` puts the time and the status into one array, as scikit-learn asks for one `y`. The status keeps the numbers of the causes, and a third
+argument holds the entry times.
+
+## A pipeline
+
+```{python}
+prepare = make_column_transformer((make_pipeline(SimpleImputer(strategy="median"), StandardScaler()), numeric),
+                                  (OneHotEncoder(drop="first", sparse_output=False), ["edema", "sex"]),
+                                  verbose_feature_names_out=False).set_output(transform="pandas")
+model = make_pipeline(prepare, FineGraySurvival(cause=2))
+```
+
+## Cross-validated accuracy
+
+The folds are stratified by the status, so that every fold has events of both kinds. All steps of the pipeline are repeated in each fold.
+
+```{python}
+folds = list(StratifiedKFold(5, shuffle=True, random_state=1).split(X, d["status"]))
+score = {name: cross_val_score(model, X, y, cv=folds, scoring=scorer) for name, scorer in
+         (("Brier score at 5 years", brier_scorer(5)), ("IPA at 5 years", brier_scorer(5, ipa=True)), ("AUC at 5 years", auc_scorer(5)))}
+print(pd.DataFrame({"mean": {k: abs(v.mean()) for k, v in score.items()}, "se over folds": {k: v.std(ddof=1) / 5**0.5 for k, v in score.items()}}).round(3))
+```
+
+A score is better when it is larger in scikit-learn, therefore `brier_scorer()` returns minus the Brier score. The censoring weights are estimated from the
+patients that are scored.
+
+## Choosing a tuning parameter
+
+```{python}
+search = GridSearchCV(make_pipeline(prepare, PenalizedFineGray(cause=2, select="bic")),
+                      {"penalizedfinegray__penalty": ["lasso", "scad", "mcp"]}, cv=folds, scoring=brier_scorer(5)).fit(X, y)
+print(pd.DataFrame(search.cv_results_)[["param_penalizedfinegray__penalty", "mean_test_score", "std_test_score"]].round(4))
+print("chosen:", search.best_params_["penalizedfinegray__penalty"])
+```
+
+The score of the chosen penalty is a little optimistic, because the choice was made on the same folds; `cross_val_score(search, X, y)` repeats the choice inside
+an outer loop and gives an honest figure:
+
+```{python}
+outer = cross_val_score(search.set_params(cv=3), X, y, cv=folds, scoring=auc_scorer(5))
+print("AUC at 5 years, choice repeated in every fold: %.3f" % outer.mean())
+```
+
+## The fitted model and its predictions
+
+`model_` is the ordinary fit of the package with all its methods. `cumulative_incidence()` gives the risks at chosen times, also from a pipeline or a search:
+
+```{python}
+model.fit(X, y)
+print(model[-1].model_)
+print(cumulative_incidence(model, X.iloc[:3], times=[1, 3, 5]).round(3))
+```
+
+## Regression or forest?
+
+```{python}
+forest = make_pipeline(prepare, ForestSurvival(cause=2, horizon=5, ntree=300, rng=1))
+print("Brier score at 5 years: regression %.4f, forest %.4f" % (abs(score["Brier score at 5 years"].mean()),
+      -cross_val_score(forest, X, y, cv=folds, scoring=brier_scorer(5)).mean()))
+```
+
+## When not to use these methods
+
+* The aim is an effect with its interval: use the function itself (`survx.fg()`, `survx.cox()`), with a formula and named levels.
+* Standard errors after a grid search do not account for the choice.
+* `compare_models()` and `assess()` give paired tests, calibration and decision curves, which the scorers do not.
+
+## Using your own data
+
+1. Give `y = make_outcome(time, status)`; 0 is censored, 1, 2, ... are the causes.
+2. Put every step that learns from the data into the pipeline.
+3. Choose the scorer from the question: `brier_scorer()` for the accuracy of risks at a time, `auc_scorer()` or `concordance_scorer()` for the order only.
+4. State the folds and `rng`.
+
+## References
+
+Fine JP, Gray RJ (1999). A proportional hazards model for the subdistribution of a competing risk. *Journal of the American Statistical Association*
+94:496-509.
+
+Pedregosa F, Varoquaux G, Gramfort A, et al. (2011). Scikit-learn: machine learning in Python. *Journal of Machine Learning Research* 12:2825-2830.
+
+Therneau TM, Grambsch PM (2000). *Modeling Survival Data: Extending the Cox Model*. Springer.
+
+Varma S, Simon R (2006). Bias in error estimation when using cross-validation for model selection. *BMC Bioinformatics* 7:91.
+
+```{python}
+survx.show_versions();
+```

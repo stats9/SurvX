@@ -1,0 +1,26 @@
+# The published packages with which validation/python_oracles compares survx (versions of the stored results, Python 3.14):
+#   python -m venv oracles; oracles/Scripts/pip install -r validation/python_oracles/requirements.txt "./python[test,pandas]"
+#   oracles/Scripts/pip install --no-deps dcurves==1.1.1 confidenceinterval==1.0.5 random-survival-forest==1.0.0 gen_surv==1.0.8 spotify-confidence==4.1.0 pytmle==0.7.0
+# (these six ask for old versions of numpy, lifelines or setuptools or for plotting and logging packages, which the functions compared here do not need)
+# A package that cannot be installed is reported and its rows are left out.
+lifelines==0.30.3
+scikit-survival==0.28.0
+statsmodels==0.15.0
+seaborn
+scikit-learn
+comprisk==0.13.1
+pycmprsk==1.0.0
+pycrr==0.1.1
+insurance-competing-risks==0.1.0
+insurance-cure==0.1.0
+SurvivalEVAL==0.10.1
+survml==1.0
+surpyval==0.34
+tausurv==0.2.0
+MLstatkit==0.1.91
+causallib==0.10.0
+zepid==0.9.1
+econml==0.17.1
+forestci==0.9
+quantile-forest==1.5.0
+gsdesign==0.1.5

@@ -1,0 +1,2 @@
+R vs Python agreement (golden files from tools/export_golden.R)
+  NOTHING COMPARED WITH R in this run (no golden test ran, or its golden file python/tests/golden/stage1.json / stage2.json is missing, or the test was skipped)

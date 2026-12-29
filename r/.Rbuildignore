@@ -1,0 +1,17 @@
+^README\.md$
+^.*\.tar\.gz$
+^LICENSE\.md$
+^\.gitignore$
+^\.github$
+^man/figures$
+^CITATION\.cff$
+^\.zenodo\.json$
+^doc$
+^Meta$
+^validation$
+^validation_results$
+^cran-comments\.md$
+^dev$
+^\.Rbuildignore$
+^src/.*\.(o|so|dll)$
+^vignettes/precompute/.*\.rds$

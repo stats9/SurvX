@@ -1,0 +1,391 @@
+---
+title: "4. The adjusted effect of a treatment"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{4. The adjusted effect of a treatment}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+<!-- Written by source/build.R from source/adjusted-effect.Rmd: edit that file, not this one. -->
+
+
+
+## The question
+
+In routine care, treatment is given to some patients and not to others for reasons that also affect their prognosis.
+How different would the risk be if **everybody** received the treatment rather than **nobody**? This is a question
+about two hypothetical populations, not about two groups that were observed.
+
+## The data
+
+`rotterdam` (survival package) holds women with breast cancer from the Rotterdam tumour bank (Royston and Altman
+2013). The analysis keeps the 1546 women with positive lymph nodes and asks about hormonal treatment (`hormon`) and
+death.
+
+
+``` r
+library(SurvX)
+d <- subset(survival::rotterdam, nodes > 0)
+d$years <- d$dtime / 365.25
+d$age10 <- (d$age - 60) / 10
+d$hormon <- factor(d$hormon, labels = c("no", "yes"))
+d$size <- factor(d$size)
+table(d$hormon, d$death)
+#>      
+#>         0   1
+#>   no  489 718
+#>   yes 180 159
+```
+
+Treated and untreated women differ before treatment:
+
+
+``` r
+aggregate(cbind(age, nodes, meno) ~ hormon, d, mean)
+#>   hormon      age    nodes      meno
+#> 1     no 54.12925 5.094449 0.5136703
+#> 2    yes 62.54867 5.719764 0.8790560
+```
+
+Older women with more involved nodes were treated more often. A direct comparison mixes the effect of treatment with
+the effect of these differences.
+
+
+``` r
+plot(km(Event(years, death) ~ hormon, d), xlab = "Years", title = "Unadjusted survival")
+```
+
+![Unadjusted Kaplan-Meier curves. The groups are not comparable.](figures/adjusted-effect-crude-1.png)
+
+## Adjusted risks
+
+`adjusted_risk()` estimates the risk under each treatment in the same population, in three ways:
+
+* **g-formula**: predict every woman's risk from an outcome model (here Cox) with treatment set to "no", then to
+  "yes", and average;
+* **IPW**: weight each woman by the inverse of the probability of the treatment she received, from a treatment model;
+* **AIPTW**: combine both. It is consistent if either of the two models is right (Ozenne et al. 2020).
+
+
+``` r
+fit <- cox(Event(years, death) ~ hormon + age10 + meno + size + factor(grade) + log(nodes + 1), d)
+ps <- hormon ~ age10 + meno + size + factor(grade) + log(nodes + 1)
+```
+
+
+``` r
+a <- adjusted_risk(fit, d, "hormon", times = c(5, 10), method = "all", ps_formula = ps, trim = 0.01,
+                   B = 100, seed = 1)
+a
+```
+
+
+```
+#> Adjusted absolute risks: risk of the event (1 - survival)
+#>   Treatment: hormon (no, yes; reference no)   subjects: 1546
+#>   Method: standardisation (g-formula) and inverse probability of treatment weighting and augmented inverse probability of treatment weighting (AIPTW)
+#>   Target population: all subjects (average treatment effect, ATE)
+#>   Intervals: percentile bootstrap, 100 of 100 samples (models refitted in every sample)
+#> 
+#> Risk by treatment, standardisation (g-formula)
+#>   time  level   risk          95% CI
+#>    5       no  0.390  0.372 to 0.416
+#>   10       no  0.610  0.581 to 0.635
+#>    5      yes  0.315  0.277 to 0.350
+#>   10      yes  0.518  0.465 to 0.564
+#> 
+#> Risk difference and risk ratio
+#>   time   contrast  difference            95% CI  ratio       95% CI       p
+#>    5    yes vs no      -0.076  -0.120 to -0.036   0.81  0.69 to 0.91  0.001
+#>   10    yes vs no      -0.092  -0.148 to -0.042   0.85  0.75 to 0.93  0.002
+#> 
+#> Risk by treatment, inverse probability of treatment weighting
+#>   time  level   risk          95% CI
+#>    5       no  0.388  0.370 to 0.414
+#>   10       no  0.611  0.581 to 0.638
+#>    5      yes  0.337  0.274 to 0.386
+#>   10      yes  0.512  0.422 to 0.583
+#> 
+#> Risk difference and risk ratio
+#>   time   contrast  difference            95% CI  ratio       95% CI       p
+#>    5    yes vs no      -0.051   -0.127 to 0.004   0.87  0.68 to 1.01  0.155
+#>   10    yes vs no      -0.099  -0.204 to -0.022   0.84  0.67 to 0.96  0.029
+#> 
+#> Risk by treatment, augmented inverse probability of treatment weighting (AIPTW)
+#>   time  level   risk          95% CI
+#>    5       no  0.388  0.369 to 0.414
+#>   10       no  0.608  0.577 to 0.636
+#>    5      yes  0.334  0.274 to 0.381
+#>   10      yes  0.510  0.428 to 0.560
+#> 
+#> Risk difference and risk ratio
+#>   time   contrast  difference            95% CI  ratio       95% CI       p
+#>    5    yes vs no      -0.054  -0.119 to -0.002   0.86  0.69 to 1.00  0.116
+#>   10    yes vs no      -0.098  -0.191 to -0.046   0.84  0.70 to 0.92  0.014
+#> 
+#> Reading:
+#> - At t = 10, had everyone had hormon = no, the risk would have been 61.0%.
+#> - At t = 10, had everyone had hormon = yes, the risk would have been 51.8%.
+#> - yes vs no: -9.2 percentage points (95% CI -14.8 to -4.2); the interval excludes 0.
+#> - The methods differ by at most 2.2 percentage points: they agree reasonably; the methods rest on different models (outcome vs treatment).
+#> 
+#> Treatment model: balance and weights
+#>   level     n  effective n  largest weight
+#>   no     1207         1173             1.4
+#>   yes     339          199             3.5
+#>   largest standardised mean difference: 0.87 before, 0.11 after weighting (below 0.1 is usually taken as balanced)
+#> 
+#> Assumptions:
+#> - No unmeasured confounding: the covariates of the model include every common cause of treatment and outcome.
+#> - Positivity: every subject could have received every treatment.
+#> - A correct outcome model (g-formula) or treatment model (IPW); method = "both" compares the two. AIPTW stays consistent when the outcome model or the treatment model is wrong, provided the other one and the censoring model are right.
+#> 
+#> Methods: Robins (1986); Cole & Hernan (2004); Austin & Stuart (2015); Bang & Robins (2005); Tsiatis (2006);
+#>   Bai et al. (2013); Hernan & Robins (2020); Efron & Tibshirani (1993). Full references: sx_references(fit).
+```
+
+The models are refitted in each of the 100 bootstrap samples, which takes up to a minute; the result shown was computed
+beforehand by this code (script `precompute/adjusted_effect_fit.R`).
+
+Read three things. The **balance** of the covariates after weighting: standardised mean differences near 0 show that
+the treatment model removed the measured differences. The **agreement** of the three estimators: they rest on
+different models. The **difference of risks** with its interval, which answers the question on the scale a patient
+understands.
+
+
+``` r
+plot(a, xlim = c(0, 10))
+```
+
+![Risk of death had all women been treated or untreated, up to 10 years.](figures/adjusted-effect-adjusted-plot-1.png)
+
+The figure stops at 10 years. Later few treated women remain under observation and the weighted estimates become
+erratic (the AIPTW curve can even fall), so they are not to be read.
+
+*A sentence for a report:* "Standardised to the node-positive population, the 10-year risk of death was about 9
+percentage points lower with hormonal treatment than without it (g-formula, IPW and AIPTW agree), assuming no
+unmeasured confounding."
+
+## For which patients is the question asked?
+
+The answer above is for the whole population. The effect among those who were in fact treated (`"ATT"`), or among the
+patients for whom both decisions were common (`"overlap"`), are other questions:
+
+
+``` r
+for (who in c("ATE", "ATT", "overlap")) {
+  e <- adjusted_risk(fit, d, "hormon", times = 10, method = "ipw", ps_formula = ps, B = 0, estimand = who)
+  e <- as.data.frame(e, what = "contrast")
+  cat(sprintf("%-8s difference %.3f (95%% CI %.3f to %.3f)\n", who, e$difference, e$lower, e$upper))
+}
+#> ATE      difference -0.116 (95% CI -0.204 to -0.027)
+#> ATT      difference -0.062 (95% CI -0.143 to 0.019)
+#> overlap  difference -0.069 (95% CI -0.149 to 0.010)
+```
+
+The differences are smaller among the treated and in the overlap, where no woman gets an extreme weight. The
+estimand is chosen from the question, not from the result.
+
+## Does the effect differ between patients?
+
+A causal forest (Wager and Athey 2018; Cui et al. 2023) estimates the gain in years lived within 10 years for each
+covariate profile, without a model of the interaction.
+
+
+``` r
+cf <- causal_forest(Event(years, death) ~ age + meno + size + grade + nodes + pgr + er, d,
+                    treatment = "hormon", horizon = 10, ntree = 2000, seed = 1, rng = "core", threads = 2)
+cf
+#> Causal survival forest
+#> 
+#> Effect: restricted mean survival time to 10, hormon = yes minus no
+#> Rows: 1546 (1207 no, 339 yes), trees: 2000
+#> 
+#> Average effect: 0.5879 (se 0.2272, 95% interval 0.1426 to 1.0333)
+#> Out-of-bag effects of the rows: 10% 0.4387, median 0.6684, 90% 0.9934
+#> See plot(x, "groups") before reading differences between rows as real.
+#> 
+#> Methods: Athey, Tibshirani & Wager (2019); Cui et al. (2023). See sx_references().
+average_effect(cf)
+#>    estimate        se    lower    upper    n
+#> 1 0.5879441 0.2272379 0.142566 1.033322 1546
+```
+
+The average gain is about 0.6 years of life within ten years (95% interval 0.1 to 1.0). Differences between individual estimates are noisy;
+they generate hypotheses, they do not establish who benefits.
+
+## Through which event does the treatment act?
+
+Hormonal treatment is meant to prevent recurrence. It could also act on death without recurrence, for instance by
+side effects. **Separable effects** (Stensrud et al. 2022) ask what would happen if the two parts could be given
+separately. Here cause 1 is recurrence and cause 2 is death before recurrence.
+
+
+``` r
+e <- d
+e$t <- ifelse(e$recur == 1, e$rtime, e$dtime) / 365.25
+e$status <- ifelse(e$recur == 1, 1L, 2L * e$death)
+se <- separable_effects(Event(t, status) ~ age10 + meno + size + factor(grade) + log(nodes + 1), e,
+                        treatment = "hormon", breaks = seq(0, 10, 0.25), times = c(5, 10), B = 50, seed = 1)
+se
+#> Separable effects of hormon on cause 1 with a competing event (all other causes)
+#>   Treatment: hormon (a = 0: no, a = 1: yes)   subjects: 1546   events within the grid: 957 of interest, 92 competing, 320 censored
+#>   Grid: 40 intervals from 0 to 10; hazards: pooled logistic on poly(k, 3) + hormon + age10 + meno + size + factor(grade) + log(nodes + 1)
+#>   Intervals: percentile bootstrap, 50 of 50 samples (models refitted in every sample)
+#> 
+#> Cumulative incidence of cause 1, parametric g-formula (Stensrud et al. 2020, eq. 10)
+#>   time  (a_Y, a_D)   risk          95% CI
+#>    5        (0, 0)  0.560  0.539 to 0.587
+#>   10        (0, 0)  0.686  0.667 to 0.709
+#>    5        (0, 1)  0.563  0.545 to 0.587
+#>   10        (0, 1)  0.691  0.669 to 0.715
+#>    5        (1, 0)  0.459  0.410 to 0.494
+#>   10        (1, 0)  0.584  0.518 to 0.629
+#>    5        (1, 1)  0.461  0.409 to 0.495
+#>   10        (1, 1)  0.589  0.518 to 0.632
+#> 
+#> Effects (risk difference and risk ratio)
+#>   time              effect        contrast  difference            95% CI  ratio       95% CI 
+#>    5                 total  (1,1) vs (0,0)      -0.099  -0.162 to -0.057   0.82  0.71 to 0.90
+#>   10                 total  (1,1) vs (0,0)      -0.097  -0.163 to -0.055   0.86  0.76 to 0.92
+#>    5      direct (a_D = 0)  (1,0) vs (0,0)      -0.101  -0.165 to -0.058   0.82  0.70 to 0.89
+#>   10      direct (a_D = 0)  (1,0) vs (0,0)      -0.102  -0.171 to -0.057   0.85  0.75 to 0.92
+#>    5    indirect (a_Y = 1)  (1,1) vs (1,0)       0.002   -0.003 to 0.006   1.00  0.99 to 1.01
+#>   10    indirect (a_Y = 1)  (1,1) vs (1,0)       0.004   -0.006 to 0.014   1.01  0.99 to 1.02
+#> 
+#> Reading:
+#> - At t = 10 the total effect is -9.7 percentage points = direct effect -10.2 (through the component acting on cause 1) + indirect effect +0.4 (through the component acting on the competing event).
+#> - The indirect effect is the part of the effect that arises because the treatment changes the risk of the competing event.
+#> 
+#> Assumptions (Stensrud et al. 2020, sec. 5):
+#> - Dismissible component conditions: one component of the treatment acts on the event of interest only, the other on the competing event only (not testable in a two-arm study).
+#> - The two components exist at least as hypothetical treatments that could be given in the four combinations.
+#> - The covariates contain the common causes of treatment and the events and of the two events; positivity.
+#> - Correct pooled logistic models (hazards; for the weighted estimators also censoring and, unless randomised, treatment).
+#> 
+#> Methods: Stensrud et al. (2020); Stensrud et al. (2021); Efron & Tibshirani (1993). Full references:
+#>   sx_references(fit).
+```
+
+The *direct* effect is the part acting on recurrence itself; the *indirect* part works through changing who is alive to
+have a recurrence. The indirect part is near zero: the lower incidence of recurrence is not produced by more deaths
+without recurrence. This reading needs assumptions that the data cannot test, above all that the treatment can be
+split into the two parts and that no unmeasured factor affects both events.
+
+## Which estimator? A simulation with known truth
+
+500 patients; treatment depends on two covariates; the difference in the risk of death by time 3 is known. The
+analyst's models are linear. The script `precompute/adjusted_effect_sim.R` (500 replicates, `sim_study()`) produced
+the table.
+
+
+
+
+
+Table: bias of the difference in risk
+
+|scenario              | crude| g-formula|    IPW|  AIPTW|
+|:---------------------|-----:|---------:|------:|------:|
+|both models right     | 0.192|     0.002|  0.001|  0.000|
+|outcome model wrong   | 0.161|     0.012| -0.002| -0.003|
+|treatment model wrong | 0.103|     0.002|  0.023|  0.002|
+|unmeasured confounder | 0.250|     0.192|  0.195|  0.195|
+
+
+
+Table: rmse of the difference in risk
+
+|scenario              | crude| g-formula|   IPW| AIPTW|
+|:---------------------|-----:|---------:|-----:|-----:|
+|both models right     | 0.197|     0.033| 0.045| 0.044|
+|outcome model wrong   | 0.167|     0.035| 0.047| 0.049|
+|treatment model wrong | 0.113|     0.033| 0.050| 0.043|
+|unmeasured confounder | 0.254|     0.196| 0.199| 0.199|
+
+
+
+* **Both models right:** the crude comparison is wrong by 19 percentage points; all three adjusted estimators are
+  unbiased, and the g-formula is the most precise.
+* **Outcome model wrong:** the g-formula is slightly biased; IPW and AIPTW are not.
+* **Treatment model wrong:** IPW is biased; the g-formula and AIPTW are not.
+* **Unmeasured confounder:** every adjusted method fails by the same 19 points. No estimator repairs a variable that was not
+  recorded.
+
+AIPTW is a sensible default: it survives one wrong model, at a small cost in precision.
+
+## When not to use these methods
+
+* Important confounders are not recorded, as in the last scenario.
+* Treatment is (nearly) always or never given for some profiles: the printed range of propensity scores and the
+  trimming show this; then the question cannot be answered for those patients. `estimand = "overlap"` answers it for the
+  patients whose treatment was open (Li, Morgan and Zaslavsky 2018), and `estimand = "ATT"` for those who were treated.
+* Treatment starts during follow-up or changes over time: the methods above are for a treatment fixed at time zero.
+* Covariates measured after the start of treatment must not be adjusted for.
+
+## Using your own data
+
+1. Write down the question as two hypothetical populations and a time horizon.
+2. Choose confounders from subject knowledge, before looking at outcomes.
+3. Fit the outcome model and give a treatment model in `ps_formula`; use `method = "all"`.
+4. Check balance and the range of propensity scores: `plot(x, which = "balance")` and `plot(x, which = "propensity")`.
+5. Use more bootstrap replicates (`B = 1000`) for a publication.
+
+## References
+
+Cui Y, Kosorok MR, Sverdrup E, Wager S, Zhu R (2023). Estimating heterogeneous treatment effects with right-censored
+data via causal survival forests. *Journal of the Royal Statistical Society B* 85:179-211.
+
+Li F, Morgan KL, Zaslavsky AM (2018). Balancing covariates via propensity score weighting. *Journal of the American
+Statistical Association* 113:390-400.
+
+Ozenne BMH, Scheike TH, Staerk L, Gerds TA (2020). On the estimation of average treatment effects with
+right-censored time to event outcome and competing risks. *Biometrical Journal* 62:751-763.
+
+Royston P, Altman DG (2013). External validation of a Cox prognostic model: principles and methods. *BMC Medical
+Research Methodology* 13:33.
+
+Stensrud MJ, Young JG, Didelez V, Robins JM, Hernan MA (2022). Separable effects for causal inference in the
+presence of competing events. *Journal of the American Statistical Association* 117:175-183.
+
+Wager S, Athey S (2018). Estimation and inference of heterogeneous treatment effects using random forests. *Journal
+of the American Statistical Association* 113:1228-1242.
+
+The output on this page was computed beforehand, with the versions below, from the file `vignettes/source/adjusted-effect.Rmd` of the
+source package.
+
+
+``` r
+sessionInfo()
+#> R version 4.6.2 (2026-10-29 ucrt)
+#> Platform: x86_64-w64-mingw32/x64
+#> Running under: Windows 11 x64 (build 28000)
+#> 
+#> Matrix products: default
+#>   LAPACK version 3.12.1
+#> 
+#> locale:
+#> [1] LC_COLLATE=English_United States.utf8 
+#> [2] LC_CTYPE=English_United States.utf8   
+#> [3] LC_MONETARY=English_United States.utf8
+#> [4] LC_NUMERIC=C                          
+#> [5] LC_TIME=English_United States.utf8    
+#> 
+#> time zone: Asia/Tehran
+#> tzcode source: internal
+#> 
+#> attached base packages:
+#> [1] stats     graphics  grDevices utils     datasets  methods   base     
+#> 
+#> other attached packages:
+#> [1] SurvX_1.1.0
+#> 
+#> loaded via a namespace (and not attached):
+#>  [1] digest_0.6.39   R6_2.6.1        fastmap_1.2.0   Matrix_1.7-8   
+#>  [5] xfun_0.63       lattice_0.23-1  splines_4.6.2   cachem_1.1.0   
+#>  [9] parallel_4.6.2  knitr_1.52      htmltools_0.5.9 rmarkdown_2.32 
+#> [13] lifecycle_1.0.5 cli_3.6.6       S7_1.0.1        grid_4.6.2     
+#> [17] sass_0.5.0      jquerylib_0.1.4 compiler_4.6.2  tools_4.6.2    
+#> [21] evaluate_1.0.5  bslib_0.12.0    survival_3.8-13 yaml_2.3.12    
+#> [25] otel_0.3.0      rlang_1.3.0     jsonlite_2.0.0
+```

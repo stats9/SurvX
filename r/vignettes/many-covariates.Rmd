@@ -1,0 +1,237 @@
+---
+title: "9. Many covariates and non-linear effects"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{9. Many covariates and non-linear effects}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+<!-- Written by source/build.R from source/many-covariates.Rmd: edit that file, not this one. -->
+
+
+
+## The question
+
+With many candidate covariates, unknown shapes and possible interactions, which covariates matter, how, and does a
+flexible model predict better than a simple one?
+
+## The data
+
+Node-positive breast cancer from `rotterdam` (survival package; Royston and Altman 2013); the event is death.
+
+
+``` r
+library(SurvX)
+d <- subset(survival::rotterdam, nodes > 0)
+d$years <- d$dtime / 365.25
+d$size <- factor(d$size)
+f <- Event(years, death) ~ age + meno + size + grade + nodes + pgr + er + hormon
+```
+
+## A survival forest
+
+
+``` r
+rf <- rforest(f, d, ntree = 500, seed = 1, rng = "core")
+rf
+#> Survival forest
+#> 
+#> Rows: 1546, covariates: 8, events: 877
+#> Trees: 500, covariates tried per node: 3, smallest terminal node: 15
+#> Splits: logrank, 10 random cut points
+#> Rows per tree: 0.632 of the rows without replacement
+#> 
+#> Out-of-bag error:
+#>   1 - C: 0.3141
+#> 
+#> Methods: Breiman (2001); Ishwaran et al. (2008, 2014). See sx_references().
+```
+
+The out-of-bag error (1 - C) is computed for each subject from the trees that did not see them.
+
+
+``` r
+vi <- importance(rf, seed = 1)
+vi
+#> Variable importance (permute)
+#> 
+#>  variable outcome importance
+#>     nodes   1 - C     0.0409
+#>       pgr   1 - C     0.0119
+#>       age   1 - C     0.0057
+#>      size   1 - C     0.0054
+#>        er   1 - C     0.0028
+#>    hormon   1 - C     0.0018
+#>     grade   1 - C     0.0012
+#>      meno   1 - C    -0.0005
+min_depth(rf)
+#> Minimal depth (threshold 2.21)
+#> 
+#>  variable depth selected
+#>     nodes  0.89     TRUE
+#>      size  1.50     TRUE
+#>       age  1.57     TRUE
+#>       pgr  1.91     TRUE
+#>        er  2.46    FALSE
+#>      meno  3.42    FALSE
+#>     grade  3.89    FALSE
+#>    hormon  5.17    FALSE
+```
+
+
+``` r
+plot(vi)
+```
+
+![Permutation importance of the covariates.](figures/many-covariates-importance-plot-1.png)
+
+The number of involved nodes dominates; progesterone receptor, age and size follow. Importance measures what the
+forest uses, not a causal effect, and correlated covariates share it.
+
+
+``` r
+pd <- partial_dependence(rf, variable = "nodes", times = 5)
+plot(pd)
+```
+
+![Average predicted survival at 5 years as the number of nodes changes.](figures/many-covariates-partial-1.png)
+
+The effect of nodes is strong at small numbers and levels off: a straight term in a Cox model would miss this. A
+single tree that is closest to the forest helps to see the main splits, but it is not the forest:
+
+
+``` r
+plot(representative_tree(rf), max_depth = 2)
+```
+
+![The first splits of the tree closest to the forest.](figures/many-covariates-tree-1.png)
+
+The curves in the boxes are the survival of the women in that node. `forest_tree(rf, k)` gives any single tree.
+
+## A sparse regression for one of several events
+
+When an interpretable model of the incidence of one event is wanted, a penalised Fine-Gray model selects
+coefficients (Fu et al. 2017).
+
+
+``` r
+e <- d
+e$t <- ifelse(e$recur == 1, e$rtime, e$dtime) / 365.25
+e$status <- ifelse(e$recur == 1, 1L, 2L * e$death)
+p <- fg_path(Event(t, status) ~ age + meno + size + grade + log(nodes + 1) + pgr + er + hormon + chemo, e,
+             cause = 1, seed = 1)
+p
+#> Penalised Fine-Gray regression (LASSO), cause 1
+#> n = 1546, events of the cause = 974, columns = 10; 100 values of lambda from 0.2722 to 2.722e-05
+#> 
+#> lambda = 0.001234 chosen by 10-fold cross-validation (largest criterion); one-standard-error rule: 0.04234
+#> 
+#> 10 of 10 columns have a non-zero coefficient:
+#>                      coef    sHR
+#>   age             -0.0241  0.976
+#>   meno             0.2730  1.314
+#>   size20-50        0.2418  1.274
+#>   size>50          0.4216  1.524
+#>   grade            0.2571  1.293
+#>   log(nodes + 1)   0.5191  1.681
+#>   pgr             -0.0001  1.000
+#>   er              -0.0003  1.000
+#>   hormon          -0.4068  0.666
+#>   chemo           -0.4697  0.625
+#> 
+#> Methods: Fine & Gray (1999); Fu et al. (2017); Friedman et al. (2010); Kawaguchi et al. (2021);
+#>   Tibshirani (1997); Simon et al. (2011). Full references: sx_references(fit).
+```
+
+
+``` r
+plot(p)
+```
+
+![Coefficients along the penalty.](figures/many-covariates-path-plot-1.png)
+
+The value of the penalty with the best cross-validated fit keeps every term here; the one-standard-error rule gives a
+smaller model. Coefficients of a penalised fit are shrunk and have no ordinary confidence intervals.
+
+## Forest or regression? A simulation with known truth
+
+600 subjects, six covariates, Brier score at time 3 on 5000 new subjects. Script: `precompute/forest_sim.R`
+(100 data sets per mechanism).
+
+
+
+Table: Brier score on new subjects (smaller is better)
+
+|mechanism                     | Cox, linear terms| survival forest|
+|:-----------------------------|-----------------:|---------------:|
+|linear effects                |             0.178|           0.188|
+|U-shaped effect               |             0.205|           0.184|
+|interaction of two covariates |             0.239|           0.220|
+
+
+
+With linear effects the Cox model is better: the forest spends data on a shape that is already known. With a U-shaped
+effect or an interaction that was not specified, the forest is better. A Cox model given the right terms would win
+again; the forest is for the case where they are not known.
+
+## When not to use these methods
+
+* Few events: a forest needs more data than a regression to find the same effect.
+* The aim is one effect with an interval: use a regression model (documents 1 and 4).
+* Importance values are unstable among correlated covariates and depend on the seed.
+
+## Using your own data
+
+1. Fix `seed` and `rng = "core"` for reproducible results.
+2. Compare with a regression model by `compare_models()` before preferring the forest.
+3. Look at partial dependence for the shape, then consider writing it into a regression model.
+
+## References
+
+Breiman L (2001). Random forests. *Machine Learning* 45:5-32.
+
+Fu Z, Parikh CR, Zhou B (2017). Penalized variable selection in competing risks regression. *Lifetime Data Analysis*
+23:353-376.
+
+Ishwaran H, Kogalur UB, Blackstone EH, Lauer MS (2008). Random survival forests. *Annals of Applied Statistics*
+2:841-860.
+
+All sources of the methods: `sx_references(rf)`.
+
+The output on this page was computed beforehand, with the versions below, from the file `vignettes/source/many-covariates.Rmd` of the
+source package.
+
+
+``` r
+sessionInfo()
+#> R version 4.6.2 (2026-10-29 ucrt)
+#> Platform: x86_64-w64-mingw32/x64
+#> Running under: Windows 11 x64 (build 28000)
+#> 
+#> Matrix products: default
+#>   LAPACK version 3.12.1
+#> 
+#> locale:
+#> [1] LC_COLLATE=English_United States.utf8  LC_CTYPE=English_United States.utf8   
+#> [3] LC_MONETARY=English_United States.utf8 LC_NUMERIC=C                          
+#> [5] LC_TIME=English_United States.utf8    
+#> 
+#> time zone: Asia/Tehran
+#> tzcode source: internal
+#> 
+#> attached base packages:
+#> [1] stats     graphics  grDevices utils     datasets  methods   base     
+#> 
+#> other attached packages:
+#> [1] SurvX_1.1.0
+#> 
+#> loaded via a namespace (and not attached):
+#>  [1] digest_0.6.39   R6_2.6.1        fastmap_1.2.0   Matrix_1.7-8    xfun_0.63       lattice_0.23-1 
+#>  [7] splines_4.6.2   cachem_1.1.0    parallel_4.6.2  knitr_1.52      htmltools_0.5.9 rmarkdown_2.32 
+#> [13] lifecycle_1.0.5 cli_3.6.6       S7_1.0.1        grid_4.6.2      sass_0.5.0      jquerylib_0.1.4
+#> [19] compiler_4.6.2  tools_4.6.2     evaluate_1.0.5  bslib_0.12.0    survival_3.8-13 yaml_2.3.12    
+#> [25] otel_0.3.0      rlang_1.3.0     jsonlite_2.0.0
+```
+
+

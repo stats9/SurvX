@@ -1,0 +1,4 @@
+"mechanism","reject","stop_first","stop_second","mean_months"
+"no effect",0.0505,0,0.0115,31.1913551647527
+"hazard ratio 0.7 (as planned)",0.905,0.038,0.5385,28.3706998520991
+"effect starts after 6 months",0.8795,5e-04,0.31,32.2121854047009

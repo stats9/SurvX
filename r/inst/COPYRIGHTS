@@ -1,0 +1,49 @@
+SurvX is distributed under GPL (>= 3). Section 1 lists the parts of its C++ code that are ported or
+adapted from other software; their licences are compatible with GPL (>= 3).
+
+
+1. Code ported or adapted from other software
+---------------------------------------------
+
+src/survcore/tests.hpp
+  gray_test(): the variance computation is a C++ port of the Fortran routine crstm (src/crstm.f)
+  of the R package cmprsk.
+  Copyright (C) 2000 Robert Gray. Licence: GPL (>= 2).
+
+src/survcore/toolkit.hpp
+  C++ ports of routines of R (https://www.R-project.org). Licence: GPL (>= 2).
+  r_signif()    src/nmath/fprec.c      Copyright (C) 2000-2025 The R Core Team
+                                       Copyright (C) 1998 Ross Ihaka
+  r_round()     src/nmath/fround.c     Copyright (C) 2000-2020 The R Core Team
+                                       Copyright (C) 1998 Ross Ihaka
+  r_pow_di(), r_pow(), r_fmod(), r_idiv(), r_logbase()
+                src/main/arithmetic.c  Copyright (C) 1998-2026 The R Core Team
+                                       Copyright (C) 2003-2023 The R Foundation
+                                       Copyright (C) 1995-1997 Robert Gentleman and Ross Ihaka
+  pretty_r()    src/appl/pretty.c      Copyright (C) 1995-2025 The R Core Team
+
+src/survcore/formulafn.hpp
+  C++ ports of routines of R. Licence: GPL (>= 2).
+  cut_breaks()  src/library/base/R/cut.R
+                                       Copyright (C) 1995-2018 The R Core Team
+  bincode()     src/main/util.c        Copyright (C) 1997-2026 The R Core Team
+                                       Copyright (C) 1995, 1996 Robert Gentleman and Ross Ihaka
+
+src/survcore/assess.hpp
+  dpik_box(): adapted from the functions dpik and bkfe of the R package KernSmooth 2.23 by
+  Matt Wand (R port by Brian Ripley), with a direct sum in place of the fast Fourier transform.
+  Licence: Unlimited.
+
+
+2. Rules defined by other software, implemented independently
+-------------------------------------------------------------
+
+The code of these rules was written for SurvX; the software is named because it defines the rule.
+
+src/survcore/rforest.hpp
+  Split rule "Brier score gradient": defined by the R package randomForestSRC 3.10.0; split rule
+  "conservation of events": defined by the R package randomSurvivalForest 3.6.4; both by
+  Hemant Ishwaran and Udaya B. Kogalur.
+
+src/survcore/expand.hpp
+  time_fix(): the rule for tied times of aeqSurv() of the R package survival by Terry M. Therneau.

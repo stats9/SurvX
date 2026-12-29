@@ -1,0 +1,23 @@
+{
+  "name": "tt_effect",
+  "title": "Hazard ratio at chosen times for time-varying coefficients",
+  "aliases": "tt_effect",
+  "description": "For a Cox model with 'tt()' terms (see 'cox'), the hazard ratio of each such\ncovariate at the requested times, \\exp\\{beta + gamma\\, g(t)\\}, with a Wald\nconfidence interval. It turns the two coefficients of a time-varying effect into the\nquantity to report: \"the hazard ratio of treatment was 0.55 at 6 months and 0.85 at\n3 years\".\n\n*Use it when* a Cox model has a time-varying coefficient (a 'tt()' term, usually\nadded because 'ph_test' rejected proportional hazards) and the effect is to be\nreported at chosen times.\n\n*Use something else when* the change of the effect over time is to be estimated\nwithout choosing a function of time: 'time_effects' (piecewise effects), or\n'landmark' for effects among those still at risk at later times.",
+  "usage": "tt_effect(fit, times = NULL, level = 0.95)",
+  "arguments": {
+    "fit": "a model fitted by 'cox' with 'tt()' terms.",
+    "times": "the times (positive) at which the effect is wanted; default the quartiles of the\nevent times.",
+    "level": "confidence level."
+  },
+  "details": "For a covariate x entered as 'x + tt(x)' with 'tt = g', the log hazard ratio at time\nt is beta + gamma g(t) with variance V_{betabeta} + g(t)^2 V_{gammagamma} + 2 g(t)\nV_{betagamma}. When 'x' itself is not in the model, beta = 0.",
+  "value": "A data frame with 'term', 'time', 'g' (the value of the function of time), 'log_hr',\n'se', 'hr', 'lower' and 'upper'.",
+  "sections": {
+    "Interpreting the result": "Each row gives the hazard ratio of one unit of the covariate (or of a factor level\nagainst the reference) at one time, among subjects still at risk at that time. 'hr =\n0.55' at 'time = 0.5' means that, at that moment, the hazard of subjects with the\ncovariate is 45% lower. A hazard ratio that moves towards 1 over time is a fading\neffect; one that crosses 1 is an effect that reverses. The limits are pointwise (one\ntime at a time). The shape of the change is the one imposed by the chosen function\ng; times outside the range of the event times extrapolate that function.",
+    "Messages and common problems": "\"fit must be a cox() model with tt() terms\": the function only applies to such fits;\nfor a model without 'tt()', the hazard ratio is constant and is in 'estimates(fit)'.",
+    "Works with": "Fits of 'cox' with 'tt()' terms, including strata, weights, clusters (robust\nvariance) and delayed entry, since it uses only the coefficients and their\ncovariance matrix. 'estimates', 'summary' and 'coef' give the raw coefficients beta\nand gamma; 'predict', 'ph_test' and 'cindex' refuse 'tt()' models with a message\nthat points to this function, and the other evaluators refuse them with a message."
+  },
+  "references": "Therneau TM, Grambsch PM (2000). Modeling Survival Data: Extending the Cox Model.\nSpringer, Chapter 6.\n\nCox DR (1972). Regression models and life-tables (with discussion). Journal of the\nRoyal Statistical Society, Series B 34:187-220.\n\nWald A (1943). Tests of statistical hypotheses concerning several parameters when\nthe number of observations is large. Transactions of the American Mathematical\nSociety 54:426-482.\n\nThe same list, with the sources of every function of the package:\n'sx_references(\"tt_effect\")'.",
+  "seealso": "'cox', 'ph_test'.",
+  "examples": "set.seed(4)\nn <- 300\nx <- rbinom(n, 1, 0.5)\nt <- rweibull(n, ifelse(x == 1, 0.7, 1.5), 3); cens <- runif(n, 0, 6)\nd <- data.frame(time = pmin(t, cens), status = as.integer(t <= cens), x = x)\nfit <- cox(Event(time, status) ~ x + tt(x), d, tt = function(t) log(t))\ntt_effect(fit, times = c(0.5, 1, 2, 4))",
+  "links": ["cox", "ph_test", "time_effects", "landmark", "estimates", "cindex"]
+}

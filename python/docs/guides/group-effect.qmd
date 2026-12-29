@@ -1,0 +1,223 @@
+---
+title: "1. Does a group or treatment change survival?"
+order: 1
+---
+
+## The question
+
+Two groups of patients were followed until death or the end of the study. Does the group change survival, by how
+much, and does the difference stay the same over time? These are three questions, and a single p-value answers
+only the first.
+
+This document works through them for a randomised trial, and then for a comparison in which another event can
+prevent the one of interest.
+
+## The data
+
+`colon` (from the R package survival) comes from a trial of adjuvant chemotherapy after surgery for colon cancer (Moertel et
+al. 1990). The comparison here is levamisole plus fluorouracil (`Lev+5FU`) against observation (`Obs`), with death
+as the event.
+
+```{python}
+import numpy as np
+import pandas as pd
+import survx
+
+pd.set_option("display.width", 110, "display.max_columns", None)
+```
+
+```{python}
+d = pd.read_csv("../data/colon.csv")
+d = d[(d["etype"] == 2) & (d["rx"] != "Lev")].copy()
+d["rx"] = pd.Categorical(d["rx"], ["Obs", "Lev+5FU"])        # first level (Obs) is the reference
+d["years"] = d["time"] / 365.25
+d = d.dropna(subset=["years", "status", "rx", "age", "sex", "node4", "extent"])
+print(pd.crosstab(d["rx"], d["status"]))
+```
+
+## Look before testing
+
+```{python}
+#| fig-cap: "Kaplan-Meier estimates of survival with 95% confidence bands and numbers at risk."
+k = survx.km("Event(years, status) ~ rx", d)
+print(k)
+k.plot(conf_int=True, xlab="Years", title="Survival after surgery for colon cancer");
+```
+
+The curves separate and stay separated. The median is reached only under observation. The table under the figure
+says how much information there is at each time; the curves are not to be read where few patients remain.
+
+The hazard shows *when* the deaths happen:
+
+```{python}
+#| fig-cap: "Smoothed hazard of death in each arm."
+h = survx.hazard_np("Event(years, status) ~ rx", d)
+h.plot(xlab="Years", title="Death rate over follow-up");
+```
+
+Under observation the death rate rises over the first two years and then falls; under treatment it stays nearly
+flat. The difference between the arms is concentrated between years 1 and 4. Kernel estimates are uncertain at the ends of follow-up; a
+warning appears where no event lies within one bandwidth.
+
+## Is there a difference?
+
+```{python}
+logrank = survx.logrank_test(d["years"], d["status"], d["rx"])
+peto = survx.logrank_test(d["years"], d["status"], d["rx"], rho=1)
+five = survx.fixed_time_test(d["years"], d["status"], d["rx"], t0=5)
+print({"logrank": logrank.p_value, "peto_peto": peto.p_value, "survival_at_5_years": five.p_value})
+print(five.estimates)
+```
+
+The log-rank test compares the whole follow-up and has most power when the hazard ratio is constant; the
+Peto-Peto test (`rho=1`) gives more weight to early differences; `fixed_time_test()` asks only about survival at
+one time (Klein and Moeschberger 2003, section 7.8). The test is chosen in the protocol, before the data are seen.
+
+## How large is the difference?
+
+Two measures answer on different scales. The **hazard ratio** compares death rates:
+
+```{python}
+fit = survx.cox("Event(years, status) ~ rx + age + sex + node4 + extent", d)
+print(fit)
+```
+
+`node4` marks more than four positive lymph nodes and `extent` the depth of the tumour. In a randomised trial the
+adjustment is not needed to remove confounding; it sharpens the comparison within patients of similar prognosis.
+
+The **restricted mean time lost** compares years (Uno et al. 2014): the average time lost to death within the first five years.
+
+```{python}
+print(survx.rmtl_test("Event(years, status) ~ rx", d, tau=5, rng=1))
+```
+
+The treated arm lost about `r round(-12 * rm$difference, 1)` months less of the first five years. This needs no
+assumption about the hazards, but it depends on the horizon `tau`, which belongs in the protocol.
+
+## Does the effect stay the same?
+
+```{python}
+print(survx.ph_test(fit))
+```
+
+```{python}
+#| fig-cap: "Scaled Schoenfeld residuals of the treatment effect; a flat trend supports a constant hazard ratio."
+survx.ph_test(fit).plot(var="rxLev+5FU");
+```
+
+No evidence that the treatment effect changes (document 14 treats the case where one does). The global test is small because of `node4`, a covariate and not the
+treatment. `time_effects()` screens every term with Holm's adjustment and compares forms of change only for terms
+that fail the screen:
+
+```{python}
+te = survx.time_effects(fit, times=[1, 3, 5])
+print(te)
+```
+
+The test is that of Grambsch and Therneau (1994). All effects stay constant here. A test that is not significant does not prove proportional hazards; with few
+events it has little power.
+
+*A sentence for a report:* "Adjuvant levamisole plus fluorouracil was associated with a lower death rate than
+observation (hazard ratio 0.68, 95% CI 0.54 to 0.86); over the first five years, the mean time lost to death was
+1.33 years under observation and 1.03 years under treatment (difference 0.31 years, 95% CI 0.05 to 0.56)."
+
+What each variable adds to prediction, a different question from the size of an effect, is treated in document 13.
+
+## When another event can happen first
+
+In `mgus2` (Kyle et al. 2002) patients can progress to a plasma-cell malignancy (cause 1) or die without
+progression (cause 2). Is the cumulative incidence of progression different between women and men?
+
+```{python}
+m = pd.read_csv("../data/mgus2.csv")
+progressed = m["pstat"] == 1
+m["years"] = np.where(progressed, m["ptime"], m["futime"]) / 12
+m["status"] = np.where(progressed, 1, 2 * m["death"])
+m = m[m["years"] > 0]
+a = survx.aj("Event(years, status) ~ sex", m)
+```
+
+```{python}
+#| fig-cap: "Aalen-Johansen estimates of the cumulative incidence of progression (cause 1)."
+a.plot(cause=1, xlab="Years");
+```
+
+Three tests answer three versions of the question:
+
+```{python}
+gray = survx.gray_test(m["years"], m["status"], m["sex"], cause=1)          # subdistribution hazards (Gray 1988)
+pepe = survx.pepe_mori_test(m["years"], m["status"], m["sex"], cause=1)     # weighted difference of the curves
+area = survx.area_test(m["years"], m["status"], m["sex"], cause=1, rng=1)   # area between the curves
+print({"gray": gray.p_value, "pepe_mori": pepe.p_value, "area": area.p_value})
+print(survx.rmtl_test("Event(years, status) ~ sex", m, tau=20, cause=1, rng=1))
+```
+
+None of the three tests (Gray 1988; Pepe and Mori 1993; area between the curves) shows a difference. The time lost to progression within 20 years is about one year in both sexes. A test of
+the cause-specific hazard (`logrank_test()` with deaths censored) is a different question, about the rate among
+those still alive; see the document on absolute risk with competing events.
+
+## Which test? A simulation with known truth
+
+A two-arm trial with 400 patients, followed 3 to 6 years, in four situations: no effect; a constant hazard ratio
+of 0.70; an effect that starts after 1.5 years; an effect that lasts only 1.5 years. The script
+`r/vignettes/precompute/group_effect_sim.R` (2000 replicates, `sim_study()`) produced the table.
+
+```{python}
+s = pd.read_csv("../precomputed/group_effect_sim.csv")
+s.pivot(index="scenario", columns="method", values="rejection").round(3)
+```
+
+* **No effect:** all three keep the error rate near 0.05.
+* **Constant hazard ratio:** the log-rank test is the most powerful (0.81), the difference of restricted means the
+  least (0.73).
+* **Delayed effect:** all lose power; the Peto-Peto test (0.40) and the restricted mean up to 4 years (0.27), which
+  emphasise early times or stop early, lose most.
+* **Early effect:** the order reverses: restricted mean and Peto-Peto find it more often than the log-rank test.
+
+No test is best everywhere. The choice follows the expected shape of the effect, and is made before the analysis.
+
+## When not to use these methods
+
+* A comparison of groups that were not randomised needs adjustment for confounders, or the document on adjusted
+  effects; `km()` and the tests above do not adjust.
+* With crossing curves a single hazard ratio or a single test can say "no difference" where survival differs
+  greatly at particular times. Report curves and estimates at stated times.
+* Censoring that depends on the prognosis biases every method here.
+* Testing many subgroups or times inflates the error rate; `logrank_test()` does not adjust for it.
+
+## Using your own data
+
+1. Code `status` as 1 for the event and 0 for censoring (1, 2, ... for competing events).
+2. Put the reference group first: `pd.Categorical(g, ["control", "treated"])`.
+3. State in advance the test, the horizon `tau` and the adjustment variables.
+4. Read `ph_test()` and the curves before reporting one hazard ratio.
+5. Report the absolute difference at a meaningful time next to the hazard ratio.
+
+## References
+
+Gray RJ (1988). A class of K-sample tests for comparing the cumulative incidence of a competing risk. *Annals of
+Statistics* 16:1141-1154.
+
+Grambsch PM, Therneau TM (1994). Proportional hazards tests and diagnostics based on weighted residuals.
+*Biometrika* 81:515-526.
+
+Klein JP, Moeschberger ML (2003). *Survival Analysis: Techniques for Censored and Truncated Data*, 2nd ed.
+Springer.
+
+Kyle RA, Therneau TM, Rajkumar SV, et al. (2002). A long-term study of prognosis in monoclonal gammopathy of
+undetermined significance. *New England Journal of Medicine* 346:564-569.
+
+Moertel CG, Fleming TR, Macdonald JS, et al. (1990). Levamisole and fluorouracil for adjuvant therapy of resected
+colon carcinoma. *New England Journal of Medicine* 322:352-358.
+
+Pepe MS, Mori M (1993). Kaplan-Meier, marginal or conditional probability curves in summarizing competing risks
+failure time data? *Statistics in Medicine* 12:737-751.
+
+Uno H, Claggett B, Tian L, et al. (2014). Moving beyond the hazard ratio in quantifying the between-group
+difference in survival analysis. *Journal of Clinical Oncology* 32:2380-2385.
+
+All methods of a fitted object: `sx_references(fit)`.
+
+```{python}
+survx.show_versions();
+```

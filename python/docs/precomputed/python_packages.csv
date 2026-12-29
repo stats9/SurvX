@@ -1,0 +1,39 @@
+task,package,difference,n,survx_ms,package_ms,same_method,reason
+km(),lifelines,6.89e-14,50000,9.0,29.1,True,
+km(),scikit-survival,0.00e+00,50000,8.8,56.5,True,
+km(),statsmodels,3.61e-14,50000,8.5,1.7,True,
+rmst(),lifelines,2.85e-13,50000,1.4,28.7,True,
+logrank_test(),lifelines,3.44e-14,50000,5.0,105.3,True,
+logrank_test(),scikit-survival,9.32e-13,50000,5.4,983.8,True,
+logrank_test(strata=),statsmodels,3.25e-13,50000,5.5,15.8,True,
+gray_test(),pycmprsk,8.88e-15,50000,10.3,44.4,True,
+cox(),lifelines,1.71e-08,50000,24.0,2106.3,True,
+cox(),scikit-survival,8.66e-15,50000,24.4,1923.8,True,
+cox(),statsmodels,9.02e-09,50000,24.2,10427.1,True,
+"cox(), delayed entry",lifelines,9.79e-09,5000,3.4,1508.6,True,
+csc(),comprisk,2.44e-10,50000,30.6,79.2,True,
+fg(),comprisk,6.52e-10,50000,47.1,200.8,True,
+fg(),pycmprsk,8.95e-11,5000,4.5,12022.9,True,
+aj(),scikit-survival,5.55e-17,50000,39.2,161.5,True,
+"parsurv(), Weibull",lifelines,5.06e-06,50000,39.0,217.7,True,
+"parsurv(), log-normal",lifelines,1.41e-05,50000,40.1,1007.8,True,
+turnbull(),lifelines,3.30e-06,1000,0.5,12.1,True,
+pseudo_glm(),survml,1.10e-06,2000,9.7,2741.3,True,
+cindex(),scikit-survival,0.00e+00,5000,0.6,108.0,True,
+"cindex(), causes",comprisk,0.00e+00,50000,8.6,9.9,True,
+brier_score(),comprisk,2.50e-15,50000,16.5,29.6,True,
+auc_t(),comprisk,1.44e-13,50000,19.5,30.3,True,
+calibration(),comprisk,2.78e-15,50000,3.2,111.9,True,
+decision_curve(),dcurves,1.29e-14,5000,0.9,1784.7,True,
+roc_curve(),scikit-survival,7.56e-14,50000,20.8,261.3,True,
+"roc_curve(), binary",scikit-learn,8.10e-15,50000,5.8,7.5,True,
+gs_design(),gsdesign,1.11e-16,30,4.6,9.3,True,
+aj(),lifelines,2.20e-02,50000,30.0,139.8,False,lifelines moves tied times by random amounts
+"aj(variance = ""aalen"")",comprisk,8.86e-04,50000,34.1,349.1,False,comprisk uses the variance for data without ties also with ties
+cox(robust = True),lifelines,3.41e-04,5000,5.7,330.0,False,the robust variance of lifelines ignores tied times; equal without ties
+fixed_time_test(),lifelines,5.36e-04,50000,21.8,61.4,False,"lifelines tests log(-log S), SurvX the difference of S"
+brier_score(),scikit-survival,3.13e-03,50000,16.1,92.0,False,censoring weights at the event time instead of just before it; equal when the events are moved 1e-6 earlier
+auc_t(),scikit-survival,4.00e-04,50000,17.6,192.0,False,as for the Brier score
+"cindex(), causes",pycrr,4.48e-03,5000,0.7,70.6,False,pycrr counts every subject with the same time as a later one
+"brier_score(), causes",pycrr,1.44e-01,5000,1.4,3178.4,False,pycrr leaves out the subjects with a competing event
+gray_test(),pycrr,9.70e-02,5000,1.4,521.1,False,another statistic than that of Gray (1988)

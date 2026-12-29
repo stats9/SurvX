@@ -1,0 +1,22 @@
+{
+  "name": "min_depth",
+  "title": "Minimal depth of the covariates of a forest",
+  "aliases": "min_depth",
+  "description": "The depth, averaged over the trees, at which a covariate splits a node for the first\ntime (Ishwaran et al. 2010). Covariates that split close to the root (small depth)\nmatter; those below the threshold are selected.\n\n*Use it when* you want a second view of the importance that does not depend on the\nerror measure.\n\n*Use something else when* you want the size of the loss of accuracy ('importance')\nor the shape of an effect ('partial_dependence').",
+  "usage": "min_depth(object, ...)",
+  "arguments": {
+    "object": "a forest of 'rforest'.",
+    "...": "not used."
+  },
+  "value": "A data frame of class 'SurvXDepth' with 'variable', 'depth' and 'selected'; the\nthreshold is its attribute 'threshold'.",
+  "sections": {
+    "Interpreting the result": "Depth 0 is the root: a covariate with mean depth 1.2 is typically used in the first\nor second split; one with a depth above the threshold (the mean depth expected for a\ncovariate without effect) is not selected. The threshold is a rule of thumb and not\na test at a stated error rate.",
+    "Messages and common problems": "The function takes any forest of 'rforest' and has no messages of its own.",
+    "Works with": "'print()', 'plot()' and 'ggplot2::autoplot()' of the result; 'plot(fit, \"depth\")'\nand 'plot(fit, \"map\")' of the forest; 'summary()' of a forest lists the covariates\nby minimal depth.",
+    "Editing the figure and drawing it yourself": "The texts of the figure are arguments ('title', 'subtitle', 'xlab', 'ylab',\n'caption'; a string replaces the text of the package, 'NULL' removes it). The\nggplot2 figure ('ggplot2::autoplot()', or 'engine = \"ggplot2\"' where offered) is an\nordinary 'ggplot' object that is changed with '+', and the numbers drawn are in\n'p$data' and 'p$layers[[i]]$data'. Every base figure accepts 'xlim' and 'ylim'. See\n'SurvX-figures', also for what cannot be changed in a base figure."
+  },
+  "references": "Ishwaran H, Kogalur UB, Gorodeski EZ, Minn AJ, Lauer MS (2010). High-dimensional\nvariable selection for survival data. Journal of the American Statistical\nAssociation 105:205-217.\n\nAll references: 'sx_references(\"rforest\")'.",
+  "seealso": "'rforest', 'importance'",
+  "examples": "set.seed(1)\nd <- data.frame(x1 = rnorm(200), x2 = rnorm(200), x3 = rnorm(200))\nd$y <- d$x1 + d$x2^2 + rnorm(200)\nf <- rforest(y ~ x1 + x2 + x3, d, ntree = 100, seed = 1, rng = \"core\")\nmin_depth(f)",
+  "links": ["rforest", "importance", "partial_dependence", "SurvX-figures"]
+}

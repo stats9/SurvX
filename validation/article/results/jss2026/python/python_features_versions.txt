@@ -1,0 +1,1 @@
+survx 0.1.0; lifelines 0.30.3; scikit-survival 0.28.0; statsmodels 0.15.0; surpyval 0.34; comprisk 0.13.1; pycmprsk 1.0.0

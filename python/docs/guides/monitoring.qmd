@@ -1,0 +1,163 @@
+---
+title: "15. Monitoring a trial and changing it on the way"
+order: 15
+---
+
+## The question
+
+A trial is running and the data are looked at before the end. May it stop because the result is good, or because it is hopeless?
+The effect looks smaller than expected: may more patients be recruited? Every one of these decisions uses the data, and
+an ordinary analysis at the end then rejects a true null hypothesis too often. Document 10 plans the trial; this one is about what happens
+afterwards.
+
+## The design
+
+Two groups, a planned hazard ratio of 0.70, three analyses with O'Brien-Fleming type spending of a two-sided 5% error
+(Lan and DeMets 1983):
+
+```{python}
+import numpy as np
+import pandas as pd
+import survx
+
+pd.set_option("display.width", 110, "display.max_columns", None)
+```
+
+```{python}
+g = survx.gs_design(hr=0.7, power=0.9, alpha=0.05, sides=2, k=3, survival={"rate": np.log(2) / 24}, accrual=12, followup=24)
+print(g.to_frame()[["analysis", "events", "z_efficacy", "p_efficacy", "hr_efficacy"]].round(4))
+```
+
+## At a look
+
+Suppose the log-rank statistics of the first two looks are 1.2 and 2.1 (positive: fewer deaths under the new treatment).
+The second alone would give p = 0.036. The boundary at this look is 2.51:
+
+```{python}
+print(survx.gs_monitor(g, z=[1.2, 2.1])["decision"])
+```
+
+The trial goes on. **Repeated confidence intervals** (Jennison and Turnbull 1989) may be reported at every look, whatever is
+decided, and keep their joint level:
+
+```{python}
+r = survx.gs_rci(g, z=[1.2, 2.1])
+print(r)
+```
+
+```{python}
+#| fig-cap: "Repeated confidence intervals of the hazard ratio."
+survx.monitor_plot(r);
+```
+
+Looks rarely take place at the planned number of events. The spending function recomputes the boundary for the events that
+were observed:
+
+```{python}
+print(survx.gs_rci(g, z=[1.2, 2.1], events=[98, 240]))
+```
+
+## Is it still worth continuing?
+
+**Conditional power** is the probability of a significant result at the end, given what has been seen:
+
+```{python}
+print(survx.cond_power(z=2.1, events=223, events_final=335, hr=0.7))
+```
+
+It depends on what is assumed about the rest: the planned effect (`power_alternative`), the effect seen so far (`power_estimate`) or no
+effect (`power_null`). `curtail_bounds()` turns it round and gives the results at which the end is practically decided:
+
+```{python}
+print(survx.curtail_bounds(events=[111, 223], events_final=335, alpha=0.025, sides=1, hr=0.7))
+```
+
+Below `z_accept` the conditional power is under 20% even if the planned effect is true: a reason to consider stopping for futility.
+
+## Enlarging the trial
+
+If the size of the second stage may depend on the first, the two stages are analysed separately and joined by a
+**combination test** with weights fixed in advance (Lehmacher and Wassmer 1999; Cui, Hung and Wang 1999).
+
+```{python}
+a = survx.adaptive_design("inverse_normal", alpha=0.025, futility=0.5, alpha1=0.0015)
+print(a)
+```
+
+At the interim analysis after 112 events the statistic is 1.2. How many events does the second stage need for a conditional power of
+90% under the planned effect?
+
+```{python}
+print(survx.adaptive_analysis(a, z1=1.2, events1=112, events2=112, hr=0.7, cp=0.9, events2_min=100, events2_max=450))
+```
+
+The planned second stage is too small and is enlarged. At the end, after 420 events in all, the log-rank statistic is 2.6:
+
+```{python}
+f = survx.adaptive_logrank(lr=[1.2, 2.6], events=[112, 420], design=a)
+print(f)
+```
+
+```{python}
+#| fig-cap: "Estimates after each stage of the enlarged trial."
+survx.adaptive_plot(f);
+```
+
+`z` in the second row belongs to the second stage alone, and `z_combined` joins the two with the planned weights; it is compared with the
+critical value of the design (1.963). Here 2.48 is above it, and the confidence interval that belongs to the test excludes a hazard ratio of 1.
+
+*A sentence for a report:* "The number of events was increased after the interim analysis on the basis of conditional power. The final
+analysis used the inverse normal combination test with the weights fixed in the protocol, which preserves the type I error."
+
+## What happens without these methods: a simulation with known truth
+
+Trials with one look at 112 of 224 events. *Enlarged* means that after a disappointing look (0 < z < 1.2) the trial continues to 560 events. The
+script `r/vignettes/precompute/monitoring_sim.R` generated 20000 trials without an effect and 5000 with a hazard ratio of 0.75, and counted how often the
+new treatment was declared better. The error allowed is 2.5%.
+
+```{python}
+#| echo: false
+s = pd.read_csv("../precomputed/monitoring_sim.csv")
+s.pivot_table(index="rule", columns="hr", values="reject", sort=False).round(3)
+```
+
+* **One look with the ordinary limit** raises the error from 2.5% to 4.1%, and enlarging a disappointing trial on top of it to 4.5%.
+* **With the planned boundaries and the combination test** the error stays at 2.5% (Monte Carlo standard error 0.1 points), also when
+  the trial is enlarged.
+* Enlarging raises the power from 58% to 74%. This is the gain, and it is paid with more events.
+
+## When not to use these methods
+
+* Whoever sees interim results should not run the trial: the statistics do not repair bias from knowledge of the results.
+* The combination test allows a new size. It does not allow a new endpoint or population without a closed testing procedure.
+* If patients recruited before the look have their events after it, the choice of the new size may use only their event times. Using
+  other information on them (for example an early response) breaks the independence of the stages (Bauer and Posch 2004).
+* After a stop for efficacy the ordinary estimate is too optimistic; `gs_monitor()` gives a median unbiased one.
+
+## Using your own trial
+
+1. Fix looks, spending function, combination test and weights in the protocol.
+2. At a look give `z` and the observed `events` to `gs_monitor()`.
+3. State under which assumption the conditional power was computed.
+4. For an enlarged trial give the design to `adaptive_logrank()`; for other endpoints use `adaptive_inference()`.
+
+Further functions: `gs_derived()` for tests derived from repeated intervals, `adaptive_crp()` for the conditional rejection
+probability of a design that had no adaptation planned, `cp_futility()` for futility limits.
+
+## References
+
+Bauer P, Posch M (2004). Modification of the sample size and the schedule of interim analyses in survival trials based on
+data inspections. *Statistics in Medicine* 23:1333-1335.
+
+Cui L, Hung HMJ, Wang SJ (1999). Modification of sample size in group sequential clinical trials. *Biometrics* 55:853-857.
+
+Jennison C, Turnbull BW (1989). Interim analyses: the repeated confidence interval approach. *Journal of the Royal
+Statistical Society B* 51:305-361.
+
+Lan KKG, DeMets DL (1983). Discrete sequential boundaries for clinical trials. *Biometrika* 70:659-663.
+
+Lehmacher W, Wassmer G (1999). Adaptive sample size calculations in group sequential trials. *Biometrics* 55:1286-1290.
+
+```{python}
+survx.show_versions();
+```

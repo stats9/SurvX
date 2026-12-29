@@ -1,0 +1,15 @@
+{
+  "name": "sx_references",
+  "title": "References of the methods behind a result",
+  "aliases": "sx_references",
+  "description": "Every result of SurvX rests on published methods. 'sx_references()' prints the full\nreferences of the methods that produced a fitted object, or of a function of the\npackage, so that they can be cited and checked. The printed output of every model\nends with the short form of the same list (the \"Methods:\" line).\n\n*Use it when* a result is to be reported or published and the methods behind it must\nbe cited, or when the source of a computation is to be checked: every estimator,\nvariance and test of the package has a published source, listed here.",
+  "usage": "sx_references(x = NULL)",
+  "arguments": {
+    "x": "a fitted object (from 'cox', 'fg', 'csc', 'directcif', 'parsurv', 'cure', 'km',\n'aj', 'hazard_np', 'compare_models' or 'ph_test'), or the name of a function of the\npackage as a character string (for example '\"brier_score\"'); 'NULL' lists all\nreferences of the package."
+  },
+  "details": "For a fitted object the list depends on the options that were used: for example the\nEfron or Breslow method for ties of a Cox model, the estimation method and baselines\nof a direct model, or delayed entry and the distribution of a parametric model.",
+  "value": "an object of class '\"SurvXReferences\"': a character vector of the full references,\nprinted as a list by 'print()'.",
+  "seealso": "The 'References' section of the help page of every function, which groups the\nreferences by what they are used for; 'SurvX-package' for an overview.",
+  "examples": "sx_references(\"ph_test\")\nset.seed(1)\nd <- data.frame(time = rexp(50), status = rbinom(50, 1, 0.8), x = rnorm(50))\nsx_references(cox(Event(time, status) ~ x, d))",
+  "links": ["cox", "fg", "csc", "directcif", "parsurv", "cure", "km", "aj", "hazard_np", "compare_models", "ph_test", "SurvX-package"]
+}

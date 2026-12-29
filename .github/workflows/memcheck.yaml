@@ -1,0 +1,57 @@
+# Memory and undefined-behaviour check of the C++ core (validation/memcheck): AddressSanitizer + UBSan
+# with gcc, UBSan with clang (trap mode), valgrind (fewer repetitions). Any report, and any invalid input that is
+# accepted, fails the run. The repetitions of memcheck_capi run as separate processes, one per processor.
+# The core sources are those vendored in python/core_vendor (identical to r/src/survcore).
+on:
+  push:
+    branches: ['**']      # not for tags: a release tag names a commit that was checked on its branch
+  pull_request:
+  workflow_dispatch:
+
+name: memcheck
+
+permissions: read-all
+
+# a new push cancels the runs of older pushes still waiting or running
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  memcheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    name: ${{ matrix.tool }} / ${{ matrix.program }}
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [asan-ubsan, clang-ubsan, valgrind]
+        program: [memcheck_capi, memcheck_support]
+    env:
+      CORE: python/core_vendor
+      SRC: validation/memcheck
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang valgrind
+      - name: Build
+        run: |
+          case "${{ matrix.tool }}" in
+            asan-ubsan)  CC="g++ -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined" ;;
+            clang-ubsan) CC="clang++ -O1 -fsanitize=undefined -fsanitize-trap=undefined" ;;
+            valgrind)    CC="g++ -O2 -DREPS=9" ;;
+          esac
+          $CC -std=c++17 -g -I$CORE/include $SRC/${{ matrix.program }}.cpp $CORE/src/*.cpp -o mc -lpthread
+      - name: Run
+        run: |
+          run=""; last=35
+          if [ "${{ matrix.tool }}" = valgrind ]; then
+            run="valgrind -q --error-exitcode=9 --leak-check=full --errors-for-leak-kinds=definite,indirect"; last=8
+          fi
+          if [ "${{ matrix.program }}" = memcheck_capi ]; then
+            { echo fixed; seq 0 $last; } | xargs -P "$(nproc)" -I{} $run ./mc {}
+          else
+            $run ./mc
+          fi

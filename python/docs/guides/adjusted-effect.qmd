@@ -1,0 +1,200 @@
+---
+title: "4. The adjusted effect of a treatment"
+order: 4
+---
+
+## The question
+
+In routine care, treatment is given to some patients and not to others for reasons that also affect their prognosis.
+How different would the risk be if **everybody** received the treatment rather than **nobody**? This is a question
+about two hypothetical populations, not about two groups that were observed.
+
+## The data
+
+`rotterdam` (from the R package survival) holds women with breast cancer from the Rotterdam tumour bank (Royston and Altman
+2013). The analysis keeps the 1546 women with positive lymph nodes and asks about hormonal treatment (`hormon`) and
+death.
+
+```{python}
+import numpy as np
+import pandas as pd
+import survx
+
+pd.set_option("display.width", 110, "display.max_columns", None)
+```
+
+```{python}
+d = pd.read_csv("../data/rotterdam.csv")
+d = d[d["nodes"] > 0].copy()
+d["years"] = d["dtime"] / 365.25
+d["age10"] = (d["age"] - 60) / 10
+d["hormon"] = pd.Categorical(d["hormon"].map({0: "no", 1: "yes"}), ["no", "yes"])
+d["size"] = pd.Categorical(d["size"], ["<=20", "20-50", ">50"])
+print(pd.crosstab(d["hormon"], d["death"]))
+```
+
+Treated and untreated women differ before treatment:
+
+```{python}
+print(d.groupby("hormon", observed=True)[["age", "nodes", "meno"]].mean())
+```
+
+Older women with more involved nodes were treated more often. A direct comparison mixes the effect of treatment with
+the effect of these differences.
+
+```{python}
+#| fig-cap: "Unadjusted Kaplan-Meier curves. The groups are not comparable."
+survx.km("Event(years, death) ~ hormon", d).plot(xlab="Years", title="Unadjusted survival");
+```
+
+## Adjusted risks
+
+`adjusted_risk()` estimates the risk under each treatment in the same population, in three ways:
+
+* **g-formula**: predict every woman's risk from an outcome model (here Cox) with treatment set to "no", then to
+  "yes", and average;
+* **IPW**: weight each woman by the inverse of the probability of the treatment she received, from a treatment model;
+* **AIPTW**: combine both. It is consistent if either of the two models is right (Ozenne et al. 2020).
+
+```{python}
+fit = survx.cox("Event(years, death) ~ hormon + age10 + meno + size + factor(grade) + log(nodes + 1)", d)
+ps = "hormon ~ age10 + meno + size + factor(grade) + log(nodes + 1)"
+```
+
+```{python}
+a = survx.adjusted_risk(fit, d, "hormon", times=[5, 10], method="all", ps_formula=ps, trim=0.01, B=100, rng=1)
+print(a)
+```
+
+The models are refitted in each of the 100 bootstrap samples, which takes up to a minute; the result shown was computed
+beforehand by this code (script `r/vignettes/precompute/adjusted_effect_fit.R`).
+
+Read three things. The **balance** of the covariates after weighting: standardised mean differences near 0 show that
+the treatment model removed the measured differences. The **agreement** of the three estimators: they rest on
+different models. The **difference of risks** with its interval, which answers the question on the scale a patient
+understands.
+
+```{python}
+#| fig-cap: "Risk of death had all women been treated or untreated, up to 10 years."
+a.plot(xlim=(0, 10));
+```
+
+The figure stops at 10 years. Later few treated women remain under observation and the weighted estimates become
+erratic (the AIPTW curve can even fall), so they are not to be read.
+
+*A sentence for a report:* "Standardised to the node-positive population, the 10-year risk of death was about 9
+percentage points lower with hormonal treatment than without it (g-formula, IPW and AIPTW agree), assuming no
+unmeasured confounding."
+
+## For which patients is the question asked?
+
+The answer above is for the whole population. The effect among those who were in fact treated (`"ATT"`), or among the
+patients for whom both decisions were common (`"overlap"`), are other questions:
+
+```{python}
+for who in ("ATE", "ATT", "overlap"):
+    e = survx.adjusted_risk(fit, d, "hormon", times=10, method="ipw", ps_formula=ps, B=0, estimand=who)
+    r = e.to_frame("contrast").iloc[0]
+    print(f"{who:8} difference {r['difference']:.3f} (95% CI {r['lower']:.3f} to {r['upper']:.3f})")
+```
+
+The differences are smaller among the treated and in the overlap, where no woman gets an extreme weight. The
+estimand is chosen from the question, not from the result.
+
+## Does the effect differ between patients?
+
+A causal forest (Wager and Athey 2018; Cui et al. 2023) estimates the gain in years lived within 10 years for each
+covariate profile, without a model of the interaction.
+
+```{python}
+cf = survx.causal_forest("Event(years, death) ~ age + meno + size + grade + nodes + pgr + er", d,
+                         treatment="hormon", horizon=10, ntree=2000, rng=1, threads=2)
+print(cf)
+print(survx.average_effect(cf))
+```
+
+The average gain is about 0.6 years of life within ten years (95% interval 0.1 to 1.0). Differences between individual estimates are noisy;
+they generate hypotheses, they do not establish who benefits.
+
+## Through which event does the treatment act?
+
+Hormonal treatment is meant to prevent recurrence. It could also act on death without recurrence, for instance by
+side effects. **Separable effects** (Stensrud et al. 2022) ask what would happen if the two parts could be given
+separately. Here cause 1 is recurrence and cause 2 is death before recurrence.
+
+```{python}
+e = d.copy()
+recurred = e["recur"] == 1
+e["t"] = np.where(recurred, e["rtime"], e["dtime"]) / 365.25
+e["status"] = np.where(recurred, 1, 2 * e["death"])
+se = survx.separable_effects("Event(t, status) ~ age10 + meno + size + factor(grade) + log(nodes + 1)", e,
+                             treatment="hormon", breaks=np.arange(0, 10.25, 0.25), times=[5, 10], B=50, rng=1)
+print(se)
+```
+
+The *direct* effect is the part acting on recurrence itself; the *indirect* part works through changing who is alive to
+have a recurrence. The indirect part is near zero: the lower incidence of recurrence is not produced by more deaths
+without recurrence. This reading needs assumptions that the data cannot test, above all that the treatment can be
+split into the two parts and that no unmeasured factor affects both events.
+
+## Which estimator? A simulation with known truth
+
+500 patients; treatment depends on two covariates; the difference in the risk of death by time 3 is known. The
+analyst's models are linear. The script `r/vignettes/precompute/adjusted_effect_sim.R` (500 replicates, `sim_study()`) produced
+the table.
+
+```{python}
+#| echo: false
+s = pd.read_csv("../precomputed/adjusted_effect_sim.csv")
+s.pivot_table(index="scenario", columns="term", values=["bias", "rmse"], sort=False).round(3)
+```
+
+* **Both models right:** the crude comparison is wrong by 19 percentage points; all three adjusted estimators are
+  unbiased, and the g-formula is the most precise.
+* **Outcome model wrong:** the g-formula is slightly biased; IPW and AIPTW are not.
+* **Treatment model wrong:** IPW is biased; the g-formula and AIPTW are not.
+* **Unmeasured confounder:** every adjusted method fails by the same 19 points. No estimator repairs a variable that was not
+  recorded.
+
+AIPTW is a sensible default: it survives one wrong model, at a small cost in precision.
+
+## When not to use these methods
+
+* Important confounders are not recorded, as in the last scenario.
+* Treatment is (nearly) always or never given for some profiles: the printed range of propensity scores and the
+  trimming show this; then the question cannot be answered for those patients. `estimand="overlap"` answers it for the
+  patients whose treatment was open (Li, Morgan and Zaslavsky 2018), and `estimand="ATT"` for those who were treated.
+* Treatment starts during follow-up or changes over time: the methods above are for a treatment fixed at time zero.
+* Covariates measured after the start of treatment must not be adjusted for.
+
+## Using your own data
+
+1. Write down the question as two hypothetical populations and a time horizon.
+2. Choose confounders from subject knowledge, before looking at outcomes.
+3. Fit the outcome model and give a treatment model in `ps_formula`; use `method="all"`.
+4. Check balance and the range of propensity scores: `x.plot(which="balance")` and `x.plot(which="propensity")`.
+5. Use more bootstrap replicates (`B=1000`) for a publication.
+
+## References
+
+Cui Y, Kosorok MR, Sverdrup E, Wager S, Zhu R (2023). Estimating heterogeneous treatment effects with right-censored
+data via causal survival forests. *Journal of the Royal Statistical Society B* 85:179-211.
+
+Li F, Morgan KL, Zaslavsky AM (2018). Balancing covariates via propensity score weighting. *Journal of the American
+Statistical Association* 113:390-400.
+
+Ozenne BMH, Scheike TH, Staerk L, Gerds TA (2020). On the estimation of average treatment effects with
+right-censored time to event outcome and competing risks. *Biometrical Journal* 62:751-763.
+
+Royston P, Altman DG (2013). External validation of a Cox prognostic model: principles and methods. *BMC Medical
+Research Methodology* 13:33.
+
+Stensrud MJ, Young JG, Didelez V, Robins JM, Hernan MA (2022). Separable effects for causal inference in the
+presence of competing events. *Journal of the American Statistical Association* 117:175-183.
+
+Wager S, Athey S (2018). Estimation and inference of heterogeneous treatment effects using random forests. *Journal
+of the American Statistical Association* 113:1228-1242.
+
+```{python}
+survx.show_versions();
+```

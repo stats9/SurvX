@@ -1,0 +1,13 @@
+"mechanism","method","truth","mean","rmse","failed"
+"Weibull","Kaplan-Meier at the end of follow-up",0.092492,0.354746666666666,0.263102146217015,0
+"Weibull","Weibull",0.092492,0.0929465834919019,0.0166769109018243,0
+"Weibull","log-normal",0.092492,0.199563247943784,0.108779884164137,0
+"Weibull","mixture cure, Weibull",0.092492,0.122704081180348,0.0539114587738955,0
+"log-normal","Kaplan-Meier at the end of follow-up",0.251255,0.463553333333333,0.213251079305592,0
+"log-normal","Weibull",0.251255,0.160823491192977,0.0930380695107824,0
+"log-normal","log-normal",0.251255,0.251631096281861,0.020445012143218,0
+"log-normal","mixture cure, Weibull",0.251255,0.368548751051145,0.125314499263726,0
+"30% cured, Weibull for the others","Kaplan-Meier at the end of follow-up",0.301789,0.36354,0.0647003431289198,0
+"30% cured, Weibull for the others","Weibull",0.301789,0.116424332761021,0.186132949017675,0
+"30% cured, Weibull for the others","log-normal",0.301789,0.199086754265193,0.104315309312383,0
+"30% cured, Weibull for the others","mixture cure, Weibull",0.301789,0.30064596844865,0.0316408718602971,0

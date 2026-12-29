@@ -1,0 +1,58 @@
+project:
+  type: website
+  output-dir: _site
+  render: ["index.qmd", "guides/*.qmd", "reference/*.qmd"]
+
+website:
+  title: "survx"
+  description: "Survival and competing-risks analysis in Python"
+  navbar:
+    left:
+      - {text: "Start", href: index.qmd}
+      - {text: "Guides", href: guides/overview.qmd}
+      - {text: "Reference", href: reference/index.qmd}
+    right:
+      - {icon: github, href: "https://github.com/stats9/SurvX", aria-label: "Source code"}
+  sidebar:
+    - id: guides
+      title: "Guides"
+      style: docked
+      contents:
+        - guides/overview.qmd
+        - section: "Groups and effects"
+          contents: [guides/group-effect.qmd, guides/changing-effect.qmd, guides/adjusted-effect.qmd, guides/model-choice.qmd]
+        - section: "Competing events"
+          contents: [guides/absolute-risk.qmd, guides/directcif.qmd]
+        - section: "Prediction"
+          contents: [guides/prediction.qmd, guides/marker-accuracy.qmd, guides/many-covariates.qmd, guides/scikit-learn.qmd]
+        - section: "Special data and extrapolation"
+          contents: [guides/incomplete-data.qmd, guides/beyond-follow-up.qmd]
+        - section: "Trials"
+          contents: [guides/trial-design.qmd, guides/monitoring.qmd]
+        - section: "Simulation"
+          contents: [guides/known-truth.qmd, guides/simulation-studies.qmd]
+        - section: "The package"
+          contents: [guides/other-packages.qmd, guides/validation.qmd]
+    - id: reference
+      title: "Reference"
+      style: docked
+      contents: [reference/index.qmd]
+
+format:
+  html:
+    theme: cosmo
+    toc: true
+    code-copy: true
+    code-overflow: wrap
+    css: style.css
+    grid: {body-width: 880px, sidebar-width: 240px, margin-width: 220px}
+    fig-width: 7
+    fig-height: 4.6
+    fig-format: svg
+    embed-resources: false
+
+execute:
+  freeze: auto
+  warning: true
+
+jupyter: python3

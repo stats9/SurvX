@@ -1,0 +1,417 @@
+---
+title: "13. Which model should I use, and what does each variable add?"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{13. Which model should I use, and what does each variable add?}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+<!-- Written by source/build.R from source/model-choice.Rmd: edit that file, not this one. -->
+
+
+
+## The question
+
+A data set with a follow-up time, an event and several covariates can be analysed by many models. Which of them
+answer the question asked, which fit these data, and how much does each variable contribute? Three functions take
+these in turn:
+
+1. `model_guide()` starts from the **goal** and the structure of the data and says which methods apply;
+2. `model_scan()` compares candidate models by **cross-validated** prediction;
+3. `term_value()` changes **one term** of a chosen model and reports what that does.
+
+The order matters: the goal is stated first, and data are not used to choose it.
+
+## The data
+
+`rotterdam` (survival package; Royston and Altman 2013), the 1546 women with node-positive breast cancer; the event
+is death.
+
+
+``` r
+library(SurvX)
+d <- subset(survival::rotterdam, nodes > 0)
+d$years <- d$dtime / 365.25
+d$size <- factor(d$size)
+f <- Event(years, death) ~ age + meno + size + grade + nodes + hormon
+```
+
+## Step 1: what does the question need?
+
+The goal here is the **effect** of covariates.
+
+
+``` r
+g <- model_guide(f, d, goal = "effect")
+g
+#> Model guide: one event type
+#>   Question asked: goal = effect (the effect of a covariate or treatment)
+#>   Subjects: 1546   censored: 669 (43.3%)   cause 1: 877
+#>   Coefficients: 7   events per coefficient: 125   longest follow-up: 19.24   horizon: 8.966
+#>   Delayed entry: no   interval censoring: no   clusters or frailty: no   tied event times: 103
+#> 
+#> In short:
+#>   - Recommended: cox() (Cox proportional hazards regression).
+#>   - No evidence against proportional hazards (no evidence is not proof, above all with few events).
+#> 
+#> Kind of model:
+#>   recommended: semiparametric: the effect of covariates within the follow-up is asked; no evidence against
+#>       proportional hazards (smallest Holm-adjusted p = 0.0982 >= alpha = 0.05) (TSD 14 sec. 5 item 5)
+#>   alternative: parametric: gives the baseline too, and smooth curves; compare the families
+#> 
+#> Recommended:
+#>   cox(): proportional hazards regression; with several arms use it only if the log-cumulative-hazard plot
+#>       supports proportionality (TSD 14 (Latimer 2011), sec. 5 item 5)
+#>       check: ph_test(), link_test(), cum_resid_test()
+#>       run:   cox(Event(years, death) ~ age + meno + size + grade + nodes + hormon, data = d)
+#> 
+#> Alternative:
+#>   km(): observed survival curve, no model; stops at the last follow-up, so it cannot extrapolate (TSD 14
+#>       (Latimer 2011), sec. 3.5)
+#>       run:   km(Event(years, death) ~ size, data = d)
+#>   parsurv(): parametric families compared by AIC and BIC; the model to extrapolate with and to describe
+#>       smooth curves (TSD 14 (Latimer 2011), sec. 5 item 3)
+#>       check: AIC of the families (goal = "extrapolation" or "description" compares them), hazard_plot()
+#>       run:   parsurv(Event(years, death) ~ age + meno + size + grade + nodes + hormon, data = d, baseline = "weibull")
+#>   rmst(): restricted mean survival time: no proportional hazards needed; parametric models are preferred to
+#>       restricted means for extrapolation unless the data are almost complete (TSD 14 (Latimer 2011), sec. 5
+#>       item 2)
+#>       run:   with(d, rmst(years, death, tau = 8.966))
+#>   and 2 more: pseudo_glm(), causal_forest()   (summary() lists them with their calls)
+#> 
+#> Not for this question: hazard_np(), cure(), turnbull(), landmark(), rforest(), aj(), csc(), fg(),
+#>     directcif(), cifreg_binom(), rmtl(), fg_path() (summary() gives the reasons)
+#> 
+#> Tests of proportional hazards of the models that answer the question:
+#>  model      term  chisq df      p p_holm
+#>  cox()       age  5.359  1 0.0206  0.124
+#>  cox()      meno  1.529  1  0.216   0.76
+#>  cox() size20-50 0.1758  1  0.675  0.969
+#>  cox()   size>50 0.4892  1  0.484  0.969
+#>  cox()     grade  6.035  1  0.014 0.0982
+#>  cox()     nodes  2.057  1  0.152  0.758
+#>  cox()    hormon  1.719  1   0.19   0.76
+#>   A small p-value speaks against proportional hazards; p_holm is adjusted for the number of tests and
+#>     compared with alpha = 0.05.
+#> 
+#> Note: Choosing a model on the same data makes later confidence intervals too narrow: inference after
+#>       selection has none of the guarantees of a model chosen in advance (Berk et al. 2013).
+#> Tables: as.data.frame(x, what = "route", "models", "profile", "families", "nested", "checks", "directcif"); figures: plot(x, what = ), ggplot2::autoplot(x, what = ).
+```
+
+The guide reports the structure it found (events per coefficient, ties, entry, censoring of intervals), tests the
+assumption that decides between routes, and names the functions to use and why others do not apply. The codes in
+brackets point to the published recommendations listed in `?model_guide`. It does not fit the final model for you.
+
+## Step 2: which candidates predict well?
+
+
+``` r
+s <- model_scan(f, d, goal = "effect", depth = "quick", seed = 1)
+s
+#> Model scan: one event type
+#>   Subjects: 1546   censored: 669   events: 877
+#>   Models fitted: 6 of 6   depth: quick   5-fold cross-validation
+#>   Integrated Brier score and time-averaged AUC (iAUC) over (0, 8.97]; AUC, calibration error and ICI at t = 2.25, 3.82, 6.15
+#> 
+#> Cross-validated prediction, the smallest error (IBS) first
+#>   model                             IBS   from best (SE)  near best  IPA %    AUC   iAUC  calib    ICI   dAIC                          checks
+#>   parametric log-normal (AFT)    0.1625             best        yes    9.4  0.701  0.697  0.030  0.027    0.0                              ok
+#>   parametric log-logistic (AFT)  0.1626  0.0001 (0.0002)        yes    9.4  0.702  0.697  0.034  0.030    7.2                              ok
+#>   Cox                            0.1630  0.0005 (0.0005)        yes    9.1  0.696  0.692  0.035  0.022      -  PH doubtful (global p = 0.026)
+#>   parametric Weibull (PH)        0.1634  0.0008 (0.0007)         no    9.0  0.697  0.693  0.042  0.030   54.9                              ok
+#>   parametric Gompertz (PH)       0.1635  0.0010 (0.0006)         no    8.9  0.696  0.692  0.046  0.030  106.5                              ok
+#>   parametric exponential (PH)    0.1640  0.0015 (0.0005)         no    8.6  0.697  0.693  0.050  0.034  133.6                              ok
+#> 
+#> Reading
+#>   3 models cannot be told apart by their prediction (near best = yes: at most one standard error from the
+#>     best): parametric log-normal (AFT); parametric log-logistic (AFT); Cox. Choose among them on the
+#>     question, the assumptions and simplicity.
+#>   Proportional hazards are doubtful for Cox: time_effects(x@fits[["Cox"]]) shows how the effects change over
+#>     time.
+#> 
+#> Effects of the covariates by model (exp(coefficient), 95% CI; the scale names the ratio of each model)
+#>   model                               term         scale  estimate              ci       p
+#>   parametric log-normal (AFT)          age    time ratio     0.990  0.983 to 0.997   0.007
+#>   parametric log-normal (AFT)         meno    time ratio     0.871  0.716 to 1.059   0.167
+#>   parametric log-normal (AFT)    size20-50    time ratio     0.728  0.637 to 0.832  <0.001
+#>   parametric log-normal (AFT)      size>50    time ratio     0.563  0.472 to 0.672  <0.001
+#>   parametric log-normal (AFT)        grade    time ratio     0.712  0.620 to 0.818  <0.001
+#>   parametric log-normal (AFT)        nodes    time ratio     0.948  0.937 to 0.959  <0.001
+#>   parametric log-normal (AFT)       hormon    time ratio     1.327  1.145 to 1.538  <0.001
+#>   parametric log-logistic (AFT)        age    time ratio     0.992  0.985 to 0.999   0.032
+#>   parametric log-logistic (AFT)       meno    time ratio     0.859  0.708 to 1.042   0.123
+#>   parametric log-logistic (AFT)  size20-50    time ratio     0.716  0.628 to 0.817  <0.001
+#>   parametric log-logistic (AFT)    size>50    time ratio     0.553  0.466 to 0.657  <0.001
+#>   parametric log-logistic (AFT)      grade    time ratio     0.721  0.631 to 0.825  <0.001
+#>   parametric log-logistic (AFT)      nodes    time ratio     0.948  0.937 to 0.959  <0.001
+#>   parametric log-logistic (AFT)     hormon    time ratio     1.303  1.129 to 1.504  <0.001
+#>   Cox                                  age  hazard ratio     1.014  1.005 to 1.023   0.003
+#>   Cox                                 meno  hazard ratio     1.134  0.896 to 1.435   0.294
+#>   Cox                            size20-50  hazard ratio     1.491  1.261 to 1.763  <0.001
+#>   Cox                              size>50  hazard ratio     2.083  1.694 to 2.562  <0.001
+#>   Cox                                grade  hazard ratio     1.401  1.183 to 1.659  <0.001
+#>   Cox                                nodes  hazard ratio     1.053  1.041 to 1.065  <0.001
+#>   Cox                               hormon  hazard ratio     0.767  0.641 to 0.917   0.004
+#>   parametric Weibull (PH)              age  hazard ratio     1.014  1.006 to 1.023   0.001
+#>   parametric Weibull (PH)             meno  hazard ratio     1.110  0.878 to 1.405   0.383
+#>   parametric Weibull (PH)        size20-50  hazard ratio     1.496  1.266 to 1.769  <0.001
+#>   parametric Weibull (PH)          size>50  hazard ratio     2.116  1.722 to 2.601  <0.001
+#>   parametric Weibull (PH)            grade  hazard ratio     1.405  1.186 to 1.664  <0.001
+#>   parametric Weibull (PH)            nodes  hazard ratio     1.055  1.043 to 1.067  <0.001
+#>   parametric Weibull (PH)           hormon  hazard ratio     0.801  0.670 to 0.957   0.014
+#>   parametric Gompertz (PH)             age  hazard ratio     1.014  1.005 to 1.023   0.002
+#>   parametric Gompertz (PH)            meno  hazard ratio     1.115  0.882 to 1.410   0.364
+#>   parametric Gompertz (PH)       size20-50  hazard ratio     1.490  1.260 to 1.762  <0.001
+#>   parametric Gompertz (PH)         size>50  hazard ratio     2.071  1.684 to 2.546  <0.001
+#>   parametric Gompertz (PH)           grade  hazard ratio     1.395  1.178 to 1.653  <0.001
+#>   parametric Gompertz (PH)           nodes  hazard ratio     1.053  1.041 to 1.065  <0.001
+#>   parametric Gompertz (PH)          hormon  hazard ratio     0.794  0.664 to 0.949   0.011
+#>   parametric exponential (PH)          age  hazard ratio     1.013  1.004 to 1.022   0.004
+#>   parametric exponential (PH)         meno  hazard ratio     1.130  0.894 to 1.428   0.305
+#>   parametric exponential (PH)    size20-50  hazard ratio     1.471  1.244 to 1.739  <0.001
+#>   parametric exponential (PH)      size>50  hazard ratio     1.986  1.616 to 2.441  <0.001
+#>   parametric exponential (PH)        grade  hazard ratio     1.375  1.161 to 1.628  <0.001
+#>   parametric exponential (PH)        nodes  hazard ratio     1.050  1.038 to 1.062  <0.001
+#>   parametric exponential (PH)       hormon  hazard ratio     0.757  0.634 to 0.904   0.002
+#> 
+#> Columns
+#>   IBS: error of the predicted risk, averaged over time (integrated Brier score; smaller is better).
+#>   from best (SE): IBS minus that of the best model, and its standard error over the folds; near best: at most
+#>     one standard error.
+#>   IPA %: gain over a prediction without covariates (larger is better; 0 = no gain, negative = worse).
+#>   AUC: probability that a subject with the event by t has the higher predicted risk (0.5 = chance), mean over
+#>     the times; iAUC: averaged over the whole range.
+#>   calib, ICI: mean absolute difference between predicted and observed risk, in ten risk groups and by a
+#>     smooth curve, mean over the times (smaller is better).
+#>   dAIC: AIC minus the smallest, for models with a full likelihood of the same data (parametric and cure
+#>     models); the others have no comparable likelihood (-).
+#> 
+#> NOTE: confidence intervals of a model chosen from this table do not account for the choice.
+```
+
+
+``` r
+plot(s)
+```
+
+![Cross-validated prediction error of the candidate models.](figures/model-choice-scan-plot-1.png)
+
+Read the column `from best (SE)` before the order of the rows. Models marked `near best` cannot be told apart by their
+prediction; the choice among them rests on interpretation and assumptions. The last column flags doubtful assumptions: a model
+can predict well and still have them. Here three models are near the best, and the Cox model is one of them although proportional hazards
+are doubtful (document 14).
+
+## Step 3: what does each variable add?
+
+The model now has `log(nodes + 1)`, the usual form for node counts. `term_value()` tries the
+candidates given in `add` one at a time: progesterone receptor, oestrogen receptor and menopausal status. Without `add`
+it removes each term of the model in turn.
+
+
+``` r
+fit <- cox(Event(years, death) ~ age + size + grade + log(nodes + 1) + hormon, d)
+tv <- term_value(fit, times = c(5, 10), add = c("pgr", "er", "meno"), seed = 1)
+tv
+#> Value of the terms of a model (1546 subjects). Each row is ONE change (a term removed or added) compared with the model as fitted; the changes are not added up.
+#> Every difference is  base - new  =  (model as fitted) - (model with the change). Reading of the signs: ?term_value
+#> 
+#>  change   group npar dAIC   dBIC  chisq df p      max_coef_change max_se_ratio brier_cv  p_holm_brier
+#>  add pgr  model 7    +8.83  +4.06 10.8  1  0.001  +0.0337         +1.01        +0.00178  0.038       
+#>  add er   model 7    +6.03  +1.25 8.03  1  0.0046 +0.00856        +1.04        +0.00142  0.038       
+#>  add meno model 7    -0.979 -5.76 1.02  1  0.31   +0.0119         +1.64        -0.000123 0.66        
+#> 
+#> The three tables of one change (both models, their measures, all coefficients): print(x, change = "add pgr")
+#> Tables: as.data.frame(x, what = "fit", "prediction", "inference", "complexity"); figure: plot(x).
+```
+
+
+``` r
+plot(tv)
+```
+
+![Change in fit and in cross-validated error when one term is added.](figures/model-choice-term-plot-1.png)
+
+Every row is one change compared with the fitted model; the rows are not added up. Three columns answer three
+different questions:
+
+* `p` and `dAIC`: does the term improve the **fit**?
+* `brier_cv` (model as fitted minus changed model): does it improve the **prediction** for new patients? A positive
+  value means the changed model has the smaller error.
+* `max_coef_change`: does it change the **other effects**, as a confounder would?
+
+Here the receptors improve both fit and prediction; menopausal status adds nothing to a model that already has age.
+A term can be clearly related to survival and still improve prediction very little.
+
+
+``` r
+print(tv, change = "add pgr")
+#> Value of the terms of a model (1546 subjects). Each row is ONE change (a term removed or added) compared with the model as fitted; the changes are not added up.
+#> Every difference is  base - new  =  (model as fitted) - (model with the change). Reading of the signs: ?term_value
+#> 
+#> === add pgr (model)
+#> 
+#> Table 1. General measures. base = the model as fitted, new = the model with the change
+#>  measure        base    new     base - new p    
+#>  Events         877     877     0               
+#>  Parameters     6       7       -1              
+#>  Coefficients   6       7       -1              
+#>  Log-likelihood -5783.3 -5777.9 -5.4167    0.001
+#>  AIC            11579   11570   +8.8334         
+#>  BIC            11607   11603   +4.0569         
+#>  Converged              yes                     
+#> Likelihood-ratio test: chi-square 10.8 on 1 df.
+#> 
+#> Table 2. Measures of prediction (5-fold cross-validated), p-value of the paired difference
+#>  measure                   base     new      base - new  p (Holm)
+#>  Brier score, t = 5        0.20895  0.20717  +0.001781   0.038   
+#>  Brier score, t = 10       0.21404  0.21272  +0.0013167  0.35    
+#>  AUC, t = 5                0.69748  0.70393  -0.0064533  0.054   
+#>  AUC, t = 10               0.69931  0.70322  -0.0039102  0.39    
+#>  Calibration error, t = 5  0.047856 0.045281 +0.0025757          
+#>  Calibration error, t = 10 0.032042 0.032978 -0.00093578         
+#>  ICI, t = 5                0.021095 0.018171 +0.0029239          
+#>  ICI, t = 10               0.023457 0.019727 +0.00373            
+#>  Observed/expected, t = 5  0.99582  0.99263  +0.0031929          
+#>  Observed/expected, t = 10 1.0065   1.0051   +0.0014342          
+#>  Integrated Brier score    0.21149  0.20994  +0.0015489  0.29    
+#> 
+#> Table 3. Coefficients: standard error, Wald p-value, and the difference between the two models
+#>  coefficient    base est base SE base p  new est   new SE   new p   base - new diff / SE(base)
+#>  age            0.0163   0.00275 2.9e-09 0.0166    0.00275  1.5e-09 -0.000279  -0.1           
+#>  size20-50      0.343    0.086   6.6e-05 0.335     0.0859   9.9e-05 +0.0083    +0.097         
+#>  size>50        0.624    0.106   4e-09   0.623     0.106    4e-09   +0.00169   +0.016         
+#>  grade          0.325    0.0862  0.00016 0.291     0.0867   0.00077 +0.0337    +0.39          
+#>  log(nodes + 1) 0.519    0.0493  5.7e-26 0.508     0.0493   7.4e-25 +0.0112    +0.23          
+#>  hormon         -0.28    0.0904  0.0019  -0.299    0.0906   0.00095 +0.019     +0.21          
+#>  pgr                                     -0.000442 0.000145 0.0023                            
+#> Tables: as.data.frame(x, what = "fit", "prediction", "inference", "complexity"); figure: plot(x).
+```
+
+*A sentence for a report:* "Adding the progesterone receptor level to the Cox model improved the fit (likelihood
+ratio test, p = 0.001) and slightly improved cross-validated accuracy."
+
+## Keeping a record
+
+
+``` r
+methods_used(tv)
+#> Methods used (what was run; the sources of the methods: sx_references(fit))
+#> 
+#>  setting        object                              
+#>  class          SurvX::SurvXTermValue               
+#>  function       term_value                          
+#>  SurvX version  1.1.0                               
+#>  R version      4.6.2                               
+#>  RNGkind        Mersenne-Twister/Inversion/Rejection
+#>  fit            list(model = <SurvX::CoxFit>)       
+#>  drop           NULL                                
+#>  add            list(pgr, er, meno)                 
+#>  measures       auto                                
+#>  times          c(5, 10)                            
+#>  folds          5                                   
+#>  B              0                                   
+#>  by             NULL                                
+#>  seed           1                                   
+#>  rng            R                                   
+#>  level          0.95                                
+#>  prediction     TRUE                                
+#>  seed chosen by the user
+```
+
+## Does the ranking find the right family? A simulation with known truth
+
+300 data sets of 500 subjects for each of three mechanisms; the script `precompute/model_choice_sim.R` produced the
+table. `first` is the share of data sets in which the family had the smallest cross-validated error.
+
+
+
+|truth                                |model                         | first| equivalent|
+|:------------------------------------|:-----------------------------|-----:|----------:|
+|Weibull, proportional hazards        |Cox                           |  0.12|       0.54|
+|Weibull, proportional hazards        |parametric log-logistic (AFT) |  0.02|       0.27|
+|Weibull, proportional hazards        |parametric Weibull (PH)       |  0.86|       0.98|
+|log-normal, accelerated failure time |Cox                           |  0.03|       0.41|
+|log-normal, accelerated failure time |parametric Gompertz (PH)      |  0.01|       0.25|
+|log-normal, accelerated failure time |parametric log-logistic (AFT) |  0.20|       0.63|
+|log-normal, accelerated failure time |parametric log-normal (AFT)   |  0.74|       0.97|
+|log-normal, accelerated failure time |parametric Weibull (PH)       |  0.03|       0.44|
+|effect of x appears after time 2     |Cox                           |  0.97|       1.00|
+|effect of x appears after time 2     |parametric Weibull (PH)       |  0.02|       0.25|
+
+
+
+* **Weibull truth:** the Weibull model ranks first in 86% of data sets, Cox in most of the rest.
+* **Log-normal truth:** the log-normal ranks first in 74%, the similar log-logistic in 20%.
+* **Effect that appears after time 2:** Cox ranks first in 97%, **although its assumption is false**. No candidate
+  has the right form, and prediction error does not say so.
+
+The ranking finds a family among those offered. It cannot discover a mechanism that is not offered: read the checks,
+then `ph_test()` and `time_effects()`.
+
+## When not to rely on these functions
+
+* The goal is a causal effect: choose confounders from subject knowledge (see the document on adjusted effects), not
+  by `term_value()` or by ranking.
+* Intervals and p-values of a model chosen on the same data are too optimistic (Berk et al. 2013). Choose on one part
+  of the data and estimate on another, or state that the analysis was exploratory.
+* With few events, cross-validated differences are dominated by noise.
+* A ranking within one data set is not an external validation.
+
+## Using your own data
+
+1. State the goal: `"effect"`, `"prediction"`, `"extrapolation"` or `"description"`.
+2. Run `model_guide()` and read the reasons.
+3. Scan with `depth = "standard"` and a fixed `seed`.
+4. Among equivalent models take the simplest one whose checks pass.
+5. Use `term_value()` for named candidates, not for a search over all variables.
+
+## References
+
+Berk R, Brown L, Buja A, Zhang K, Zhao L (2013). Valid post-selection inference. *Annals of Statistics* 41:802-837.
+
+Latimer NR (2011). *NICE DSU Technical Support Document 14: survival analysis for economic evaluations alongside
+clinical trials.* University of Sheffield.
+
+Royston P, Altman DG (2013). External validation of a Cox prognostic model: principles and methods. *BMC Medical
+Research Methodology* 13:33.
+
+All sources of the methods: `sx_references(tv)`.
+
+The output on this page was computed beforehand, with the versions below, from the file `vignettes/source/model-choice.Rmd` of the
+source package.
+
+
+``` r
+sessionInfo()
+#> R version 4.6.2 (2026-10-29 ucrt)
+#> Platform: x86_64-w64-mingw32/x64
+#> Running under: Windows 11 x64 (build 28000)
+#> 
+#> Matrix products: default
+#>   LAPACK version 3.12.1
+#> 
+#> locale:
+#> [1] LC_COLLATE=English_United States.utf8  LC_CTYPE=English_United States.utf8   
+#> [3] LC_MONETARY=English_United States.utf8 LC_NUMERIC=C                          
+#> [5] LC_TIME=English_United States.utf8    
+#> 
+#> time zone: Asia/Tehran
+#> tzcode source: internal
+#> 
+#> attached base packages:
+#> [1] stats     graphics  grDevices utils     datasets  methods   base     
+#> 
+#> other attached packages:
+#> [1] SurvX_1.1.0
+#> 
+#> loaded via a namespace (and not attached):
+#>  [1] digest_0.6.39   R6_2.6.1        fastmap_1.2.0   Matrix_1.7-8    xfun_0.63       lattice_0.23-1 
+#>  [7] splines_4.6.2   cachem_1.1.0    parallel_4.6.2  knitr_1.52      htmltools_0.5.9 rmarkdown_2.32 
+#> [13] lifecycle_1.0.5 cli_3.6.6       S7_1.0.1        grid_4.6.2      sass_0.5.0      jquerylib_0.1.4
+#> [19] compiler_4.6.2  tools_4.6.2     evaluate_1.0.5  bslib_0.12.0    survival_3.8-13 yaml_2.3.12    
+#> [25] otel_0.3.0      rlang_1.3.0     jsonlite_2.0.0
+```
+
+

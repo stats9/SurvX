@@ -1,0 +1,21 @@
+{
+  "name": "risk_input",
+  "title": "Predicted risks from any source",
+  "aliases": ["risk_input", "SurvXRisk"],
+  "description": "Wraps predicted risks produced outside the package (another R package, a\nmachine-learning model, Python) so that 'assess' can evaluate them with the same\nmeasures as the models of the package. The constructor only validates and labels the\npredictions; it computes nothing.\n\n*Use it when* the predictions come from a model that SurvX did not fit. *Not needed*\nfor the models of the package, which 'assess()' takes directly.",
+  "usage": "risk_input(risk, times, cause = 1L, label = NULL)",
+  "arguments": {
+    "risk": "predicted probabilities that the event of interest (the cause 'cause') has occurred\nby the times: a vector (one time) or a matrix or data frame with one row per subject\nand one column per time. For competing risks give the cumulative incidence of the\ncause, not one minus the survival.",
+    "times": "the times (horizons) of the columns of 'risk': positive, increasing, one per column.",
+    "cause": "the cause (competing risks) or 1 (one event type) the risks refer to.",
+    "label": "a name for the source, used in tables and plots."
+  },
+  "value": "An S7 object of class 'SurvXRisk' with the slots 'risk' (matrix), 'times', 'cause',\n'label' and 'n'; 'print()', 'summary()', 'as.data.frame()' and 'plot()'\n(histograms).",
+  "sections": {
+    "Editing the figure and drawing it yourself": "The texts of the figure are arguments ('title', 'subtitle', 'xlab', 'ylab',\n'caption'; a string replaces the text of the package, 'NULL' removes it). The\nggplot2 figure ('ggplot2::autoplot()', or 'engine = \"ggplot2\"' where offered) is an\nordinary 'ggplot' object that is changed with '+', and the numbers drawn are in\n'p$data' and 'p$layers[[i]]$data'. Every base figure accepts 'xlim' and 'ylim'. See\n'SurvX-figures', also for what cannot be changed in a base figure."
+  },
+  "references": "Gerds TA, Kattan MW (2021) Medical Risk Prediction Models: With Ties to Machine\nLearning. Chapman and Hall/CRC. All references: 'sx_references(\"risk_input\")'.",
+  "seealso": "'assess'",
+  "examples": "set.seed(1)\np <- runif(100, 0, 0.5)\nr <- risk_input(p, times = 2, label = \"my model\")\nr",
+  "links": ["assess", "SurvX-figures"]
+}

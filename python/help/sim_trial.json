@@ -1,0 +1,30 @@
+{
+  "name": "sim_trial",
+  "title": "Simulated trials: accrual, analyses in calendar time and change of arm",
+  "aliases": ["sim_trial", "sim_look"],
+  "description": "'sim_trial()' states the layout of a trial for 'sim_surv(trial = )': staggered\nentry, a fixed follow-up after accrual, analyses at calendar times or at numbers of\nevents, and changes of arm (non-compliance and drop-in, Lakatos 1988). 'sim_look()'\nreturns the data of one analysis.",
+  "usage": "sim_trial(\n  accrual,\n  followup,\n  events = NULL,\n  calendar = NULL,\n  count = NULL,\n  noncompliance = 0,\n  dropin = 0,\n  treatment = NULL\n)\n\nsim_look(x, look)",
+  "arguments": {
+    "accrual": "the length of the accrual period (uniform entry), a list '(cut, rate)' of piecewise\nconstant accrual, or a function of 'n' that returns entry times.",
+    "followup": "follow-up after the end of accrual; the study ends at accrual plus follow-up.",
+    "events": "cumulative numbers of events at which analyses are made.",
+    "calendar": "calendar times of analyses.",
+    "count": "the cause (its number or name) whose events are counted for 'events' and for the\ninformation fraction; by default the events of every cause.",
+    "noncompliance,dropin": "rates (per time unit) at which subjects of the experimental and of the control arm\nchange to the hazards of the other arm.",
+    "treatment": "the name of the two-level treatment covariate (needed with changes of arm); the\nexperimental arm is its second level.",
+    "x": "the result of 'sim_surv(trial = sim_trial())'.",
+    "look": "the number of the analysis."
+  },
+  "details": "*Use it when* the operating characteristics of a design are to be simulated.\n\n*Use something else when* the design is computed analytically ('sample_size_surv',\n'gs_design').",
+  "value": "'sim_trial()': an object of class 'sx_simtrial'. 'sim_surv(trial = )' returns the\ndata of the last analysis, with the columns 'accrual' (calendar time of entry) and,\nwith changes of arm, 'switch_time'; 'x@settings$trial$looks' has one row per\nanalysis (calendar time, enrolled, events, information fraction, whether the target\nwas reached). 'sim_look()': the data frame of one analysis.",
+  "sections": {
+    "Interpreting the result": "'time' is the time from entry; subjects who had not entered at an analysis are not\nin its data. With changes of arm the stored truth (cumulative incidence, survival\nand restricted mean survival time up to 'tau_rmst') is by assigned arm (intention to\ntreat); the average over the covariate distribution ('x@truth$population') is not\nstored.",
+    "Messages and common problems": "''trial' is not offered with ...': the trial sets entry and the end of follow-up;\n''tau'', ''entry'', ''interval'', ''round'', ''target'', time-varying covariates,\nseparable effects and discrete time are refused.",
+    "Works with": "All models of the package on the returned data frame; 'sim_study'; 'sim_describe'.\nChanges of arm need cause-specific hazards without cure, frailty, time-varying\neffects or strata.",
+    "Validation": "The truth under changes of arm agrees with the closed form of exponential hazards to\n9e-16, with nested numerical integration ('stats::integrate') of Weibull hazards\nwith two causes to 1e-13, and with the proportions in 4,000,000 generated subjects\nwithin Monte Carlo error ('validation/simulate/check_switch_truth.R'). Accrual and\nanalyses have not been compared with another package."
+  },
+  "references": "Lakatos E (1988). Sample sizes based on the log-rank statistic in complex clinical\ntrials. _Biometrics_ 44:229-241.\n\nAll references: 'sx_references(\"sim_trial\")'.",
+  "seealso": "'sim_surv', 'sim_study'",
+  "examples": "d <- sim_surv(n = 300, covariates = list(arm = sim_binary(0.5)),\n              causes = list(baseline = \"exponential\", rate = 0.1, formula = ~ arm, coef = -0.5),\n              trial = sim_trial(accrual = 12, followup = 24, events = c(60, 120)), seed = 1)\nd@settings$trial$looks   # calendar time of each analysis\nhead(sim_look(d, 1))     # the data of the first analysis",
+  "links": ["sample_size_surv", "gs_design", "sim_study", "sim_describe", "sim_surv"]
+}

@@ -1,0 +1,282 @@
+---
+title: "3. A parametric model of the incidence of every cause"
+order: 3
+---
+
+## The question
+
+How likely is a patient with a given profile to have had an event of one type by a given time, when other events
+can prevent it, and can that probability be written as a smooth function of time?
+
+`directcif()` models the cumulative incidence itself with a parametric form (Jeong and Fine 2006, 2007),
+
+$$F_k(t \mid z) = 1 - \{1 + \alpha_k e^{\beta_k^\top z} u_k(t)\}^{-1/\alpha_k},$$
+
+where $u_k$ is a baseline curve, $\alpha_k \to 0$ gives proportional subdistribution hazards and $\alpha_k = 1$
+proportional odds of the incidence. A parametric form gives smooth curves with standard errors, restricted mean
+time lost, and values at any time. The price is an assumption on the shape of $u_k$, and the second half of this
+document shows what happens when it is wrong.
+
+## The data
+
+Monoclonal gammopathy of undetermined significance can progress to a plasma-cell malignancy (cause 1), but most
+patients are old and die of something else first (cause 2). The data `mgus2` come with the survival package
+(Kyle et al. 2002). Age is centred at 70 years and counted in decades, so that the baseline describes a typical
+patient.
+
+```{python}
+import numpy as np
+import pandas as pd
+import survx
+
+pd.set_option("display.width", 110, "display.max_columns", None)
+```
+
+```{python}
+d = pd.read_csv("../data/mgus2.csv")
+progressed = d["pstat"] == 1
+d["years"] = np.where(progressed, d["ptime"], d["futime"]) / 12
+d["status"] = np.where(progressed, 1, 2 * d["death"])
+d["age10"] = (d["age"] - 70) / 10
+d = d.loc[(d["years"] > 0) & d["mspike"].notna(), ["years", "status", "age10", "sex", "mspike"]]
+print(d["status"].value_counts().sort_index())
+print(survx.aj("Event(years, status) ~ 1", d).summary(times=[5, 10, 20, 30]))
+```
+
+By 20 years about one patient in ten has progressed and more than seven in ten have died without progression.
+
+## First attempt: all causes together
+
+The default, `estimation="joint"`, fits one model for every cause by the full likelihood.
+
+```{python}
+f = "Event(years, status) ~ age10 + sex + mspike"
+joint = survx.directcif(f, d)
+print(joint)
+```
+
+Two things in this output must be read before the coefficients:
+
+* The **note at the end**: for most subjects the fitted probabilities of the two causes add up to more than one.
+  The published joint model does not force the sum below one (it is meant for populations in which some subjects
+  never fail), and here everybody eventually dies. The fit is therefore not a description of these patients.
+* The effect of age on progression is close to zero. The other estimators
+  below do not agree: the two causes are fitted together, and here the joint model does not hold.
+
+The count of subjects with a sum above one is also available as a number:
+
+```{python}
+print({k: joint.diagnostics[k] for k in ("n_exceed_range", "max_sum_range")})
+```
+
+## The cause of interest alone
+
+`estimation="weighted"` models progression only. Patients who died first enter through the estimated censoring
+distribution, as in Fine and Gray (1999), so that no model for death is needed and nothing can add up to more than
+one.
+
+```{python}
+w = survx.directcif(f, d, estimation="weighted", cause=1)
+print(w)
+```
+
+The same question answered by the semiparametric Fine-Gray model, which leaves the baseline unspecified:
+
+```{python}
+semi = survx.fg(f, d, cause=1)
+print(pd.DataFrame({"directcif": w.to_frame()["estimate"].to_numpy()[-3:], "fg": semi.to_frame()["estimate"].to_numpy()}, index=semi.to_frame()["term"]).round(3))
+```
+
+The two agree to the second decimal. For an analysis that asks only about progression this is the model to report.
+Is proportional subdistribution hazards adequate? The generalised odds-rate link estimates $\alpha$:
+
+```{python}
+print(survx.link_test(survx.directcif(f, d, estimation="weighted", link="GOR")))
+```
+
+No evidence against it, although an estimate with this large a standard error cannot separate the links well.
+
+### Does the smooth curve follow the data?
+
+The curve averaged over all patients, against the nonparametric Aalen-Johansen estimate:
+
+```{python}
+#| fig-cap: "Model-based average cumulative incidence of progression and the Aalen-Johansen estimate."
+survx.cif_plot(w, type="marginal", reference=True, cause=1, xlab="Years",
+               title="Progression to a plasma-cell malignancy");
+```
+
+Look for systematic departures, not for small wiggles of the step function at late times, where few patients remain
+(three at 30 years).
+
+The formal counterpart is `cum_resid_test()`: cumulative sums of residuals, compared with simulated paths of a correct model (Li,
+Scheike and Zhang 2015). It asks whether the effects are proportional over time:
+
+```{python}
+print(survx.cum_resid_test(w, B=500, rng=1))
+```
+
+Nothing speaks against a constant effect of the M-spike, the covariate of interest. The effect of age does change: old patients progress early or die
+first, so that their curve flattens sooner. The ratio of age is therefore an average over follow-up, and the predictions for very different ages
+are to be compared with the nonparametric curves of age groups before they are used.
+
+### Absolute risks and time lost
+
+Two patients of average M-spike, 60 and 80 years old:
+
+```{python}
+new = pd.DataFrame({"age10": [-1.0, 1.0], "sex": "F", "mspike": 1.2})
+print(w.predict(new, times=[5, 10, 20], se=True))
+print(w.predict(new, times=20, type="rmtl", se=True))    # years lost to progression within 20 years
+```
+
+The younger patient has the higher probability of ever progressing: age hardly changes the biology of progression,
+but it decides how long a patient stays alive to experience it. The second output is the restricted mean time lost
+(Conner and Trinquart 2021), the average number of the first 20 years spent after a progression.
+
+With a plateau family (the default Gompertz with a negative rate), `times=np.inf` gives the long-run probability of
+progression. **It is an extrapolation**: it rests on the shape of the curve, not on observed patients, and it
+differs between reasonable models of these data.
+
+```{python}
+print(w.predict(new, times=np.inf))
+```
+
+*A sentence for a report:* "In a direct parametric model of the cumulative incidence of progression (Gompertz
+baseline, proportional subdistribution hazards), each g/dl of M-spike was associated with a subdistribution hazard
+ratio of 2.43 (95% CI 1.79 to 3.29); the predicted 20-year incidence of progression was 12% for a woman aged 60
+and 9% for a woman aged 80 (M-spike 1.2 g/dl)."
+
+## When both causes matter and everyone eventually fails
+
+If death is of interest too, the constrained model of Shi, Cheng and Jeong (2013) forces the long-run
+probabilities to add up to one. The time to death given that death happens has its own distribution, which may
+depend on covariates (`timing`).
+
+```{python}
+con = survx.directcif(f, d, estimation="constrained", cause=1, cond="weibull")
+con_t = survx.directcif(f, d, estimation="constrained", cause=1, cond="weibull", timing="~ age10 + sex")
+print({"joint": joint.AIC(), "con": con.AIC(), "con_t": con_t.AIC()})
+print(con_t.predict(new, times=[5, 10, 20], cause=1))
+print(con_t.predict(new, times=[5, 10, 20], cause=2))
+```
+
+Letting age and sex change *when* death occurs improves the fit by a wide margin. The incidences of progression are
+close to those of the weighted model. The full-likelihood AIC of the incoherent joint model is nevertheless lower:
+AIC compares how well models fit the data in the observed range, and does not judge whether probabilities add up
+correctly. Both have to be looked at.
+
+## Why this model, and when not: a simulation with known truth
+
+Three mechanisms generate data with 400 subjects, one binary covariate and censoring uniform on 1 to 8 time units.
+In each, the truth of $F_1(t \mid x)$ is known. The times 1, 3 and 6 lie within follow-up; **12 does not**.
+
+| mechanism | what is true |
+|---|---|
+| direct model holds | joint direct model, Gompertz baselines |
+| other baseline shape | proportional subdistribution hazards, log-normal baseline |
+| cause-specific model holds | proportional cause-specific hazards, Weibull |
+
+The script `r/vignettes/precompute/directcif_sim.R` (1000 replicates, `sim_study()`) produced the table read here; it takes about
+a minute on a desktop computer.
+
+```{python}
+#| echo: false
+s = pd.read_csv("../precomputed/directcif_sim.csv")
+s["time"] = s["term"].str.extract(r"t=(.*)$")[0].astype(float)
+s = s[s["term"].str.contains("row 2")]                      # the covariate value x = 1
+```
+
+```{python}
+#| echo: false
+#| fig-cap: "Bias of the estimated cumulative incidence of cause 1 at x = 1 (1000 replicates). The dotted line is the end of censoring at 8."
+import matplotlib.pyplot as plt
+methods = ["directcif, joint", "directcif, weighted", "directcif, spline", "fg", "csc"]
+style = dict(zip(methods, [("#0072B2", "o", "-"), ("#56B4E9", "s", "--"), ("#009E73", "^", "-."), ("#D55E00", "D", ":"), ("#CC79A7", "x", (0, (6, 2)))]))
+fig, axes = plt.subplots(1, 3, figsize=(8, 3), sharey=True, layout="constrained")
+for ax, (name, u) in zip(axes, s.groupby("scenario", sort=False)):
+    ax.axhline(0, color="0.6", lw=0.8); ax.axvline(8, color="0.6", ls=":", lw=0.8)
+    for m in methods:
+        v = u[u["method"] == m]; c, k, l = style[m]
+        ax.plot(v["time"], v["bias"], color=c, marker=k, ls=l, lw=1.4, ms=4, label=m)
+    ax.set_title(name, fontsize=9); ax.set_xlabel("time")
+axes[0].set_ylabel("bias")
+fig.legend(*axes[0].get_legend_handles_labels(), loc="outside lower center", ncols=5, fontsize=7, frameon=False);
+```
+
+Root mean squared error (smaller is better) at the same covariate value:
+
+```{python}
+#| echo: false
+s.pivot_table(index=["scenario", "method"], columns="time", values="rmse", sort=False).round(3)
+```
+
+Coverage of the 95% intervals of the direct models (`fg` and `csc` curves have no Wald interval here):
+
+```{python}
+#| echo: false
+s[s["method"].str.startswith("directcif")].pivot_table(index=["scenario", "method"], columns="time", values="coverage", sort=False).round(3)
+```
+
+What the three mechanisms show:
+
+* **The model holds.** The direct Gompertz models are unbiased with intervals near 95%, also at time 12. `fg` and
+  `csc` are as good within follow-up, but their curves cannot rise after the last observed event, so that they are
+  too low at 12. This is the case for a parametric incidence: extrapolation, under a correct shape. It does not extend to the
+  spline baseline, which is flexible within follow-up but biased at 12 (coverage 82% to 88%) although the model holds.
+* **The baseline has another shape.** A Gompertz curve cannot follow a log-normal one. The bias is large already at
+  early times and at times 1, 3 and 12 the intervals often miss the truth; standard errors do not warn of this. The spline
+  baseline (`baseline="spline"`) repairs the fit within follow-up, but not the extrapolation. `fg`, which assumes
+  no shape, is unaffected.
+* **The hazards of the causes are proportional.** Then the incidence does not follow a proportional
+  subdistribution hazards model, and the direct models are biased, severely beyond follow-up. `csc` is the model
+  to use.
+
+So the gain is real but narrow: **smooth curves and extrapolation when the shape is right**. Where it is not,
+`fg` or `csc` is better. Compare a parametric fit with the Aalen-Johansen estimate, or with `fg`, before relying on
+it, and do not report values beyond follow-up unless the shape is justified by knowledge outside the data.
+
+## Using your own data
+
+1. Code the status as 0 (censored) and 1, 2, ... (the causes), and the time in one unit.
+2. Centre continuous covariates, so that the baseline is a typical subject.
+3. Ask which causes matter. One: `estimation="weighted"`. All, with some subjects never failing: `"joint"`.
+   All, with everyone eventually failing: `"constrained"`.
+4. Read the notes of the printed fit (convergence, sum of the incidences).
+5. Compare baselines (`"gompertz"`, `"weibull"`, `"spline"`) and links with `AIC()`, and the curve with
+   `cif_plot(fit, type="marginal", reference=True)`.
+6. When censoring depends on covariates, give `censoring="~ ..."` (weighted estimator).
+
+Delayed entry, weights, clusters, strata, offsets, time-varying effects and interval-censored times are described in
+`?directcif`.
+
+## References
+
+Conner SC, Trinquart L (2021). Estimation and modeling of the restricted mean time lost in the presence of
+competing risks. *Statistics in Medicine* 40:2177-2196.
+
+Fine JP, Gray RJ (1999). A proportional hazards model for the subdistribution of a competing risk. *Journal of the
+American Statistical Association* 94:496-509.
+
+Jeong JH, Fine JP (2006). Direct parametric inference for the cumulative incidence function. *Journal of the Royal
+Statistical Society C* 55:187-200.
+
+Jeong JH, Fine JP (2007). Parametric regression on cumulative incidence function. *Biostatistics* 8:184-196.
+
+Kyle RA, Therneau TM, Rajkumar SV, et al. (2002). A long-term study of prognosis in monoclonal gammopathy of
+undetermined significance. *New England Journal of Medicine* 346:564-569.
+
+Li J, Scheike TH, Zhang MJ (2015). Checking Fine and Gray subdistribution hazards model with cumulative sums of
+residuals. *Lifetime Data Analysis* 21:197-218.
+
+Morris TP, White IR, Crowther MJ (2019). Using simulation studies to evaluate statistical methods. *Statistics in
+Medicine* 38:2074-2102.
+
+Shi H, Cheng Y, Jeong JH (2013). Constrained parametric model for simultaneous inference of two cumulative
+incidence functions. *Biometrical Journal* 55:82-96.
+
+All sources of the method: `sx_references("directcif")`.
+
+```{python}
+survx.show_versions();
+```
