@@ -1,3 +1,14 @@
+# SurvX 1.3.0
+
+- Less computing time for large data; the results are equal to those of the former version up to rounding (relative differences below 1e-11). Times before and now on one computer:
+  - `fg(censoring = ~x)`: 32,000 subjects, 9.4 s and 0.06 s for a binary covariate of the censoring model, 9.4 s and 0.4 s for a continuous one. Subjects with the same censoring covariates are taken together, and the pairs of
+    subject and event time are no longer kept in memory.
+  - `directcif(estimation = "weighted")` with the links `"PO"` and `"GOR"`: 16,000 subjects, 2.8 s and 0.11 s, 4.9 s and 0.20 s, the variance with the censoring term included. The time is linear in the number of subjects, except for
+    spline baselines and for weights from a model of the censoring time, which take as long as before.
+  - `predict()` of a Cox `csc()` model: 50,000 subjects at two times, 0.5 s and 0.06 s; 4000 subjects at 50 times, 27 ms and 12 ms. `adjusted_risk()` with 100 bootstrap samples,
+    4000 subjects: 5.1 s and 2.9 s.
+  - `compare_models()`: five folds, 16,000 subjects, 15.5 s and 3.9 s.
+
 # SurvX 1.2.1
 
 - An example data set is no longer part of the package; the examples that used it are based on simulated data. No function and no result changed.

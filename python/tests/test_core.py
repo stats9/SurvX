@@ -9,7 +9,7 @@ from survx._lib import lib
 
 
 def test_version_and_abi():
-    assert survx.core_version == "1.2.0"
+    assert survx.core_version == "1.3.0"
     assert lib.sc_abi_version() == 1
 
 

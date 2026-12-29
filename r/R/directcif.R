@@ -96,8 +96,9 @@
 #'   follow-up (see Details). \code{TRUE} with another \code{estimation} is refused.
 #' @param censoring_grid \code{"weighted"} only: coarsen the estimated censoring distribution to at
 #'   most this many support points (0 = exact). With the PH link the exact fit and its variance need a time linear in the
-#'   sample size; with other links its cost grows with the number of competing events times the
-#'   number of support points (a few seconds at \eqn{n = 10000}), and a grid can shorten it. With delayed
+#'   sample size, and so with the other links (about 0.1 s at \eqn{n = 16000}), unless the baseline is a spline or the
+#'   censoring distribution comes from a model: there the cost grows with the number of competing events times the
+#'   number of support points (seconds at \eqn{n = 10000}), and a grid can shorten it. With delayed
 #'   entry, censoring groups or a censoring model the grid coarsens the cut points of the weights of every
 #'   group in the same way; the variance \code{"ipcw"} is always computed on the exact weights.
 #' @param variance \code{"weighted"} only: the standard errors. \code{"ipcw"} (default): sandwich

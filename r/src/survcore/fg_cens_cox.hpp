@@ -2,9 +2,16 @@
 // step 1). The weights of the competing-event subjects are
 //     r_ij = G_i(t_j-) / G_i(X_i-),      G_i(t) = exp(-exp(z_i gamma) Lambda_g(t)),
 // with a Cox model for the censoring time (Breslow baseline Lambda_g, one baseline per censoring group g, coefficients gamma
-// common to the groups) instead of the Kaplan-Meier estimate of the scan (finegray_scan.hpp). The weights are not a product
-// f(t_j) h(i), so the risk-set sums are dense, O(m_s n_c p) per evaluation (n_c competing subjects, m_s event times of the
-// stratum); the weights do not depend on beta, so they are cached when they fit in memory.
+// common to the groups) instead of the Kaplan-Meier estimate of the scan (finegray_scan.hpp). Within a class of
+// competing subjects with the same stratum, censoring group and value of z_i gamma the weights are a product: with a fixed event time t_0
+// between X_i and t_j, r_ij = exp(-e_c [Lambda(t_0-) - Lambda(X_i-)]) exp(-e_c [Lambda(t_j-) - Lambda(t_0-)]), e_c = exp(z gamma). The sums over
+// subjects and event times therefore take O(C m_s p + n p) operations per evaluation (C classes, m_s event times of the stratum): linear in the
+// size of the data for a categorical censoring covariate, O(n_c m_s p) without the product for a continuous one (every competing subject its own
+// class). The event times are taken in blocks of kW, t_0 is the first time of a block; all exponents are negative, so nothing overflows.
+// Within a block most classes have a small y = e_c Delta, Delta = Lambda(last time-) - Lambda(t_0-). With y <= kX = 0.1 the power series of exp up to the
+// power 9 is exact to rounding (remainder below 0.1^10 / 10! = 3e-17), and
+//   sum_c a_c exp(-e_c d_j) = sum_k (-d_j / Delta)^k / k! sum_c a_c y_c^k,   sum_j h_j exp(-e_c d_j) = sum_k y_c^k sum_j h_j (-d_j / Delta)^k / k!
+// take kTerms operations per class and block instead of kW. A numerical device only.
 //
 // Sources:
 //   * Fine & Gray (1999), JASA 94:496-509, Sec. 2-4: the weighted score with the weights r_ij; Section 4 notes that the
@@ -41,6 +48,7 @@
 #include "expand.hpp"
 #include "newton.hpp"
 #include "fg_ij.hpp"
+#include "exp_nonpos.hpp"
 
 namespace survcore {
 
@@ -171,18 +179,7 @@ class FineGrayCensCox {
         kj_[s][g].resize(et_[s].size());
         for (std::size_t j = 0; j < et_[s].size(); ++j) kj_[s][g][j] = count_lt(ju_[g], et_[s][j]);
       }
-    // cache of r_ij for the competing subjects (j >= jle_i)
-    roff_.assign(n, 0);
-    std::size_t tot = 0;
-    for (std::size_t k : act_)
-      if (kind_[k] == 2 && jle_[k] < et_[str_[k]].size()) { roff_[k] = tot; tot += et_[str_[k]].size() - jle_[k]; }
-    cached_ = tot <= kCacheMax;
-    if (cached_) {
-      cache_.assign(tot, 0.0);
-      for (std::size_t k : act_)
-        if (kind_[k] == 2)
-          for (std::size_t j = jle_[k]; j < et_[str_[k]].size(); ++j) cache_[roff_[k] + j - jle_[k]] = rij(k, j);
-    }
+    build_classes();
   }
 
   std::size_t n_events() const { return nev_; }
@@ -201,7 +198,7 @@ class FineGrayCensCox {
       if (!(w_[k] > 0.0) || kind_[k] != 2) continue;
       const std::vector<double>& et = et_[str_[k]];
       double prev = time_[k];
-      for (std::size_t j = jle_[k]; j < et.size(); ++j) { push(k, prev, et[j], 0, w_[k] * rget(k, j)); prev = et[j]; }
+      for (std::size_t j = jle_[k]; j < et.size(); ++j) { push(k, prev, et[j], 0, w_[k] * rij(k, j)); prev = et[j]; }
     }
   }
 
@@ -227,7 +224,7 @@ class FineGrayCensCox {
     for (std::size_t s = 0; s < ns_; ++s) {
       const std::size_t m = et_[s].size();
       if (m == 0) continue;
-      std::vector<double> P(m + 1, 0.0), f(m);
+      std::vector<double> P(m + 1, 0.0), f(padded(m), 0.0);
       for (std::size_t jj = 0; jj < m; ++jj) {
         const double d = ed_[s][jj];
         out.ll -= d * (c + std::log(S.S0[s][jj]));
@@ -242,11 +239,12 @@ class FineGrayCensCox {
         P[jj + 1] = P[jj] + f[jj];
       }
       if (!need_hess) continue;
-      for (std::size_t k : sk_[s]) {
+      std::vector<double> more(sk_[s].size(), 0.0);                 // sum over t_j > X_k of f_j r_kj of the competing subjects
+      tails(s, 1, f, false, nullptr, [&](std::size_t pos, const double* U0, const double*) { more[pos] = U0[0]; });
+      for (std::size_t pos = 0; pos < sk_[s].size(); ++pos) {
+        const std::size_t k = sk_[s][pos];
         const std::size_t jl = jle_[k];
-        double B = P[jl];
-        if (kind_[k] == 2) for (std::size_t j = jl; j < m; ++j) B += f[j] * rget(k, j);
-        const double eb = w_[k] * e[k] * B;
+        const double eb = w_[k] * e[k] * (P[jl] + more[pos]);
         if (eb == 0.0) continue;
         const double* x = X_ + k * p;
         for (std::size_t a = 0; a < p; ++a) {
@@ -314,8 +312,6 @@ class FineGrayCensCox {
     std::vector<double> Cmat(itilde ? q * pc : 0, 0.0);
     std::vector<std::vector<double>> Fg(ng_);                      // F_g at the jumps of each group, K_g x q
     if (itilde) for (std::size_t g = 0; g < ng_; ++g) Fg[g].assign(ju_[g].size() * q, 0.0);
-    std::vector<double> cj;                                        // c_ij of the current subject, by event time
-    std::vector<double> a1(p), cv(q), ui(q), q0(nb), q1(q);
     for (std::size_t k : act_) {
       const std::size_t s = str_[k], m = et_[s].size();
       if (m == 0) continue;
@@ -330,50 +326,37 @@ class FineGrayCensCox {
         }
         for (std::size_t a = 0; a < p; ++a) r[kb * p + a] -= e[k] * (x[a] * pr.P0[jl] - pr.P1[jl * p + a]);
       }
-      if (kind_[k] == 2) {
-        std::fill(q0.begin(), q0.end(), 0.0);
-        std::fill(q1.begin(), q1.end(), 0.0);
-        std::fill(ui.begin(), ui.end(), 0.0);
-        const std::size_t g = grp_[k];
-        const double Lm = cumL_[g][ks_[k]];
-        const Pre& pr = pre[s * nb];
-        if (itilde) cj.assign((m - jl) * q, 0.0);
-        for (std::size_t j = jl; j < m; ++j) {
-          const double rv = rget(k, j), fr = pr.f[j] * rv;
-          for (std::size_t a = 0; a < p; ++a) a1[a] = S.S1[s][j * p + a] / S.S0[s][j];
-          for (std::size_t kb = 0; kb < nb; ++kb) {
-            const double frg = fr * gv(s, j, kb);
-            q0[kb] += frg;
-            for (std::size_t a = 0; a < p; ++a) q1[kb * p + a] += frg * a1[a];
-          }
-          if (!itilde) continue;
-          const double dL = cumL_[g][kj_[s][g][j]] - Lm;
-          const double sc = w_[k] * e[k] * ex_[k] * fr;
-          for (std::size_t kb = 0; kb < nb; ++kb) {
-            const double scg = sc * gv(s, j, kb);
-            for (std::size_t a = 0; a < p; ++a) {
-              const std::size_t ka = kb * p + a;
-              cv[ka] = scg * (x[a] - a1[a]);
-              ui[ka] += cv[ka] * dL;
-              cj[(j - jl) * q + ka] = cv[ka];
-            }
-          }
-        }
-        for (std::size_t kb = 0; kb < nb; ++kb)
-          for (std::size_t a = 0; a < p; ++a) r[kb * p + a] -= e[k] * (x[a] * q0[kb] - q1[kb * p + a]);
-        if (itilde) {
-          for (std::size_t a = 0; a < q; ++a)
-            for (std::size_t b = 0; b < pc; ++b) Cmat[a * pc + b] += ui[a] * Z_[k * pc + b];
-          std::fill(cv.begin(), cv.end(), 0.0);                            // sum of c_ij over the event times after u
-          for (std::size_t j = m; j-- > jl;) {
-            for (std::size_t a = 0; a < q; ++a) cv[a] += cj[(j - jl) * q + a];
-            const std::size_t from = j > jl ? kj_[s][g][j - 1] : ks_[k];
-            for (std::size_t u = kj_[s][g][j]; u-- > from;)
-              for (std::size_t a = 0; a < q; ++a) Fg[g][u * q + a] += cv[a];
-          }
-        }
-      }
       for (std::size_t a = 0; a < q; ++a) r[a] *= w_[k];
+    }
+    // the competing subjects after their own event: columns h(j) = f_j g_b(t_j) (1, a1_j) for every block b of columns
+    const std::size_t M = nb * (p + 1);
+    for (std::size_t s = 0; s < ns_; ++s) {
+      const std::size_t m = et_[s].size();
+      if (m == 0 || cls_[s].empty()) continue;
+      const std::size_t mp = padded(m);
+      std::vector<double> h(M * mp, 0.0);
+      for (std::size_t kb = 0; kb < nb; ++kb)
+        for (std::size_t j = 0; j < m; ++j) {
+          const double fg = pre[s * nb + kb].f[j] * gv(s, j, kb);
+          h[kb * (p + 1) * mp + j] = fg;
+          for (std::size_t a = 0; a < p; ++a) h[(kb * (p + 1) + 1 + a) * mp + j] = fg * (S.S1[s][j * p + a] / S.S0[s][j]);
+        }
+      Spread spread{&e, &Fg, nb};
+      tails(s, M, h, itilde != nullptr, itilde ? &spread : nullptr, [&](std::size_t pos, const double* U0, const double* U1) {
+        const std::size_t k = sk_[s][pos];
+        const double* x = X_ + k * p;
+        double* r = &res[k * q];
+        const double sc = w_[k] * e[k];
+        for (std::size_t kb = 0; kb < nb; ++kb) {
+          const std::size_t at = kb * (p + 1);
+          for (std::size_t a = 0; a < p; ++a) r[kb * p + a] -= sc * (x[a] * U0[at] - U0[at + 1 + a]);
+          if (!itilde) continue;
+          for (std::size_t a = 0; a < p; ++a) {
+            const double u = sc * ex_[k] * (x[a] * U1[at] - U1[at + 1 + a]);
+            for (std::size_t b = 0; b < pc; ++b) Cmat[(kb * p + a) * pc + b] += u * Z_[k * pc + b];
+          }
+        }
+      });
     }
     if (!itilde) return;
     // - integral F_g dH1_g, and the running sum of F_g dLambda / S0c
@@ -433,7 +416,7 @@ class FineGrayCensCox {
         std::fill(one.begin(), one.end(), 0.0);
         for (std::size_t k : sk_[s]) {
           const bool here = jle_[k] <= j;                               // competing subject past its event
-          const double a = here ? (kind_[k] == 2 ? rget(k, j) : 0.0) : 1.0;
+          const double a = here ? (kind_[k] == 2 ? rij(k, j) : 0.0) : 1.0;
           double v = -e[k] * f * a;
           if (kind_[k] == 1 && time_[k] == et_[s][j]) v += 1.0;
           one[k] = w_[k] * v / s0;
@@ -444,7 +427,7 @@ class FineGrayCensCox {
         for (std::size_t k : sk_[s]) {
           if (kind_[k] != 2 || jle_[k] > j) continue;
           const std::size_t g = grp_[k], kend = kj_[s][g][j];
-          const double cv = w_[k] * e[k] * ex_[k] * f * rget(k, j) / s0;
+          const double cv = w_[k] * e[k] * ex_[k] * f * rij(k, j) / s0;
           const double dL = cumL_[g][kend] - cumL_[g][ks_[k]];
           for (std::size_t b = 0; b < pc; ++b)
             Cmat[b] += cv * dL * Z_[k * pc + b];
@@ -491,7 +474,29 @@ class FineGrayCensCox {
   double cens_risk(std::size_t i) const { return std::exp(theta_[i]); }
 
  private:
-  static constexpr std::size_t kCacheMax = 12000000;     // doubles (96 MB)
+  static constexpr std::size_t kW = 64;                  // event times per block; loops of a fixed length are vectorised at the usual level of optimisation
+  static constexpr std::size_t kTerms = 10;              // powers 0 to 9 of the series of exp
+  static constexpr double kX = 0.1;
+  static void powers(double y, double* v) { v[0] = 1.0; for (std::size_t k = 1; k < kTerms; ++k) v[k] = v[k - 1] * y; }
+  // (-d_j / Delta)^k / k! of the event times of a block, 0 where the censoring distribution is unknown: kW values for every k; returns Delta
+  static double block_series(const double* L, const double* on, double* z) {
+    const double span = L[kW - 1] - L[0], inv = span > 0.0 ? 1.0 / span : 0.0;
+    for (std::size_t j = 0; j < kW; ++j) z[j] = on[j];
+    for (std::size_t k = 1; k < kTerms; ++k) {
+      const double q = -inv / static_cast<double>(k);
+      for (std::size_t j = 0; j < kW; ++j) z[k * kW + j] = z[(k - 1) * kW + j] * (q * (L[j] - L[0]));
+    }
+    return span;
+  }
+  static std::size_t padded(std::size_t m) { return (m + kW - 1) / kW * kW; }
+  // competing subjects of a stratum with the same censoring group and the same z gamma
+  struct Class {
+    std::size_t g;
+    double ex;                                           // exp(z gamma - cmax_)
+    std::vector<std::size_t> pos;                        // positions in sk_[s], by increasing time
+  };
+  // where tails() adds F_g(u), the sums of c_ij over X_i <= u < t_j (see the notation above); nb blocks of columns
+  struct Spread { const std::vector<double>* e; std::vector<std::vector<double>>* F; std::size_t nb; };
   struct Sums { std::vector<std::vector<double>> S0, S1; };
 
   double rij(std::size_t k, std::size_t j) const {
@@ -499,7 +504,219 @@ class FineGrayCensCox {
     if (et_[s][j] > last_[g]) return 0.0;      // Lambda_g is unknown after the last observation of the group (as finegray_scan.hpp)
     return std::exp(-ex_[k] * (cumL_[g][kj_[s][g][j]] - cumL_[g][ks_[k]]));
   }
-  double rget(std::size_t k, std::size_t j) const { return cached_ ? cache_[roff_[k] + j - jle_[k]] : rij(k, j); }
+
+  void build_classes() {
+    cls_.assign(ns_, {});
+    lj_.assign(ns_, std::vector<std::vector<double>>(ng_));
+    on_.assign(ns_, std::vector<std::vector<double>>(ng_));
+    mg_.assign(ns_, std::vector<std::size_t>(ng_, 0));
+    for (std::size_t s = 0; s < ns_; ++s) {
+      const std::size_t m = et_[s].size(), mp = padded(m);
+      if (m == 0) continue;
+      for (std::size_t g = 0; g < ng_; ++g)               // Lambda_g is unknown after the last observation of the group: weight 0 from there on
+        mg_[s][g] = static_cast<std::size_t>(std::upper_bound(et_[s].begin(), et_[s].end(), last_[g]) - et_[s].begin());
+      std::vector<std::size_t> c;
+      for (std::size_t i = 0; i < sk_[s].size(); ++i) {
+        const std::size_t k = sk_[s][i];
+        if (kind_[k] == 2 && jle_[k] < mg_[s][grp_[k]]) c.push_back(i);
+      }
+      std::stable_sort(c.begin(), c.end(), [&](std::size_t a, std::size_t b) {
+        const std::size_t ka = sk_[s][a], kb = sk_[s][b];
+        return grp_[ka] != grp_[kb] ? grp_[ka] < grp_[kb] : ex_[ka] < ex_[kb];
+      });
+      for (std::size_t i : c) {
+        const std::size_t k = sk_[s][i];
+        if (cls_[s].empty() || cls_[s].back().g != grp_[k] || cls_[s].back().ex != ex_[k]) cls_[s].push_back({grp_[k], ex_[k], {}});
+        cls_[s].back().pos.push_back(i);
+        const std::size_t g = grp_[k];
+        if (!lj_[s][g].empty()) continue;
+        lj_[s][g].assign(mp, 0.0);                        // Lambda_g(t_j-), the last known value repeated
+        on_[s][g].assign(mp, 0.0);
+        for (std::size_t j = 0; j < mp; ++j) {
+          lj_[s][g][j] = cumL_[g][kj_[s][g][std::min(j, mg_[s][g] - 1)]];
+          on_[s][g][j] = j < mg_[s][g] ? 1.0 : 0.0;
+        }
+      }
+    }
+  }
+
+  // exp(-ex [L_j - from]) for the kW event times of a block, 0 where the censoring distribution is unknown
+  static void decay(double ex, const double* L, const double* on, double from, double* D) {
+    for (std::size_t j = 0; j < kW; ++j) D[j] = exp_nonpos(-ex * (L[j] - from)) * on[j];
+  }
+
+  // For every competing subject i of stratum s and every column h_c (M columns of padded(m) values, 0 after the last event time):
+  //   U0_c = sum over t_j > X_i of h_c(j) r_ij,   U1_c = the same with the factor Lambda_g(t_j-) - Lambda_g(X_i-)  (when `moment`),
+  // given to visit(position in sk_[s], U0, U1). The sums from the start of a block on are kept per class and carried to the block before it.
+  // With `spread` also F_g(u) of the covariate columns, h_(b(p+1)) = f g_b and h_(b(p+1)+1+a) = f g_b a1_a.
+  template <class Visit>
+  void tails(std::size_t s, std::size_t M, const std::vector<double>& h, bool moment, const Spread* spread, Visit visit) const {
+    const std::size_t m = et_[s].size(), mp = padded(m), p = p_;
+    std::vector<double> T0(M), T1(M), U0(M), U1(M), A, suf, FJ, start, W, rest, Z, span, H0, H1;
+    double y[kTerms];
+    double D[kW], E[kW];
+    const std::size_t nb = spread ? spread->nb : 0, q = nb * p;
+    if (spread) suf.assign(M, 0.0);
+    for (std::size_t c0 = 0; c0 < cls_[s].size();) {
+      const std::size_t g = cls_[s][c0].g;
+      const std::vector<double>&L = lj_[s][g], &on = on_[s][g];
+      const std::vector<std::size_t>& kj = kj_[s][g];
+      const std::size_t blocks = (mg_[s][g] + kW - 1) / kW;
+      std::size_t jmin = m;
+      if (spread) {
+        FJ.assign(mp * q, 0.0);
+        start.assign(ju_[g].size() * q, 0.0);
+        W.assign(blocks * kTerms * (p + 1), 0.0);
+        rest.assign(blocks * q, 0.0);
+      }
+      // sums over the event times of every block of h_c(j) (-d_j / Delta)^k / k!, and the same with the factor d_j
+      Z.assign(blocks * kTerms * kW, 0.0);
+      span.assign(blocks, 0.0);
+      H0.assign(blocks * M * kTerms, 0.0);
+      H1.assign(moment ? blocks * M * kTerms : 0, 0.0);
+      for (std::size_t b = 0; b < blocks; ++b) {
+        const std::size_t j0 = b * kW;
+        double* z = &Z[b * kTerms * kW];
+        span[b] = block_series(&L[j0], &on[j0], z);
+        for (std::size_t c = 0; c < M; ++c)
+          for (std::size_t k = 0; k < kTerms; ++k) {
+            const double *hc = &h[c * mp + j0], *zk = z + k * kW;
+            double v = 0.0, v1 = 0.0;
+            for (std::size_t j = 0; j < kW; ++j) v += hc[j] * zk[j];
+            H0[(b * M + c) * kTerms + k] = v;
+            if (!moment) continue;
+            for (std::size_t j = 0; j < kW; ++j) v1 += hc[j] * zk[j] * (L[j0 + j] - L[j0]);
+            H1[(b * M + c) * kTerms + k] = v1;
+          }
+      }
+      std::size_t c1 = c0;
+      for (; c1 < cls_[s].size() && cls_[s][c1].g == g; ++c1) {
+        const Class& cl = cls_[s][c1];
+        const double ex = cl.ex;
+        const std::size_t first = jle_[sk_[s][cl.pos.front()]] / kW;
+        jmin = std::min(jmin, jle_[sk_[s][cl.pos.front()]]);
+        if (spread) forward(s, cl, *spread->e, blocks, A);          // sums of w e (1, x) r_i(start of the block) over the earlier subjects
+        std::fill(T0.begin(), T0.end(), 0.0);
+        std::fill(T1.begin(), T1.end(), 0.0);
+        std::size_t i = cl.pos.size();
+        for (std::size_t b = blocks; b-- > first;) {
+          const std::size_t j0 = b * kW;
+          const double* Lb = &L[j0];
+          const double next = b + 1 < blocks ? L[j0 + kW] : Lb[kW - 1];
+          for (; i > 0 && jle_[sk_[s][cl.pos[i - 1]]] >= j0; --i) {  // subjects whose own event is in this block
+            const std::size_t k = sk_[s][cl.pos[i - 1]], jl = jle_[k] - j0;
+            const double Lx = cumL_[g][ks_[k]], rn = std::exp(-ex * (next - Lx)), dn = next - Lx;
+            for (std::size_t j = jl; j < kW; ++j) E[j] = exp_nonpos(-ex * (Lb[j] - Lx)) * on[j0 + j];
+            for (std::size_t c = 0; c < M; ++c) {
+              const double* hc = &h[c * mp + j0];
+              double v = rn * T0[c], v1 = moment ? rn * (T1[c] + dn * T0[c]) : 0.0;
+              for (std::size_t j = kW; j-- > jl;) v += hc[j] * E[j];
+              if (moment) for (std::size_t j = kW; j-- > jl;) v1 += hc[j] * E[j] * (Lb[j] - Lx);
+              U0[c] = v;
+              U1[c] = v1;
+            }
+            visit(cl.pos[i - 1], U0.data(), U1.data());
+            if (!spread) continue;
+            const double sc = w_[k] * (*spread->e)[k] * ex;
+            const double* x = X_ + k * p;
+            for (std::size_t c = 0; c < M; ++c) suf[c] = rn * T0[c];
+            for (std::size_t j = kW; j-- > jl;) {
+              for (std::size_t c = 0; c < M; ++c) suf[c] += h[c * mp + j0 + j] * E[j];
+              double* to;
+              if (j > jl) to = &FJ[(j0 + j) * q];
+              else if (j0 + j < m && ks_[k] < kj[j0 + j]) to = &start[ks_[k] * q];                // the jumps between X_i and the next event time
+              else continue;
+              for (std::size_t kb = 0; kb < nb; ++kb)
+                for (std::size_t a = 0; a < p; ++a) to[kb * p + a] += sc * (x[a] * suf[kb * (p + 1)] - suf[kb * (p + 1) + 1 + a]);
+            }
+          }
+          const double dn = next - Lb[0], rn = std::exp(-ex * dn);
+          if (ex * span[b] <= kX) {
+            powers(ex * span[b], y);
+            if (spread && i > 0) {
+              const double* Ab = &A[b * (p + 1)];
+              for (std::size_t a = 0; a <= p; ++a)
+                for (std::size_t k = 0; k < kTerms; ++k) W[(b * (p + 1) + a) * kTerms + k] += ex * Ab[a] * y[k];
+              for (std::size_t kb = 0; kb < nb; ++kb)
+                for (std::size_t a = 0; a < p; ++a) rest[b * q + kb * p + a] += ex * rn * (Ab[1 + a] * T0[kb * (p + 1)] - Ab[0] * T0[kb * (p + 1) + 1 + a]);
+            }
+            for (std::size_t c = 0; c < M; ++c) {
+              double v = 0.0, v1 = 0.0;
+              for (std::size_t k = 0; k < kTerms; ++k) v += y[k] * H0[(b * M + c) * kTerms + k];
+              if (moment) for (std::size_t k = 0; k < kTerms; ++k) v1 += y[k] * H1[(b * M + c) * kTerms + k];
+              T1[c] = moment ? rn * (T1[c] + dn * T0[c]) + v1 : 0.0;
+              T0[c] = rn * T0[c] + v;
+            }
+            continue;
+          }
+          decay(ex, Lb, &on[j0], Lb[0], D);
+          if (spread && i > 0) {                                    // the subjects of the class with an earlier event, together
+            const double* Ab = &A[b * (p + 1)];
+            for (std::size_t c = 0; c < M; ++c) suf[c] = rn * T0[c];
+            for (std::size_t j = kW; j-- > 0;) {
+              for (std::size_t c = 0; c < M; ++c) suf[c] += h[c * mp + j0 + j] * D[j];
+              double* to = &FJ[(j0 + j) * q];
+              for (std::size_t kb = 0; kb < nb; ++kb)
+                for (std::size_t a = 0; a < p; ++a) to[kb * p + a] += ex * (Ab[1 + a] * suf[kb * (p + 1)] - Ab[0] * suf[kb * (p + 1) + 1 + a]);
+            }
+          }
+          for (std::size_t c = 0; c < M; ++c) {
+            const double* hc = &h[c * mp + j0];
+            double v[4] = {0.0, 0.0, 0.0, 0.0}, v1[4] = {0.0, 0.0, 0.0, 0.0};
+            for (std::size_t j = 0; j < kW; j += 4) for (std::size_t l = 0; l < 4; ++l) v[l] += hc[j + l] * D[j + l];
+            if (moment)
+              for (std::size_t j = 0; j < kW; j += 4) for (std::size_t l = 0; l < 4; ++l) v1[l] += hc[j + l] * D[j + l] * (Lb[j + l] - Lb[0]);
+            T1[c] = moment ? rn * (T1[c] + dn * T0[c]) + ((v1[0] + v1[1]) + (v1[2] + v1[3])) : 0.0;
+            T0[c] = rn * T0[c] + ((v[0] + v[1]) + (v[2] + v[3]));
+          }
+        }
+      }
+      if (spread) {                                                 // from sums by event time to sums by censoring time
+        for (std::size_t b = jmin / kW; b < blocks; ++b) {          // the classes taken by the series: sums over j >= J of h_c(j) (-d_j / Delta)^k / k!
+          std::vector<double> to_end(M * kTerms, 0.0);
+          const double *w0 = &W[b * (p + 1) * kTerms], *z = &Z[b * kTerms * kW];
+          for (std::size_t j = kW; j-- > 0;) {
+            for (std::size_t c = 0; c < M; ++c) for (std::size_t k = 0; k < kTerms; ++k) to_end[c * kTerms + k] += h[c * mp + b * kW + j] * z[k * kW + j];
+            for (std::size_t kb = 0; kb < nb; ++kb)
+              for (std::size_t a = 0; a < p; ++a) {
+                const double *e0 = &to_end[kb * (p + 1) * kTerms], *e1 = e0 + (1 + a) * kTerms, *wa = w0 + (1 + a) * kTerms;
+                double v = rest[b * q + kb * p + a];
+                for (std::size_t k = 0; k < kTerms; ++k) v += wa[k] * e0[k] - w0[k] * e1[k];
+                FJ[(b * kW + j) * q + kb * p + a] += v;
+              }
+          }
+        }
+        std::vector<double>& F = (*spread->F)[g];
+        std::vector<double> run(q);
+        for (std::size_t j = jmin; j < mg_[s][g]; ++j) {
+          for (std::size_t a = 0; a < q; ++a) run[a] = FJ[j * q + a];
+          for (std::size_t u = j > 0 ? kj[j - 1] : 0; u < kj[j]; ++u)
+            for (std::size_t a = 0; a < q; ++a) { run[a] += start[u * q + a]; F[u * q + a] += run[a]; }
+        }
+      }
+      c0 = c1;
+    }
+  }
+
+  // For every block of event times: sums over the subjects of the class with an event before the block of w e (1, x) r_i(t_0), t_0 the first
+  // time of the block; (p + 1) values per block.
+  void forward(std::size_t s, const Class& cl, const std::vector<double>& e, std::size_t blocks, std::vector<double>& A) const {
+    const std::size_t w = p_ + 1;
+    A.assign(blocks * w, 0.0);
+    const std::vector<double>& L = lj_[s][cl.g];
+    std::size_t i = 0;
+    for (std::size_t b = jle_[sk_[s][cl.pos.front()]] / kW + 1; b < blocks; ++b) {
+      const double L0 = L[b * kW], keep = std::exp(-cl.ex * (L0 - L[(b - 1) * kW]));
+      double* to = &A[b * w];
+      for (std::size_t a = 0; a < w; ++a) to[a] = A[(b - 1) * w + a] * keep;
+      for (; i < cl.pos.size() && jle_[sk_[s][cl.pos[i]]] < b * kW; ++i) {
+        const std::size_t k = sk_[s][cl.pos[i]];
+        const double v = w_[k] * e[k] * std::exp(-cl.ex * (L0 - cumL_[cl.g][ks_[k]]));
+        to[0] += v;
+        for (std::size_t a = 0; a < p_; ++a) to[1 + a] += v * X_[k * p_ + a];
+      }
+    }
+  }
 
   std::vector<double> scaled_risk(const std::vector<double>& beta, const double* zref, double& c) const {
     std::vector<double> e(n_, 0.0);
@@ -543,14 +760,60 @@ class FineGrayCensCox {
         S0[jj] = run0;
         for (std::size_t a = 0; a < p; ++a) S1[jj * p + a] = run1[a];
       }
-      for (std::size_t k : b) {
-        if (kind_[k] != 2) continue;
-        const double* x = X_ + k * p;
-        for (std::size_t j = jle_[k]; j < m; ++j) {
-          const double v = w_[k] * e[k] * rget(k, j);
-          S0[j] += v;
-          for (std::size_t a = 0; a < p; ++a) S1[j * p + a] += v * x[a];
+      if (cls_[s].empty()) continue;
+      const std::size_t mp = padded(m);
+      std::vector<double> col((p + 1) * mp, 0.0), A;               // the sums of the competing subjects, one column after the other
+      double D[kW];
+      std::vector<double> B;                                        // for the classes taken by the series: sums of A_a y^k, per block
+      double y[kTerms], z[kTerms * kW];
+      for (std::size_t ic = 0; ic < cls_[s].size(); ++ic) {
+        const Class& cl = cls_[s][ic];
+        const std::vector<double>&L = lj_[s][cl.g], &on = on_[s][cl.g];
+        const std::size_t blocks = (mg_[s][cl.g] + kW - 1) / kW;
+        if (ic == 0 || cls_[s][ic - 1].g != cl.g) B.assign(blocks * (p + 1) * kTerms, 0.0);
+        forward(s, cl, e, blocks, A);
+        for (std::size_t b = jle_[sk_[s][cl.pos.front()]] / kW + 1; b < blocks; ++b) {
+          const double u = cl.ex * (L[(b + 1) * kW - 1] - L[b * kW]);
+          if (u <= kX) {
+            powers(u, y);
+            for (std::size_t a = 0; a <= p; ++a) {
+              const double v = A[b * (p + 1) + a];
+              double* to = &B[(b * (p + 1) + a) * kTerms];
+              for (std::size_t k = 0; k < kTerms; ++k) to[k] += v * y[k];
+            }
+            continue;
+          }
+          decay(cl.ex, &L[b * kW], &on[b * kW], L[b * kW], D);
+          for (std::size_t a = 0; a <= p; ++a) {
+            const double v = A[b * (p + 1) + a];
+            double* to = &col[a * mp + b * kW];
+            for (std::size_t j = 0; j < kW; ++j) to[j] += v * D[j];
+          }
         }
+        for (std::size_t at : cl.pos) {                             // every subject in the block of its own event
+          const std::size_t k = sk_[s][at], end = (jle_[k] / kW + 1) * kW;
+          const double Lx = cumL_[cl.g][ks_[k]], v = w_[k] * e[k];
+          const double* x = X_ + k * p;
+          for (std::size_t j = jle_[k]; j < end; ++j) {
+            const double r = v * (exp_nonpos(-cl.ex * (L[j] - Lx)) * on[j]);
+            col[j] += r;
+            for (std::size_t a = 0; a < p; ++a) col[(a + 1) * mp + j] += r * x[a];
+          }
+        }
+        if (ic + 1 < cls_[s].size() && cls_[s][ic + 1].g == cl.g) continue;
+        for (std::size_t b = 0; b < blocks; ++b) {
+          block_series(&L[b * kW], &on[b * kW], z);
+          for (std::size_t a = 0; a <= p; ++a)
+            for (std::size_t k = 0; k < kTerms; ++k) {
+              const double v = B[(b * (p + 1) + a) * kTerms + k];
+              double *to = &col[a * mp + b * kW], *zk = z + k * kW;
+              for (std::size_t j = 0; j < kW; ++j) to[j] += v * zk[j];
+            }
+        }
+      }
+      for (std::size_t j = 0; j < m; ++j) {
+        S0[j] += col[j];
+        for (std::size_t a = 0; a < p; ++a) S1[j * p + a] += col[(a + 1) * mp + j];
       }
     }
   }
@@ -572,9 +835,9 @@ class FineGrayCensCox {
   std::vector<double> last_;                                        // last observation of every censoring group
   std::vector<std::vector<double>> ju_, dl_, s0i_, cumL_, dh_;   // censoring jumps, dLambda, 1/S0c, Lambda after k jumps, dH1
   std::vector<std::vector<std::vector<std::size_t>>> kj_;   // [stratum][group][j]: jumps before the event time t_j
-  std::vector<std::size_t> roff_;
-  std::vector<double> cache_;
-  bool cached_ = false;
+  std::vector<std::vector<Class>> cls_;                     // classes of the competing subjects of every stratum
+  std::vector<std::vector<std::vector<double>>> lj_, on_;   // [stratum][group]: Lambda_g(t_j-) and 1 where it is known, padded to whole blocks
+  std::vector<std::vector<std::size_t>> mg_;                // [stratum][group]: event times with a known Lambda_g
 };
 
 }  // namespace survcore

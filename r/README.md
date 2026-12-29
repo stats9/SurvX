@@ -1013,7 +1013,7 @@ More about the Python package: [python/README.md](../python/README.md).
 citation("SurvX")
 ```
 
-Ezzatabadipour, H. (2026). *SurvX: Survival Analysis, Competing Risks, Prediction and Trial Design*. R package version 1.2.1, Python package version 1.2.0.
+Ezzatabadipour, H. (2026). *SurvX: Survival Analysis, Competing Risks, Prediction and Trial Design*. R package version 1.3.0, Python package version 1.3.0.
 <https://doi.org/10.5281/zenodo.24255827>
 
 When you use the direct models, please also cite Jeong and Fine (2006, 2007). For the weighted and constrained estimators, also cite the

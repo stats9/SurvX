@@ -133,7 +133,8 @@ int sc_predict_from_cumhaz(int m, const double* cumhaz, int n_new, const double*
  * so memory does not grow with the number of events.
  * Offsets (ADR-011; each may be null, non-finite: -2): for cause k the linear predictor is x beta_k + offset_i +
  * offset_cause[k * n + i] (K x n row-major), summed here in the core; offset_new (n_new) and offset_cause_new
- * (K x n_new) are the same for the new rows. Baselines are at x = column means and offset 0. */
+ * (K x n_new) are the same for the new rows. Baselines are at x = column means and offset 0.
+ * Rows with the same linear predictors are computed once. */
 int sc_csc_cif(int n, int p, const double* time, const int* cause, const double* X, const double* offset,
                const double* offset_cause, int K, const double* betas, int ties, int n_new, const double* Xnew,
                const double* offset_new, const double* offset_cause_new, int product_limit, int nt, const double* times,

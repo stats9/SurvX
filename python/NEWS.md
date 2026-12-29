@@ -4,6 +4,19 @@ Project rules: a change of numerical results needs an explicit "numerical change
 The Python package is a complete port of the R package (ADR-009); entries below record what
 changed in the shared core and in the Python formula layer, and what the port must still follow from R.
 
+# survx 1.3.0
+
+* Less computing time for large data; the results are equal to those of the former version up to rounding (relative differences below 1e-11). Times before and now on one computer, measured with the R package, which has the same core:
+  * `fg(censoring="~ x")`: 32,000 subjects, 9.4 s and 0.06 s for a binary covariate of the censoring model, 9.4 s and 0.4 s for a continuous one. Subjects with the same censoring covariates are taken together, and the pairs of
+    subject and event time are no longer kept in memory.
+  * `directcif(estimation="weighted")` with the links `"PO"` and `"GOR"`: 16,000 subjects, 2.8 s and 0.11 s, 4.9 s and 0.20 s, the variance with the censoring term included. The time is linear in the number of subjects, except for
+    spline baselines and for weights from a model of the censoring time, which take as long as before.
+  * `predict()` of a Cox `csc()` model: 50,000 subjects at two times, 0.5 s and 0.06 s; 4000 subjects at 50 times, 27 ms and 12 ms. `adjusted_risk()` with 100 bootstrap samples,
+    4000 subjects: 5.1 s and 2.9 s.
+  * `compare_models()`: five folds, 16,000 subjects, 15.5 s and 3.9 s.
+* `import survx` takes about 0.01 s after NumPy instead of 0.7 s: a function or class is loaded when it is used for the first time. All names are available as before (`survx.cox`, `from survx import cox`, `from survx import *`, `dir(survx)`).
+* The version number is the same as that of the R package from now on.
+
 # survx 1.2.0
 
 * `predictive_bound(incidence=)`: a second model of the cumulative incidence, fitted in the population of the calibration data, for bounds of a model that was developed in another population. The model given as `fit` then only

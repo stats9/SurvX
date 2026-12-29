@@ -250,8 +250,9 @@ clusters and the censoring groups are extensions of the published methods, check
 With \code{censoring = ~ ...} the weight of a subject with a competing event at time \eqn{X_i} is
 \eqn{G_i(t-) / G_i(X_i-)} at each later event time \eqn{t}, with \eqn{G_i(t) = \exp\{-e^{z_i\gamma}\Lambda(t)\}} from the Cox model for
 the censoring time. These weights are not a product of a function of \eqn{t} and of \eqn{i}, so the estimator
-needs one pass over (competing subjects) x (event times) per iteration, much slower than the scan for
-large samples (cost grows like the number of competing subjects times the number of event times). The standard errors include the estimation of
+takes longer than the scan. Subjects with a competing event who have the same censoring covariates are taken together: with a categorical covariate
+a fit takes about 0.06 s at \eqn{n = 32000}, with a continuous covariate about 0.4 s, and there the time grows with the number of different
+values times the number of event times. The standard errors include the estimation of
 the censoring coefficients and baseline (an exact first-order expansion; extension of Fine and Gray 1999,
 checked against the numerical infinitesimal jackknife of the case weights in the tests, max difference
 below \eqn{10^{-9}}). \code{\link{time_effects}} takes such a model and keeps the censoring model in its refits

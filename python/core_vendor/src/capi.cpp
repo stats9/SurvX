@@ -4,9 +4,12 @@
 #include "survcore/survcore.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <vector>
+#include "survcore/cif_series.hpp"
 #include "survcore/compare.hpp"
 #include "survcore/cox.hpp"
 #include "survcore/cox_tv.hpp"
@@ -15,6 +18,7 @@
 #include "survcore/directcif_weighted.hpp"
 #include "survcore/direct_centre.hpp"
 #include "survcore/direct_rmtl.hpp"
+#include "survcore/exp_nonpos.hpp"
 #include "survcore/expand.hpp"
 #include "survcore/metrics.hpp"
 #include "survcore/finegray.hpp"
@@ -594,23 +598,62 @@ int sc_csc_cif(int n, int p, const double* time, const int* cause, const double*
   for (int t = 0; t < nt; ++t) order[t] = t;
   std::sort(order.begin(), order.end(), [&](int a, int b) { return at[a] < at[b]; });
   const double largest = dH.empty() ? 0.0 : *std::max_element(dH.begin(), dH.end());
-  // blocks of rows, event time by event time: the arithmetic of a row does not depend on its block
+  // the linear predictors; rows with the same ones are computed once (categorical covariates, bootstrap samples)
+  const std::size_t Q = static_cast<std::size_t>(K), NN = static_cast<std::size_t>(n_new);
+  std::vector<double> lps(NN * Q);
+  bool finite = true;
+  for (std::size_t i = 0; i < NN; ++i)
+    for (std::size_t k = 0; k < Q; ++k) {
+      double lp = (offset_new ? offset_new[i] : 0.0) + (offset_cause_new ? offset_cause_new[k * NN + i] : 0.0);
+      for (std::size_t q = 0; q < P; ++q) lp += (Xnew[i * P + q] - zref[q]) * betas[k * P + q];
+      lps[i * Q + k] = lp;
+      finite = finite && std::isfinite(lp);
+    }
+  std::vector<int> row(NN), same(NN);                // row: the rows computed; same[i]: the one of them equal to row i
+  for (std::size_t i = 0; i < NN; ++i) row[i] = same[i] = static_cast<int>(i);
+  if (finite && NN > 1) {
+    auto lp_of = [&](int i) { return lps.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(i) * Q); };
+    std::vector<int> by(row);
+    std::sort(by.begin(), by.end(), [&](int a, int b) {
+      for (std::size_t k = 0; k < Q; ++k) if (lp_of(a)[k] != lp_of(b)[k]) return lp_of(a)[k] < lp_of(b)[k];
+      return a < b;
+    });
+    for (std::size_t q = 0; q < NN; ++q) same[by[q]] = q > 0 && std::equal(lp_of(by[q]), lp_of(by[q]) + static_cast<std::ptrdiff_t>(Q), lp_of(by[q - 1])) ? same[by[q - 1]] : by[q];
+    row.clear();
+    for (std::size_t i = 0; i < NN; ++i) if (same[i] == static_cast<int>(i)) row.push_back(same[i]);
+  }
+  // blocks of rows with similar hazards; ranges of event times by the power series of cif_series.hpp where it is exact to rounding, the
+  // others event time by event time
   constexpr int R = 64;
-  std::vector<double> rr(static_cast<std::size_t>(K) * R), F(static_cast<std::size_t>(K) * R);
-  for (int first = 0; first < n_new; first += R) {
-    const int nr = std::min(R, n_new - first);
-    double S[R], all[R], tot[R];
-    for (int r = 0; r < R; ++r) { S[r] = 1.0; all[r] = 0.0; }
-    std::fill(F.begin(), F.end(), 0.0);
-    std::fill(rr.begin(), rr.end(), 0.0);
-    for (int r = 0; r < nr; ++r) {
-      const std::size_t i = static_cast<std::size_t>(first + r);
-      if (capped) capped[i] = 0;
-      for (int k = 0; k < K; ++k) {
-        double lp = (offset_new ? offset_new[i] : 0.0) + (offset_cause_new ? offset_cause_new[static_cast<std::size_t>(k) * n_new + i] : 0.0);
-        for (std::size_t q = 0; q < P; ++q) lp += (Xnew[i * P + q] - zref[q]) * betas[k * P + q];
-        rr[static_cast<std::size_t>(k) * R + r] = lp;
+  std::unique_ptr<survcore::CifSeries> series;
+  if (nt > 0 && finite && row.size() >= 2 * static_cast<std::size_t>(R) && last >= 256 && survcore::CifSeries::n_terms(Q, 220) <= 220) {
+    std::vector<double> end(Q, 0.0), load(NN, 0.0), low(Q, std::numeric_limits<double>::infinity());
+    for (std::size_t k = 0; k < Q; ++k) for (std::size_t j = 0; j < last; ++j) end[k] += dH[j * Q + k];
+    double lp_min = 0.0, lp_max = 0.0;
+    for (int i : row)
+      for (std::size_t k = 0; k < Q; ++k) {
+        const double lp = lps[static_cast<std::size_t>(i) * Q + k], e = std::exp(lp);
+        lp_min = std::fmin(lp_min, lp);
+        lp_max = std::fmax(lp_max, lp);
+        low[k] = std::fmin(low[k], e);
+        load[i] += end[k] * e;
       }
+    if (lp_min > -40.0 && lp_max < 40.0 && largest < 1e20) {        // powers of the hazard ratios stay far from overflow
+      std::sort(row.begin(), row.end(), [&](int a, int b) { return load[a] != load[b] ? load[a] < load[b] : a < b; });
+      std::vector<std::size_t> stops;
+      for (int t : order) stops.push_back(at[t]);
+      series.reset(new survcore::CifSeries(Q, last, dH.data(), product_limit != 0, low, stops));
+    }
+  }
+  const int n_row = static_cast<int>(row.size()), blocks = (n_row + R - 1) / R;
+  for (int block = 0; block < blocks; ++block) {
+    const int first = block * R, nr = std::min(R, n_row - first);
+    std::vector<double> rr(Q * R, 0.0), F(Q * R, 0.0);
+    double S[R], all[R], tot[R], sum_to[R];
+    for (int r = 0; r < R; ++r) { S[r] = 1.0; all[r] = 0.0; }
+    for (int r = 0; r < nr; ++r) {
+      if (capped) capped[row[first + r]] = 0;
+      for (std::size_t k = 0; k < Q; ++k) rr[k * R + r] = lps[static_cast<std::size_t>(row[first + r]) * Q + k];
     }
     bool wide = largest > 1e130;                     // products of increments and hazard ratios that could overflow: such blocks on the log scale
     for (double lp : rr) wide = wide || lp > 300.0;
@@ -619,7 +662,7 @@ int sc_csc_cif(int n, int p, const double* time, const int* cause, const double*
       for (int r = 0; r < nr; ++r) {
         double St = 1.0, sum = 0.0;
         std::vector<double> f(K, 0.0);
-        auto put = [&](std::size_t j) { for (int q = 0; q < nt; ++q) if (at[q] == j) for (int k = 0; k < K; ++k) out_cif[(static_cast<std::size_t>(first + r) * nt + q) * K + k] = at_most_one(f[k]); };
+        auto put = [&](std::size_t j) { for (int q = 0; q < nt; ++q) if (at[q] == j) for (int k = 0; k < K; ++k) out_cif[(static_cast<std::size_t>(row[first + r]) * nt + q) * K + k] = at_most_one(f[k]); };
         put(0);
         for (std::size_t j = 0; j < last; ++j) {
           double t = 0.0;
@@ -627,11 +670,11 @@ int sc_csc_cif(int n, int p, const double* time, const int* cause, const double*
           survcore::limit_predictors(static_cast<std::size_t>(K), part_k.data());
           for (int k = 0; k < K; ++k) t += part_k[k] = std::exp(part_k[k]);
           double part = 1.0;
-          if (sum + St * t > 1.0 + 1e-12) { part = std::fmax(1.0 - sum, 0.0) / (St * t); if (capped) capped[first + r] = 1; }
+          if (sum + St * t > 1.0 + 1e-12) { part = std::fmax(1.0 - sum, 0.0) / (St * t); if (capped) capped[row[first + r]] = 1; }
           for (int k = 0; k < K; ++k) f[k] += St * part_k[k] * part;
           sum += St * t * part;
           St *= product_limit ? (1.0 - t > 0.0 ? 1.0 - t : 0.0) : std::exp(-t);
-          if (nt == 0) for (int k = 0; k < K; ++k) out_cif[(static_cast<std::size_t>(first + r) * M + j) * K + k] = at_most_one(f[k]);
+          if (nt == 0) for (int k = 0; k < K; ++k) out_cif[(static_cast<std::size_t>(row[first + r]) * M + j) * K + k] = at_most_one(f[k]);
           else put(j + 1);
         }
       }
@@ -639,26 +682,70 @@ int sc_csc_cif(int n, int p, const double* time, const int* cause, const double*
     }
     for (double& v : rr) v = std::exp(v);
     int next = 0;                                   // next requested time to be filled
+    std::vector<double> curve(static_cast<std::size_t>(nt) * Q * R);       // of the block; written to the output subject by subject
     auto fill = [&](std::size_t j) {
       for (; next < nt && at[order[next]] == j; ++next)
         for (int r = 0; r < nr; ++r)
           for (int k = 0; k < K; ++k)
-            out_cif[(static_cast<std::size_t>(first + r) * nt + order[next]) * K + k] = at_most_one(F[static_cast<std::size_t>(k) * R + r]);
+            curve[(static_cast<std::size_t>(order[next]) * K + k) * R + r] = at_most_one(F[static_cast<std::size_t>(k) * R + r]);
     };
     fill(0);
+    std::vector<double> mono, inc, high(Q, 0.0);
+    if (series) {
+      mono.assign(series->terms() * R, 0.0);
+      inc.assign(Q * R, 0.0);
+      series->monomials<R>(rr.data(), mono.data());
+      for (std::size_t k = 0; k < Q; ++k) for (int r = 0; r < nr; ++r) high[k] = std::fmax(high[k], rr[k * R + r]);
+    }
+    std::size_t by_steps = 0;                         // up to here event time by event time
     for (std::size_t j = 0; j < last; ++j) {
+      if (series && j >= by_steps) {
+        const double* coef = nullptr;
+        std::size_t used = 0;
+        const std::size_t len = series->longest(j, high.data(), coef, used);
+        if (len > 0) {
+          for (int r = 0; r < R; ++r) sum_to[r] = all[r];
+          for (std::size_t k = 0; k < Q; ++k) {
+            double* d = inc.data() + k * R;
+            series->value<R>(coef + k * series->terms(), mono.data(), used, d);
+            for (int r = 0; r < R; ++r) { d[r] *= S[r] * rr[k * R + r]; sum_to[r] += d[r]; }
+          }
+          bool cut = false;                           // the sum only grows: not past 1 at the end, not past 1 within the range
+          for (int r = 0; r < nr; ++r) cut = cut || sum_to[r] > 1.0 + 1e-12;
+          if (!cut) {
+            for (std::size_t q = 0; q < Q * R; ++q) F[q] += inc[q];
+            for (int r = 0; r < R; ++r) all[r] = sum_to[r];
+            if (product_limit) series->value<R>(coef + Q * series->terms(), mono.data(), used, tot);
+            else {
+              series->hazard<R>(j, len, rr.data(), tot);
+              for (int r = 0; r < R; ++r) tot[r] = survcore::exp_nonpos(-tot[r]);
+            }
+            for (int r = 0; r < R; ++r) S[r] *= tot[r];
+            j += len - 1;
+            fill(j + 1);
+            continue;
+          }
+          by_steps = j + len;
+        }
+      }
       for (int r = 0; r < R; ++r) tot[r] = 0.0;
       for (int k = 0; k < K; ++k) {
         const double h = dH[j * K + k], *e = rr.data() + static_cast<std::size_t>(k) * R;
         for (int r = 0; r < R; ++r) tot[r] += h * e[r];
       }
       // the causes together cannot have more than probability 1: an increment past it is cut to the rest (extension)
-      bool over = false;
-      for (int r = 0; r < nr; ++r) over = over || all[r] + S[r] * tot[r] > 1.0 + 1e-12;
-      if (over) {
+      std::uint64_t over = 0;                         // the sign bits of limit - sum, in a form that compilers vectorise
+      for (int r = 0; r < R; ++r) {
+        sum_to[r] = all[r] + S[r] * tot[r];
+        const double left = (1.0 + 1e-12) - sum_to[r];
+        std::uint64_t bits;
+        std::memcpy(&bits, &left, sizeof bits);
+        over |= bits;
+      }
+      if (over >> 63) {
         for (int r = 0; r < nr; ++r) {
           double part = 1.0;
-          if (all[r] + S[r] * tot[r] > 1.0 + 1e-12) { part = std::fmax(1.0 - all[r], 0.0) / (S[r] * tot[r]); if (capped) capped[first + r] = 1; }
+          if (all[r] + S[r] * tot[r] > 1.0 + 1e-12) { part = std::fmax(1.0 - all[r], 0.0) / (S[r] * tot[r]); if (capped) capped[row[first + r]] = 1; }
           for (int k = 0; k < K; ++k) F[static_cast<std::size_t>(k) * R + r] += S[r] * (dH[j * K + k] * rr[static_cast<std::size_t>(k) * R + r]) * part;
           all[r] += S[r] * tot[r] * part;
         }
@@ -668,18 +755,27 @@ int sc_csc_cif(int n, int p, const double* time, const int* cause, const double*
           double* f = F.data() + static_cast<std::size_t>(k) * R;
           if (h != 0.0) for (int r = 0; r < R; ++r) f[r] += S[r] * (h * e[r]);
         }
-        for (int r = 0; r < R; ++r) all[r] += S[r] * tot[r];
+        for (int r = 0; r < R; ++r) all[r] = sum_to[r];
       }
       if (product_limit) for (int r = 0; r < nr; ++r) { const double q = 1.0 - tot[r]; S[r] *= q > 0.0 ? q : 0.0; }
-      else
-        for (int r = 0; r < nr; ++r) {
-          const double x = -tot[r];                 // small steps by the series of exp, whose remainder x^7 / 7! is below 1e-17 for |x| < 0.01
-          S[r] *= x > -0.01 ? 1.0 + x * (1.0 + x / 2.0 * (1.0 + x / 3.0 * (1.0 + x / 4.0 * (1.0 + x / 5.0 * (1.0 + x / 6.0))))) : std::exp(x);
-        }
+      else for (int r = 0; r < R; ++r) S[r] *= survcore::exp_nonpos(-tot[r]);
       if (nt == 0) {
         for (int r = 0; r < nr; ++r)
-          for (int k = 0; k < K; ++k) out_cif[(static_cast<std::size_t>(first + r) * M + j) * K + k] = at_most_one(F[static_cast<std::size_t>(k) * R + r]);
+          for (int k = 0; k < K; ++k) out_cif[(static_cast<std::size_t>(row[first + r]) * M + j) * K + k] = at_most_one(F[static_cast<std::size_t>(k) * R + r]);
       } else fill(j + 1);
+    }
+    for (int r = 0; r < nr; ++r) {
+      double* to = out_cif + static_cast<std::size_t>(row[first + r]) * nt * Q;
+      for (std::size_t q = 0; q < static_cast<std::size_t>(nt) * Q; ++q) to[q] = curve[q * R + r];
+    }
+  }
+  if (row.size() < NN) {
+    const std::size_t width = (nt == 0 ? M : static_cast<std::size_t>(nt)) * Q;
+    for (std::size_t i = NN; i-- > 0;) {
+      const std::size_t from = static_cast<std::size_t>(same[i]);
+      if (from == i) continue;
+      std::copy(out_cif + from * width, out_cif + (from + 1) * width, out_cif + i * width);
+      if (capped) capped[i] = capped[from];
     }
   }
   return 0;

@@ -659,6 +659,29 @@ int main(int argc, char** argv) {
     }
   }
   if (one) { std::printf("repetition %d: calls %d (rc != 0: %d)\n", first, calls, nonzero); return 0; }
+  { // larger data for the routines that take subjects together: series of the incidences, bands of linear predictors, classes of censoring covariates
+    rng.seed(5);
+    const int n = 900, p = 2, K = 2, nt = 25, P = 2 + p;
+    for (int ties = 0; ties < 2; ++ties) {
+      const Data d = make(n, p, K, ties == 1);
+      const double* X = d.X.data();
+      V b = {0.4, -0.3, 0.1, 0.5}, tq(nt), ot(n), out(static_cast<size_t>(n) * nt * K); I cap(n); int m = 0, ns = 0;
+      for (int q = 0; q < nt; ++q) tq[q] = 4.0 * ((q * 7) % nt) / nt;
+      for (int pl = 0; pl < 2; ++pl) for (int few : {1, nt})
+        tally(sc_csc_cif(n, p, d.time.data(), d.cause.data(), X, nullptr, nullptr, K, b.data(), 1, n, X, nullptr, nullptr, pl, few, tq.data(), ot.data(), out.data(), &m, cap.data()));
+      for (int free_link = 0; free_link < 2; ++free_link) {
+        const size_t Q = P + free_link; V th(Q), vr(Q * Q), vm(Q * Q), vi(Q * Q);
+        tally(sc_subdist_fit(n, p, d.time.data(), d.cause.data(), X, 1, free_link, 1.0, 0, 0, nullptr, 0, nullptr, 100, 1e-8, th.data(), vr.data(), vm.data(), &info, &ns));
+        tally(sc_subdist_var_ipcw(n, p, d.time.data(), d.cause.data(), X, 1, free_link, 1.0, 0, 0, nullptr, th.data(), vm.data(), vi.data()));
+      }
+      for (int col = 0; col < 2; ++col) {            // a binary and a continuous censoring covariate
+        V Z(n), be(p), vm(p * p), vr(p * p), va(p * p), infl(static_cast<size_t>(n) * p), cb(1), cv(1);
+        for (int i = 0; i < n; ++i) Z[i] = X[static_cast<size_t>(i) * p + col];
+        tally(sc_fg_fit(n, p, nullptr, d.time.data(), d.cause.data(), 1, X, nullptr, nullptr, nullptr, nullptr, 1, 1, Z.data(), 0, nullptr, 0, nullptr, 0, 50, 1e-9,
+                        be.data(), vm.data(), vr.data(), va.data(), infl.data(), cb.data(), cv.data(), nullptr, nullptr, nullptr, &info));
+      }
+    }
+  }
   // ---- invalid input: refused, never read or written out of bounds
   rng.seed(10);
   int refused = 0, tried = 0;

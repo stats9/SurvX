@@ -8,7 +8,9 @@
 #include <limits>
 #include <vector>
 #include "directcif.hpp"
+#include "exp_nonpos.hpp"
 #include "expand.hpp"
+#include "parallel.hpp"
 #include "revtape.hpp"
 
 namespace survcore {
@@ -233,6 +235,71 @@ class SubdistCIFModel : public DirectCIFModel {
     }
     return true;
   }
+  // The part of Q_r of meat_ipcw of the subjects in the bands of tabulate(): with l_v the Lagrange polynomials of the nodes eta_v of a band,
+  //   b_k,r = sum_v l_v(eta_k) b_r(eta_v; z_k),   Q_r += sum_v D_r(eta_v) sum_{k competing, T_k <= c_r} l_v(eta_k) (1, z_k) / G(T_k-),
+  //   D_r(eta) = sum_{r' >= r} G(c_r') {b_{r'+1}(eta) - b_r'(eta)}, in O(m) per node and O(1) per subject. After prepare(th), without groups.
+  void ipcw_sums_bands(const std::vector<double>& th, std::vector<double>& Q, std::vector<char>& done) const {
+    const std::size_t P = P_, p = s_.p, nb = nb_[0], mc = kc_.size(), mt = ct_.size(), o = off_[0], N = static_cast<std::size_t>(kNodes);
+    const bool af = s_.alpha_free[0] != 0;
+    const std::size_t b0 = o + nb + (af ? 1 : 0), w = nb + 2;                 // columns of D: baseline parameters, alpha, eta
+    const double a = alpha_of(th, 0);
+    std::vector<std::size_t> f(n_, mc);
+    for (std::size_t i = 0; i < n_; ++i)
+      if (kind_[i] == 2) f[i] = static_cast<std::size_t>(std::lower_bound(kc_.begin(), kc_.end(), time_[i]) - kc_.begin());
+    if (mt == 0 || !ok_[0]) return;
+    const std::vector<Band> bd = bands(th, [&](std::size_t i) { return f[i] < mc && (f[i] == 0 || kG_[f[i] - 1] > 0.0); }, [&](std::size_t i) { return f[i]; });
+    if (bd.empty()) return;
+    done.assign(n_, 0);
+    std::vector<std::vector<double>> Qb(bd.size());
+    parallel_for(static_cast<int>(bd.size()), nthreads_, [&](int ib) {
+      const Band& b = bd[static_cast<std::size_t>(ib)];
+      std::vector<double>& Qs = Qb[static_cast<std::size_t>(ib)];
+      Qs.assign(mc * P, 0.0);
+      double node[kNodes], E[kNodes], L[kNodes];
+      band_nodes(b.mid, node);
+      for (std::size_t v = 0; v < N; ++v) E[v] = std::exp(node[v]);
+      const std::size_t r0 = f[b.who.back()];
+      std::vector<double> D((mc - r0 + 1) * w * N, 0.0), now(w * N, 0.0), next(w * N, 0.0);
+      auto grad = [&](std::size_t j, double* g) {
+        const D2& u = U_[j];
+        for (std::size_t v = 0; v < N; ++v) {
+          double hd[6];
+          h_derivs(E[v] * u.v, a, hd);
+          for (std::size_t k = 0; k < nb; ++k) g[k * N + v] = -hd[1] * E[v] * u.g[k];
+          g[nb * N + v] = af ? -(hd[1] * E[v] * u.g[3] + hd[3]) : 0.0;
+          g[(nb + 1) * N + v] = -hd[1] * E[v] * u.v;
+        }
+      };
+      if (mt > mc) grad(mc, next.data());
+      for (std::size_t r = mc; r-- > r0;) {
+        grad(r, now.data());
+        const double *from = &D[(r - r0 + 1) * w * N], G = kG_[r];
+        double* to = &D[(r - r0) * w * N];
+        for (std::size_t c = 0; c < w * N; ++c) to[c] = from[c] + G * (next[c] - now[c]);
+        now.swap(next);
+      }
+      std::vector<double> S((p + 1) * N, 0.0);
+      std::size_t q = b.who.size();
+      for (std::size_t r = r0; r < mc; ++r) {
+        for (; q > 0 && f[b.who[q - 1]] <= r; --q) {
+          const std::size_t i = b.who[q - 1];
+          const double* x = X_ + i * p;
+          band_weights(node, eta_of(th, 0, x) + offset_of(i, 0), L);
+          const double iG = f[i] == 0 ? 1.0 : 1.0 / kG_[f[i] - 1];
+          for (std::size_t v = 0; v < N; ++v) S[v] += L[v] * iG;
+          for (std::size_t c = 0; c < p; ++c) for (std::size_t v = 0; v < N; ++v) S[(c + 1) * N + v] += L[v] * iG * x[c];
+        }
+        const double* d = &D[(r - r0) * w * N];
+        double* to = &Qs[r * P];
+        auto dot = [&](const double* u, const double* z) { double t = 0.0; for (std::size_t v = 0; v < N; ++v) t += u[v] * z[v]; return t; };
+        for (std::size_t k = 0; k < nb; ++k) to[o + k] = dot(d + k * N, S.data());
+        if (af) to[o + nb] = dot(d + nb * N, S.data());
+        for (std::size_t c = 0; c < p; ++c) to[b0 + c] = dot(d + (nb + 1) * N, &S[(c + 1) * N]);
+      }
+    });
+    for (const Band& b : bd) for (std::size_t i : b.who) done[i] = 1;
+    for (const std::vector<double>& q : Qb) for (std::size_t c = 0; c < q.size(); ++c) Q[c] += q[c];
+  }
   // The terms s_i + psi_i of meat_ipcw, one row per subject (n x P), for a cluster sum.
   bool ipcw_scores(const std::vector<double>& th, double* Sout) const {
     const std::size_t P = P_;
@@ -290,6 +357,8 @@ class SubdistCIFModel : public DirectCIFModel {
       }
       return true;
     };
+    std::vector<char> done;                                  // subjects taken together by ipcw_sums_bands()
+    if (!spline) ipcw_sums_bands(th, Q, done);
     std::vector<std::vector<double>> Qb(direct_blocks(n_));   // one sum per block of subjects
     std::atomic<bool> ok{true};
     direct_for_blocks(n_, nthreads_, [&](std::size_t i0, std::size_t i1, std::size_t block) {
@@ -301,7 +370,7 @@ class SubdistCIFModel : public DirectCIFModel {
         const std::size_t f = static_cast<std::size_t>(std::lower_bound(kc_.begin(), kc_.end(), time_[i]) - kc_.begin());
         if (f >= mc) continue;
         const double Gprev = f == 0 ? 1.0 : kG_[f - 1];
-        if (!(Gprev > 0.0)) continue;
+        if (!(Gprev > 0.0) || (!done.empty() && done[i])) continue;
         const double* x = X_ + i * p;
         const double E = std::exp(eta_of(th, 0, x) + offset_of(i, 0));
         // b at the point after the last censoring time (tmax), or zero if G reaches 0
@@ -1131,7 +1200,132 @@ class SubdistCIFModel : public DirectCIFModel {
         D2* sg = &suf_[g * (m + 1)];
         for (std::size_t j = m; j-- > 0;) sg[j] = sg[j + 1] + mass_of(g, j) * U_[j];
       }
+    } else tabulate(th);
+  }
+
+  // The sums over the support as functions of the linear predictor, for links other than PH. With alpha > 0,
+  //   T_gf(eta) = sum_(j >= f) mass_gj h(u_j, alpha, eta),  h = log(1 + alpha e^eta u) / alpha,
+  // and its derivatives in the local variables depend on the subject through its group g, its first support point f and eta only, and are
+  // analytic in eta in the strip |Im eta| < pi (the nearest zero of 1 + alpha e^eta u). They are computed at kNodes Chebyshev points of every
+  // interval of eta of length 1 that holds enough subjects, for all f by one pass over the support, and interpolated to the subjects: the error is
+  // of the order rho^-kNodes = 2e-18 with rho = 12.6 the parameter of the ellipse through i pi (Trefethen 2013, Approximation Theory and Approximation
+  // Practice, theorem 8.2), below the rounding of the sum itself. O(m) work per node instead of per subject. A numerical device only; the pairs are summed one by
+  // one where it does not apply (alpha <= 0, few subjects, Cox models for the weights).
+  static constexpr int kNodes = 16;
+  static constexpr int kPacked = 21;                         // value, 5 first and 15 second derivatives
+  struct Band { std::size_t g; double mid; std::vector<std::size_t> who; };      // subjects by decreasing first support point
+  static void band_nodes(double mid, double* eta) {
+    for (int v = 0; v < kNodes; ++v) eta[v] = mid + 0.5 * std::cos(3.14159265358979323846 * (v + 0.5) / kNodes);
+  }
+  // the values at eta of the Lagrange polynomials of the nodes (barycentric form, Berrut & Trefethen 2004, SIAM Review 46:501-517, sec. 5)
+  static void band_weights(const double* node, double eta, double* L) {
+    double sum = 0.0;
+    for (int v = 0; v < kNodes; ++v) {
+      const double d = eta - node[v];
+      if (d == 0.0) { for (int w = 0; w < kNodes; ++w) L[w] = w == v ? 1.0 : 0.0; return; }
+      L[v] = (v % 2 ? -1.0 : 1.0) * std::sin(3.14159265358979323846 * (v + 0.5) / kNodes) / d;
+      sum += L[v];
     }
+    for (int v = 0; v < kNodes; ++v) L[v] /= sum;
+  }
+  // the bands of linear predictors with at least 3 kNodes subjects; `want(i)`: the subjects to be placed, `at(i)` their order
+  template <class Want, class At>
+  std::vector<Band> bands(const std::vector<double>& th, Want want, At at) const {
+    std::vector<Band> out;
+    if (cox_ || slow_ || vslow_ || s_.baseline[0] == BASE_SPLINE || !(alpha_of(th, 0) > 0.0)) return out;
+    double top = -INFINITY;
+    for (const D2& u : U_) top = std::fmax(top, u.v);
+    std::vector<std::pair<std::pair<std::size_t, long>, std::size_t>> key;
+    for (std::size_t i = 0; i < n_; ++i) {
+      if (!want(i)) continue;
+      const double eta = eta_of(th, 0, X_ + i * s_.p) + offset_of(i, 0);
+      if (!(std::fabs(eta) < 200.0) || !std::isfinite(alpha_of(th, 0) * std::exp(eta + 1.0) * top)) continue;
+      key.push_back({{grp_[i], static_cast<long>(std::floor(eta))}, i});
+    }
+    std::sort(key.begin(), key.end(), [&](const auto& a, const auto& b) {
+      if (a.first != b.first) return a.first < b.first;
+      return at(a.second) != at(b.second) ? at(a.second) > at(b.second) : a.second < b.second;
+    });
+    for (std::size_t a = 0; a < key.size();) {
+      std::size_t b = a;
+      while (b < key.size() && key[b].first == key[a].first) ++b;
+      if (b - a >= 3 * static_cast<std::size_t>(kNodes)) {
+        Band bd{key[a].first.first, static_cast<double>(key[a].first.second) + 0.5, {}};
+        for (std::size_t q = a; q < b; ++q) bd.who.push_back(key[q].second);
+        out.push_back(std::move(bd));
+      }
+      a = b;
+    }
+    return out;
+  }
+  void tabulate(const std::vector<double>& th) const {
+    tab_at_.assign(n_, -1);
+    const std::vector<Band> bd = bands(th, [&](std::size_t i) { return kind_[i] == 2 && vw_of(i) > 0.0 && denom_[i] > 0.0; }, [&](std::size_t i) { return first_[i]; });
+    int rows = 0;
+    for (const Band& b : bd) for (std::size_t i : b.who) tab_at_[i] = rows++;
+    tab_.assign(static_cast<std::size_t>(rows) * kPacked, 0.0);
+    const double a = alpha_of(th, 0), ia = 1.0 / a;
+    const bool af = s_.alpha_free[0] != 0;
+    const int nl = af ? 4 : 3;
+    parallel_for(static_cast<int>(bd.size()), nthreads_, [&](int ib) {
+      const Band& b = bd[static_cast<std::size_t>(ib)];
+      double node[kNodes], E[kNodes], L[kNodes], A[kPacked][kNodes] = {};
+      band_nodes(b.mid, node);
+      for (int v = 0; v < kNodes; ++v) E[v] = std::exp(node[v]);
+      std::size_t j = ct_.size();
+      for (std::size_t i : b.who) {
+        const std::size_t f = first_[i];
+        if (!ok_[f]) break;                                 // refused by competing_sum(), and so are all with an earlier point
+        while (j > f) {
+          --j;
+          const double c = -mass_of(b.g, j);
+          if (c == 0.0) continue;
+          const D2& u = U_[j];
+          double h[kNodes], hu[kNodes], huu[kNodes], hue[kNodes], hee[kNodes];
+          for (int v = 0; v < kNodes; ++v) {
+            const double w = E[v] * u.v, x = a * w, op = 1.0 + x, iop = 1.0 / op;
+            h[v] = c * ia * (log_normal(op) - ((op - 1.0) - x) * iop);          // log1p(x)
+            const double cw = c * E[v] * iop;                // hww = -a / op^2, h_w + w h_ww = 1 / op^2
+            hu[v] = cw;
+            huu[v] = -a * cw * E[v] * iop;
+            hue[v] = cw * iop;
+            hee[v] = cw * iop * u.v;
+          }
+          for (int v = 0; v < kNodes; ++v) A[0][v] += h[v];
+          for (int k = 0; k < nl; ++k) {
+            const double gk = u.g[k];
+            for (int v = 0; v < kNodes; ++v) A[1 + k][v] += hu[v] * gk;
+            for (int l = 0; l <= k; ++l) {
+              const double gg = gk * u.g[l], hh = u.H(k, l);
+              double* to = A[6 + k * (k + 1) / 2 + l];
+              for (int v = 0; v < kNodes; ++v) to[v] += huu[v] * gg + hu[v] * hh;
+            }
+            double* to = A[6 + 10 + k];
+            for (int v = 0; v < kNodes; ++v) to[v] += hue[v] * gk;
+          }
+          for (int v = 0; v < kNodes; ++v) A[5][v] += hu[v] * u.v;
+          for (int v = 0; v < kNodes; ++v) A[6 + 14][v] += hee[v];
+          if (!af) continue;
+          for (int v = 0; v < kNodes; ++v) {
+            double hd[6];
+            const double w = E[v] * u.v;
+            h_derivs(w, a, hd);
+            const double hua = c * E[v] * hd[4];
+            A[4][v] += c * hd[3];
+            for (int k = 0; k < 3; ++k) A[6 + 6 + k][v] += hua * u.g[k];
+            A[6 + 9][v] += 2.0 * hua * u.g[3] + c * hd[5];
+            A[6 + 13][v] += c * w * hd[4];
+          }
+        }
+        band_weights(node, eta_of(th, 0, X_ + i * s_.p) + offset_of(i, 0), L);
+        double* to = &tab_[static_cast<std::size_t>(tab_at_[i]) * kPacked];
+        for (int q = 0; q < kPacked; ++q) {
+          double v = 0.0;
+          for (int k = 0; k < kNodes; ++k) v += L[k] * A[q][k];
+          to[q] = v;
+        }
+      }
+    });
   }
 
   bool competing_sum(const std::vector<double>& th, std::size_t i, const double* x, double den, D2& acc) const {
@@ -1149,6 +1343,15 @@ class SubdistCIFModel : public DirectCIFModel {
         for (int l = 0; l <= k; ++l) acc.H(k, l) = c * S.H(k, l);
       }
       acc.g[4] = c * S.v; acc.H(4, 4) = c * S.v;
+      return std::isfinite(acc.v);
+    }
+    if (tab_at_.size() == n_ && tab_at_[i] >= 0) {          // from the table of prepare()
+      const double *v = &tab_[static_cast<std::size_t>(tab_at_[i]) * kPacked], c = 1.0 / den;
+      acc.v = c * v[0];
+      for (int k = 0; k < 5; ++k) {
+        acc.g[k] = c * v[1 + k];
+        for (int l = 0; l <= k; ++l) acc.H(k, l) = c * v[6 + k * (k + 1) / 2 + l];
+      }
       return std::isfinite(acc.v);
     }
     const double a = alpha_of(th, 0);
@@ -1326,6 +1529,8 @@ class SubdistCIFModel : public DirectCIFModel {
   bool slow_ = false;
   mutable std::vector<double> zc_, dsc_, sv_, ssuf_;
   mutable std::vector<D2> U_, suf_;
+  mutable std::vector<int> tab_at_;                         // row of tab_ of a subject, -1: none
+  mutable std::vector<double> tab_;
   mutable std::vector<char> ok_;
   mutable bool ph_ = false;
 
