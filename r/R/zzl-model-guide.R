@@ -183,10 +183,21 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
   paste0(" [proportional hazards not supported for ", v(relax$terms), " at alpha = ", format(ph$alpha), " (smallest Holm-adjusted p = ", format(signif(ph$p, 3L)), "): ", paste(what, collapse = "; "), "]")
 }
 
+# rule G3 with one event type and the prediction asked: cox() with tt() has no predict(), so the model whose effects change with time and
+# that predicts, the flexible parametric one, comes first (TSD 21, sec. 3.2; Royston and Parmar 2002), unless it does not take the data
+.mg_flex_first <- function(K, goal, features, relax) {
+  cp <- .mg_caps$single$parsurv; need <- names(features)[features]
+  K == 1L && goal == "prediction" && length(relax$cox$num) > 0L && all(vapply(need, function(ft) !ft %in% names(cp) || cp[[ft]], logical(1)))
+}
+# the baseline and the shape parameter of parsurv() on which covariates act: families without one, and no family chosen, take the spline
+.mg_bent_family <- function(fam) if (is.null(fam) || fam %in% c("exponential", "pwexp")) "rp3" else fam
+.mg_bent_par <- function(fam) if (startsWith(fam, "rp")) "gamma1" else if (fam %in% c("weibull", "gompertz")) "shape" else "scale"
+
 .mg_models <- function(K, goal, estimand, p, plateau, features, ph_fail = NULL, relax = list()) {
   rows <- .mg_registry(K)
   caps <- .mg_caps[[if (K == 1L) "single" else "competing"]]
   binom <- .mg_binom_first(K, goal, features, relax)
+  flex <- .mg_flex_first(K, goal, features, relax)
   out <- lapply(rows, function(r) {
     role <- c(R = "recommended", A = "alternative", N = "not for this question")[[unname(r$roles[goal])]]
     why <- r$why
@@ -195,6 +206,8 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
       why <- paste0(why, " [subdistribution hazards are not proportional for ", paste(relax$fg$terms, collapse = ", "), ", so one subdistribution hazard ratio does not describe the effect on the incidence]")
     }
     if (binom && r$model == "fg") role <- "alternative"
+    if (flex && r$model == "parsurv") role <- "recommended"
+    if (flex && r$model == "cox") role <- "alternative"
     if (r$model == "cox" && K == 1L && goal == "extrapolation") why <- "a semiparametric model has no baseline beyond the last event: it cannot extrapolate"
     if (r$model == "cure" && K == 1L && isTRUE(plateau) && role == "not for this question") role <- "alternative"     # as the route (rule G6)
     # interval-censored times: parsurv() is the regression model for them, turnbull() the curve, which stops at the last interval
@@ -410,7 +423,7 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
   bent <- relax$cox$num
   # beyond the last event only a parametric baseline can be used
   par_csc <- if (extrapolate) paste0(", ", if (startsWith(fam_of(best_family), "rp")) paste0("baseline = \"rp\", df = ", substring(best_family, 3L)) else paste0("baseline = \"", fam_of(best_family), "\"")) else ""
-  fam <- if (!is.null(best_family)) best_family else "weibull"
+  fam <- if (length(bent)) .mg_bent_family(best_family) else if (!is.null(best_family)) best_family else "weibull"
   bp <- if (startsWith(fam, "rp")) paste0("baseline = \"rp\", df = ", substring(fam, 3L)) else paste0("baseline = \"", fam, "\"")
   lhs <- formula[[2L]]
   lhs <- if (is.call(lhs) && identical(lhs[[1L]], as.name("Event"))) match.call(Event, lhs) else list(time = quote(time), status = quote(status))
@@ -422,7 +435,7 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
     cox = if (tt && length(bent)) paste0("cox(", loose("cox"), paste0(" + tt(", bent, ")", collapse = ""), ", data = ", D, ", tt = function(t) log(t))") else paste0("cox(", loose("cox"), ", data = ", D, ")"),
     csc = paste0("csc(", loose("csc"), ", data = ", D, par_csc, ")"),
     fg = paste0("fg(", loose("fg"), ", data = ", D, cs, ")"),
-    parsurv = paste0("parsurv(", ft, ", data = ", D, ", ", bp, if (length(bent)) paste0(", anc = list(shape = ~ ", paste(bent, collapse = " + "), ")"), ")"),
+    parsurv = paste0("parsurv(", ft, ", data = ", D, ", ", bp, if (length(bent)) paste0(", anc = list(", .mg_bent_par(fam), " = ~ ", paste(bent, collapse = " + "), ")"), ")"),
     cure = paste0("cure(", ft, ", data = ", D, ")"),
     turnbull = paste0("turnbull(", gform, ", data = ", D, ")"),
     rmst = paste0("with(", D, ", rmst(", tm, ", ", st, ", tau = ", h, "))"),
@@ -440,7 +453,7 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
 }
 
 # the route (design note section 5, rules G0-G7): one row per route with the verdict, the rule and the reason
-.mg_route <- function(K, goal, estimand, extrap, interval, plateau, ph, alpha, fam) {
+.mg_route <- function(K, goal, estimand, extrap, interval, plateau, ph, alpha, fam, flex_first = FALSE) {
   rows <- list()
   add <- function(route, verdict, rule, because) rows[[length(rows) + 1L]] <<- data.frame(route = route, verdict = verdict, rule = rule, because = because, stringsAsFactors = FALSE)
   flex <- NA
@@ -472,7 +485,10 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
     add("non-parametric", "recommended", "G0", "observed curves and smoothed hazards with no model assumed (TSD 14 sec. 3.2; TSD 21 sec. 7 I)")
     add("parametric", "alternative", "G4", "smooth curves and a hazard function: compare the families (family step)")
   } else {
-    if (failed) {
+    if (failed && flex_first) {
+      add("flexible parametric, with effects that change over time", "recommended", "G3", paste0("proportional hazards are not supported (", ph_txt, ") and the risk of new subjects is asked: a spline model whose covariate effects change with time gives it (TSD 21 sec. 3.2); cox() with tt() has no predict()"))
+      add("semiparametric, with the proportionality relaxed", "alternative", "G3", "stratify, or use a measure at the horizon that needs no proportionality (pseudo_glm); a Cox model with constant effects can still predict well: compare it (compare = TRUE)")
+    } else if (failed) {
       add("semiparametric, with the proportionality relaxed", "recommended", "G3", paste0("proportional hazards are not supported (", ph_txt, "): stratify, add a time-varying effect, or use a measure that needs no proportionality (", if (K == 1L) "rmst, pseudo_glm" else "cifreg_binom, rmtl, pseudo_glm", ")"))
       add("parametric or flexible parametric", "alternative", "G3", "a parametric model with the effect allowed to change over time (TSD 21 sec. 3.2)")
     } else if (goal == "effect") {
@@ -589,7 +605,8 @@ SurvXModelGuide <- S7::new_class("SurvXModelGuide", package = "SurvX",
 #' adjusted p-value, so that many covariates do not make the verdict doubtful by chance alone. Where proportionality is not
 #' supported for a covariate, the calls to run take it into account: \code{cox()} with \code{tt(x)} and the logarithm of time for a numeric
 #' covariate (\code{goal = "effect"}), \code{strata()} for a categorical one, and \code{\link{parsurv}} with the covariate in the shape of the
-#' hazard (\code{anc = }). Interactions and transformed covariates are left as they are, and the text says what can be done.
+#' hazard (\code{anc = }; a Royston-Parmar spline unless a family was chosen). With one event type and \code{goal = "prediction"} that spline model is the
+#' recommended one, because a Cox model with \code{tt()} has no \code{predict()}; the Cox model with constant effects becomes an alternative. Interactions and transformed covariates are left as they are, and the text says what can be done.
 #'
 #' \strong{What the guide does not do.} The fit to the observed data (internal validity) says nothing about the plausibility of the
 #' extrapolated part; with much censoring that plausibility, judged from external data, expert opinion and background mortality,
@@ -761,12 +778,12 @@ model_guide <- function(formula, data, goal = c("effect", "prediction", "extrapo
     if (nrow(stdf)) best_family <- stdf$family[which.min(stdf$aic)]
   }
   failed <- !is.null(ph) && .sx_cmp("lt", ph$p, alpha)
-  route <- .mg_route(K, goal, estimand, extrap, interval, plateau, ph, alpha, fam)
   # a horizon beyond the follow-up is an extrapolation whatever the aim: route and models say the same
   aim <- if (extrap) "extrapolation" else goal
   # the covariates whose effect is not proportional, for each model that was tested; an extrapolation has its own route
   relax <- if (failed && aim != "extrapolation") lapply(Filter(function(t) any(!is.na(t$p_holm) & .sx_cmp("lt", t$p_holm, alpha)), split(chk, sub("()", "", chk$model, fixed = TRUE))),
                                                         function(t) .mg_relax(formula, data, t, alpha)) else list()
+  route <- .mg_route(K, goal, estimand, extrap, interval, plateau, ph, alpha, fam, .mg_flex_first(K, aim, features, relax))
   models <- .mg_models(K, aim, estimand, p, plateau, features, ph_fail = if (failed) ph else NULL, relax = relax)
   models$call <- .mg_calls(models$model, formula, data, data_name, K, cause, horizon, best_family, estimand, best_direct, extrapolate = extrap || goal == "extrapolation",
                            relax = relax, tt = aim == "effect" && !features[["frailty"]], offset = features[["offset"]])
@@ -786,6 +803,11 @@ model_guide <- function(formula, data, goal = c("effect", "prediction", "extrapo
       mods[[length(mods) + 1L]] <- sx_model("cox", name = "semiparametric (cox)")
       if (length(sb)) mods[[length(mods) + 1L]] <- do.call(sx_model, c(list("parsurv"), spec(sb), list(name = paste0("parametric (", sb, ")"))))
       if (length(rb)) mods[[length(mods) + 1L]] <- do.call(sx_model, c(list("parsurv"), spec(rb), list(name = paste0("flexible (", rb, ")"))))
+      if (.mg_flex_first(K, aim, features, relax)) {       # the recommended model: the call of the table
+        bf <- .mg_bent_family(best_family)
+        mods[[length(mods) + 1L]] <- do.call(sx_model, c(list("parsurv"), spec(bf), list(name = paste0("effects changing with time (", bf, ")"),
+          anc = stats::setNames(list(stats::reformulate(relax$cox$num)), .mg_bent_par(bf)))))
+      }
     } else if (estimand == "rate") {
       mods[[length(mods) + 1L]] <- sx_model("csc", name = "semiparametric (csc)")
       if (length(sb)) mods[[length(mods) + 1L]] <- do.call(sx_model, c(list("csc"), spec(sb), list(name = paste0("parametric (csc, ", sb, ")"))))

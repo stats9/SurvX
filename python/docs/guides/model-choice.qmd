@@ -141,7 +141,7 @@ then `ph_test()` and `time_effects()`.
 1. State the goal: `"effect"`, `"prediction"`, `"extrapolation"` or `"description"`.
 2. Run `model_guide()` and read the reasons.
 3. Scan with `depth="standard"` and a fixed `rng`.
-4. Among equivalent models take the simplest one whose checks pass.
+4. Among equivalent models take the simplest one whose checks name no problem; test what they call untested.
 5. Use `term_value()` for named candidates, not for a search over all variables.
 
 ## References

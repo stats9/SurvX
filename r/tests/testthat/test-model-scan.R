@@ -77,3 +77,21 @@ test_that("the printed ranking is in the order of the score and explains itself"
   late <- suppressWarnings(model_scan(Event(time, status) ~ x, d, depth = "quick", folds = 3, seed = 1, rng = "core", horizon = 1000))
   out <- paste(capture.output(print(late)), collapse = "\n"); expect_match(out, "NOT RELIABLE", fixed = TRUE); expect_false(grepl("Best prediction", out, fixed = TRUE))
 })
+
+test_that("the checks test proportional hazards of Cox and Fine-Gray models and name what is not tested", {
+  set.seed(5); n <- 600; x <- rnorm(n); a <- rexp(n, 0.3 * exp(0.2 * x)); b <- 1.5 * rexp(n)^exp(0.8 * x)      # the effect of x on cause 2 changes with time
+  cc <- runif(n, 0, 6); d <- data.frame(x = x, time = pmin(a, b, cc), status = ifelse(cc < pmin(a, b), 0L, ifelse(a < b, 1L, 2L)))
+  sc <- model_scan(Event(time, status) ~ x, d, cause = 2, families = c("csc", "fg", "directcif", "cif_coherent", "rforest"), depth = "quick", folds = 2, seed = 1, rng = "core")
+  tab <- as.data.frame(sc); of <- function(m) tab$checks[tab$model == m]
+  expect_match(of("Fine-Gray"), "PH doubtful"); expect_match(of("cause-specific Cox"), "PH doubtful")
+  p <- ph_test(sc@fits[["Fine-Gray"]])@table; expect_lt(p$p[p$term == "GLOBAL"], 0.05)
+  expect_match(of("coherent Fine-Gray"), "PH doubtful")
+  expect_match(of("cause-specific Weibull"), "constant effects not tested", fixed = TRUE)
+  dc <- tab$checks[startsWith(tab$model, "direct ")]; expect_gt(length(dc), 1L); expect_true(all(grepl("constant effects not tested", dc)))
+  expect_equal(tab$checks[tab$model == "random forest"], "ok")
+  out <- paste(capture.output(print(sc)), collapse = " ")
+  expect_match(out, "not a finding"); expect_false(grepl('fits\\[\\["coherent', out))
+  # models without covariates assume no constant effect
+  e <- as.data.frame(model_scan(Event(time, as.integer(status > 0)) ~ offset(0 * x), d, depth = "quick", folds = 2, seed = 1, rng = "core"))
+  expect_false(any(grepl("constant effects", e$checks)))
+})

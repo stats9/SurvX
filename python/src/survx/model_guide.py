@@ -303,6 +303,21 @@ def _binom_first(K, goal, features, relax):
     return K > 1 and goal == "effect" and "fg" in relax and not {"entry", "strata", "frailty"} & set(features)
 
 
+def _flex_first(K, goal, features, relax):
+    """Rule G3 with one event type and the prediction asked: cox() with tt() has no predict(), so the model whose effects change with time and that predicts, the flexible
+    parametric one, comes first (TSD 21, sec. 3.2; Royston and Parmar 2002), unless it does not take the data."""
+    return K == 1 and goal == "prediction" and "cox" in relax and bool(relax["cox"]["num"]) and all(CAPS["single"]["parsurv"].get(k, True) for k in features)
+
+
+def _bent_family(b):
+    """The baseline of parsurv() with covariates on a shape parameter: families without one, and no family chosen, take the spline."""
+    return "rp3" if b in (None, "exponential", "pwexp") else b
+
+
+def _bent_par(b):
+    return "gamma1" if b.startswith("rp") else "shape" if b in ("weibull", "gompertz") else "scale"
+
+
 def _stratified(formula, groups):
     """The formula with the covariates `groups` as strata()."""
     def walk(e):
@@ -332,6 +347,7 @@ def _relax_text(model, relax, failed, goal, tt_ok):
 
 def _models(K, goal, estimand, p, plateau, features, failed, relax):
     caps, rows, binom = CAPS["single" if K == 1 else "competing"], [], _binom_first(K, goal, features, relax)
+    flex = _flex_first(K, goal, features, relax)
     for model, roles, why, source, check_, type_ in ROWS["single" if K == 1 else "competing"]:
         role = ROLES[roles[GOALS.index(goal)]]
         if K == 1 and model == "cox" and goal == "extrapolation":
@@ -353,6 +369,8 @@ def _models(K, goal, estimand, p, plateau, features, failed, relax):
                     "incidence]")
         if binom and model == "fg":
             role = "alternative"
+        if flex and model in ("parsurv", "cox"):
+            role = "recommended" if model == "parsurv" else "alternative"
         if model == "fg_path" and p == 0:
             role = "not for this question"
         if role != "not for this question":
@@ -372,19 +390,20 @@ def _models(K, goal, estimand, p, plateau, features, failed, relax):
 def _calls(formula, group, K, cause, horizon, family, direct, extrapolate, relax, tt, offset=False):
     """The call to run for each model, with the formula, the cause and the horizon of the user; <...> marks a value only the user knows."""
     f, g, h, cs = f'"{formula}"', f'"{group}"', _num(horizon), f", cause={cause}" if K > 1 else ""
-    b = family or "weibull"
-    base = f'baseline="rp", df={b[2:]}' if b.startswith("rp") else f'baseline="{b}"'
+    spec = lambda b: f'baseline="rp", df={b[2:]}' if b.startswith("rp") else f'baseline="{b}"'
+    base = spec(family or "weibull")
     loose = lambda m: f'"{_stratified(formula, relax[m]["fac"] if m in relax else [])}"'
     bent = relax["cox"]["num"] if "cox" in relax else []
     c = f"cox({loose('cox')}, data)" if not (tt and bent) else f"cox({loose('cox')[:-1]}{''.join(f' + tt({v})' for v in bent)}\", data, tt=np.log)"
-    base += f', anc={{"shape": "~ {" + ".join(bent)}"}}' if bent else ""
+    curve = _bent_family(family)
+    bent_base = f'{spec(curve)}, anc={{"{_bent_par(curve)}": "~ {" + ".join(bent)}"}}' if bent else base
     parts = _event_parts(parse_formula(formula)) or {}
     column = lambda v, name: f'data["{v.name}"]' if isinstance(v, Sym) else f"<{name}>"
     best = "" if direct is None else f', baseline="{direct[0]}", link="{direct[1]}"' + ("" if direct[2] == "joint" else f', estimation="{direct[2]}", cond="{direct[3]}"')
     own = None if offset or "fg" not in relax else relax["fg"]["exposure"]
     binom = f"cifreg_binom({f}, data, time={h}{cs})" if own is None else f'cifreg_binom("{without(formula, own)}", data, time={h}, exposure="{own}")'
     return {"km": f"km({g}, data)", "hazard_np": f"hazard_np({g}, data)", "aj": f"aj({g}, data)", "cox": c, "csc": f"csc({loose('csc')}, data{', ' + base if extrapolate else ''})",
-            "fg": f"fg({loose('fg')}, data{cs})", "parsurv": f"parsurv({f}, data, {base})", "cure": f"cure({f}, data)", "turnbull": f"turnbull({g}, data, rng=1)",
+            "fg": f"fg({loose('fg')}, data{cs})", "parsurv": f"parsurv({f}, data, {bent_base})", "cure": f"cure({f}, data)", "turnbull": f"turnbull({g}, data, rng=1)",
             "rmst": f"rmst({column(parts.get('time'), 'times')}, {column(parts.get('status'), 'status')}, tau={h})", "rmtl": f"rmtl({g}, data, tau={h}{cs})",
             "pseudo_glm": f'pseudo_glm({f}, data, times={h}{cs}, type="{"cuminc" if K > 1 else "survival"}")', "cifreg_binom": binom,
             "directcif": f"directcif({f}, data{cs}{best})", "landmark": f'landmark({f if K > 1 else g}, data, landmarks=<landmark times>, horizon={h}, model="{"fg" if K > 1 else "aj"}"{cs})',
@@ -392,7 +411,7 @@ def _calls(formula, group, K, cause, horizon, family, direct, extrapolate, relax
             "causal_forest": f"causal_forest({f}, data, treatment=<treatment column>, horizon={h}, rng=1)"}
 
 
-def _route(K, goal, estimand, extrap, interval, plateau, p, alpha, families):
+def _route(K, goal, estimand, extrap, interval, plateau, p, alpha, families, flex_first=False):
     """The route by the rules G0 to G7: one row for each route with the verdict, the rule and the reason. p: the smallest adjusted p-value of the checks."""
     rows, flexible = [], None
     add = lambda route, verdict, rule, because: rows.append(dict(route=route, verdict=verdict, rule=rule, because=because))
@@ -422,6 +441,11 @@ def _route(K, goal, estimand, extrap, interval, plateau, p, alpha, families):
     elif goal == "description":
         add("non-parametric", "recommended", "G0", "observed curves and smoothed hazards with no model assumed (TSD 14 sec. 3.2; TSD 21 sec. 7 I)")
         add("parametric", "alternative", "G4", "smooth curves and a hazard function: compare the families (family step)")
+    elif failed and flex_first:
+        add("flexible parametric, with effects that change over time", "recommended", "G3", f"proportional hazards are not supported ({said}) and the risk of new subjects is asked: a spline "
+            "model whose covariate effects change with time gives it (TSD 21 sec. 3.2); cox() with tt() has no predict()")
+        add("semiparametric, with the proportionality relaxed", "alternative", "G3", "stratify, or use a measure at the horizon that needs no proportionality (pseudo_glm); a Cox model with "
+            "constant effects can still predict well: compare it (compare=True)")
     elif failed:
         add("semiparametric, with the proportionality relaxed", "recommended", "G3", f"proportional hazards are not supported ({said}): stratify, add a time-varying effect, or use a measure that "
             f"needs no proportionality ({'rmst, pseudo_glm' if K == 1 else 'cifreg_binom, rmtl, pseudo_glm'})")
@@ -456,7 +480,7 @@ def _advice(K, estimand, goal, extrap):
     return out
 
 
-def _comparison(formula, data, K, estimand, families, exposure=None, **kw):
+def _comparison(formula, data, K, estimand, families, exposure=None, bent=None, **kw):
     """The semiparametric model against the best standard family and the best Royston-Parmar fit, or fg() against directcif(); exposure: also cifreg_binom() of it at the times."""
     if K > 1 and estimand != "rate":
         models = [sx_model("fg", name="semiparametric (fg)"), sx_model("directcif", name="parametric (directcif)")]
@@ -471,6 +495,10 @@ def _comparison(formula, data, K, estimand, families, exposure=None, **kw):
                 b = families["family"][i[int(np.argmin(families["aic"][i]))]]
                 spec = {"baseline": "rp", "df": int(b[2:])} if spline else {"baseline": b}
                 models.append(sx_model(names[0], name=f"{word} ({names[1]}{b})", **spec))
+        if bent is not None:                                      # the recommended model: the call of the table
+            b, numbers = bent
+            spec = {"baseline": "rp", "df": int(b[2:])} if b.startswith("rp") else {"baseline": b}
+            models.append(sx_model("parsurv", name=f"effects changing with time ({b})", **spec, anc={_bent_par(b): "~ " + " + ".join(numbers)}))
     with warnings.catch_warnings(record=True) as said:
         warnings.simplefilter("always")
         try:
@@ -993,7 +1021,9 @@ def model_guide(formula, data, goal=None, estimand=None, cause=1, times=None, ho
     regression models when the formula has no covariates. For interval-censored times :func:`parsurv` is the regression model and :func:`turnbull` gives curves by group.
 
     Where proportional hazards are not supported for a covariate, the calls to run take it into account: :func:`cox` with ``tt(x)`` and the logarithm of time for a numeric covariate
-    (goal "effect"), ``strata()`` for a categorical one, and :func:`parsurv` with the covariate in the shape of the hazard (``anc=``). Interactions and transformed covariates are left as they
+    (goal "effect"), ``strata()`` for a categorical one, and :func:`parsurv` with the covariate in the shape of the hazard (``anc=``; a Royston-Parmar spline unless a family was chosen). With one
+    event type and the goal "prediction" that spline model is the recommended one, because a Cox model with ``tt()`` has no ``predict()``; the Cox model with constant effects becomes an
+    alternative. Interactions and transformed covariates are left as they
     are, and the text says what can be done.
 
     Family step (goal "extrapolation" or "description", or a horizon beyond the follow-up): the exponential, Weibull, Gompertz, log-normal, log-logistic and generalized gamma families and
@@ -1149,7 +1179,8 @@ def model_guide(formula, data, goal=None, estimand=None, cause=1, times=None, ho
     comparison = ranking = None
     if compare:
         comparison, more = _comparison(formula, data, K, estimand, step()[0] if table is None and not (K > 1 and estimand != "rate") else table,
-                                       relax["fg"]["exposure"] if _binom_first(K, aim, features, relax) and "offset" not in features else None, times=at, cause=cause, folds=folds, rng=seed)
+                                       relax["fg"]["exposure"] if _binom_first(K, aim, features, relax) and "offset" not in features else None,
+                                       (_bent_family(best), relax["cox"]["num"]) if _flex_first(K, aim, features, relax) else None, times=at, cause=cause, folds=folds, rng=seed)
         notes += more
     if scan:
         try:
@@ -1167,6 +1198,6 @@ def model_guide(formula, data, goal=None, estimand=None, cause=1, times=None, ho
                     seed_from=None if seed is None else "generator" if isinstance(rng, np.random.Generator) else "user")
     return SurvXModelGuide(settings=record, _record=record, model_call=call_text(model_guide, typed), call_formula=formula, call_data={str(k): data[k] for k in column_names(data) if str(k) in names}, goal=goal, estimand=estimand,
                            cause=cause, K=K, n=n, alpha=alpha, profile=Table({"item": np.array(list(profile), dtype=object), "value": np.array(list(profile.values()), dtype=float)}),
-                           route=_route(K, goal, estimand, extrap, interval, plateau, smallest, alpha, table), models=_table(rows, tuple(rows[0])), families=table, nested=nested, checks=checks,
+                           route=_route(K, goal, estimand, extrap, interval, plateau, smallest, alpha, table, _flex_first(K, aim, features, relax)), models=_table(rows, tuple(rows[0])), families=table, nested=nested, checks=checks,
                            scan=ranking, comparison=comparison, direct=direct, fits=fits, horizon=horizon, times=at, advice=_advice(K, estimand, goal, extrap), notes=notes, seed=seed,
                            rng=None if seed is None else "core")

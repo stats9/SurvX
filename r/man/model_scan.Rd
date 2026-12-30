@@ -197,7 +197,9 @@ Three kinds of evidence are kept apart:
     Cox models have a partial likelihood, Fine-Gray and weighted direct models a weighted
     pseudo-likelihood: no AIC.
   \item \strong{Checks.} Convergence; the test of proportional hazards (\code{\link{ph_test}}) for the
-    Cox models; for joint direct models, subjects whose predicted incidences add up to more than
+    Cox and cause-specific Cox models and of proportional subdistribution hazards for the Fine-Gray models. The other models with
+    covariate effects that are constant over time (parametric, cure, frailty, direct and penalised models) have no such test here, and the table says so.
+    For joint direct models, subjects whose predicted incidences add up to more than
     one; and for every model the largest distance between its average predicted risk and the
     non-parametric estimate (Kaplan-Meier or Aalen-Johansen) on the evaluation grid.
 }
@@ -229,8 +231,10 @@ of rank 1.
     between predicted and observed risk in ten risk groups. Small is good.}
   \item{\code{dAIC}}{difference from the smallest AIC among the comparable models. Differences
     below 2 are small, above 10 large (Burnham and Anderson 2002, Section 2.6).}
-  \item{\code{checks}}{"ok", or the problems found. A model with a problem can still predict well;
-    it should not be used to interpret effects without addressing the problem.}
+  \item{\code{checks}}{"ok" (every check that applies was made and found nothing), or the problems found. A model with a problem can still predict well;
+    it should not be used to interpret effects without addressing the problem. "PH doubtful": the global test of proportional
+    (subdistribution) hazards has p < 0.05. "constant effects not tested": an assumption that was not examined, neither a
+    problem nor a confirmation. "assumptions not checked": a model of another package.}
   \item{Rates or risks}{with competing risks, the cause-specific models describe the rate of the
     event among those still event-free; Fine-Gray and the direct models describe the cumulative
     incidence. They answer different questions, and a covariate can have different effects on

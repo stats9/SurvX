@@ -29,7 +29,7 @@ Guides
 survx.guide() lists 19 notebooks that are part of the package, survx.guide("overview") opens the first one, and survx.guide("overview", folder="...")
 copies it with its data. Every function has its own help: help(survx.fg), or survx.fg? in Jupyter.
 """
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 import sys as _sys
 import types as _types

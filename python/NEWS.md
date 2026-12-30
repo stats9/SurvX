@@ -4,6 +4,21 @@ Project rules: a change of numerical results needs an explicit "numerical change
 The Python package is a complete port of the R package (ADR-009); entries below record what
 changed in the shared core and in the Python formula layer, and what the port must still follow from R.
 
+# survx 1.4.0
+
+* `model_scan()`: the column `checks` tests proportional subdistribution hazards of the Fine-Gray models too (`ph_test()`), and says "constant effects not tested" for the models whose assumption of effects that are constant over time is not
+  tested here (parametric, cure, frailty, direct and penalised models). Such models had "ok" before, which could be read as a passed test.
+* `model_guide()`:
+  * Correction: for covariates without proportional hazards the proposed call `parsurv(..., anc={"shape": ...})` stopped with an error for every baseline except Weibull and Gompertz. The parameter now fits the baseline (`shape`, `scale` or
+    `gamma1`), and without a chosen family the call is a Royston-Parmar spline.
+  * With one event type, `goal="prediction"` and numeric covariates without proportional hazards, `parsurv()` with effects that change over time is recommended and `cox()` is the alternative, because a Cox model with `tt()` has no
+    `predict()`. `compare=True` includes this model.
+* A model that did not converge gives a warning when something is computed from it: `predict()`, `plot()`, `simulate()`, `adjusted_risk()`, `assess()`, `cif_data()`, `cif_plot()`, `cif_coherent()`, `cindex()`, `decision_curve()`,
+  `hazard_plot()`, `predictive_bound()`, `roc_curve()`, `term_value()` and `tt_effect()`. The warning comes once for each call and names the model in a list.
+* `predictive_bound()`: a warning says what the level rests on when `fit` is also the outcome model (`method="aipcw"` or `"cor"` without `incidence`), because the function cannot see in which population `fit` was developed.
+  `incidence=fit` states that it is the population of the calibration data: same result, no warning.
+* No numerical result changed.
+
 # survx 1.3.0
 
 * Less computing time for large data; the results are equal to those of the former version up to rounding (relative differences below 1e-11). Times before and now on one computer, measured with the R package, which has the same core:

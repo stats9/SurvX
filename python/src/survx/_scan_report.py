@@ -120,7 +120,8 @@ def _reading(x, tab):
     fitted = tab["fitted"].astype(bool)
     doubtful = [k for k in np.flatnonzero(fitted) if "PH doubtful" in tab["checks"][k]]
     if doubtful:
-        out.append(f'Proportional hazards are doubtful for {names(doubtful)}: time_effects(x.fits["{tab["model"][doubtful[0]]}"]) shows how the effects change over time.')
+        one = [tab["model"][k] for k in doubtful if not isinstance(x.fits[tab["model"][k]], (list, tuple))]        # not the coherent combination of several models
+        out.append(f"Proportional hazards are doubtful for {names(doubtful)}" + (f': time_effects(x.fits["{one[0]}"]) shows how the effects change over time.' if one else "."))
     if any("sum of CIFs > 1" in v for v in tab["checks"]):
         out.append("sum of CIFs > 1: for these subjects the model gives incidences of all causes that add up to more than 1, which is impossible; do not use such a fit for their absolute risks "
                    '(directcif(estimation="constrained") keeps the sum at most 1).')
@@ -145,6 +146,9 @@ def _columns(x, tab):
     if np.isfinite(tab["aic"]).any():
         out.append("dAIC: AIC minus the smallest, for models with a full likelihood of the same data (" + ("parametric and cure models" if x.type == "single" else
                    "parametric cause-specific, joint and constrained direct models") + "); the others have no comparable likelihood (-).")
+    if any("constant effects not tested" in v for v in tab["checks"]):
+        out.append("checks: constant effects not tested = the model assumes covariate effects that do not change with time, and no test of this is made here; it is not a finding "
+                   "against the model.")
     return [v for s in out for v in wrap(s, 2, 4)]
 
 

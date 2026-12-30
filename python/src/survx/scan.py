@@ -1,5 +1,7 @@
 """model_scan() (r/R/scan.R): every suitable model of the package fitted to one data set and compared. Orchestration only; the candidates are in
 _scan_candidates.py, the folds and tables in _crossfit.py, the printed report and the HTML file in _scan_report.py."""
+import warnings
+
 import numpy as np
 
 from . import _core, _crossfit, _ew, _scan_report
@@ -13,17 +15,22 @@ from ._plot._figure import LINES, MARKERS, PALETTE, figure
 from ._plot._rows import draw_rows
 from ._references import TOPICS
 from ._render import pval
-from ._result import Result, UndefinedMethodError
+from ._result import Generics, Result, UndefinedMethodError
 from ._risk import fixed_time
 from ._rng import resolve_seed
 from ._scan_candidates import Model, coherent_risk, plateau, risk_of, select
 from ._settings import Record
 from ._validate import scalar, whole
 from .compare import SXModel, no_model
+from .cox import CoxFit
+from .csc import CSCFit
+from .finegray import FineGrayFit
+from .frailty import FrailtyFit
 from .methods import estimates
 from .metrics import calibration
 from .ph_test import ph_test
 from .results import Table
+from .rforest import SurvXForest
 
 FIGURES = ("ranking", "fit", "brier", "calibration")
 FRAMES = ("table", "per_time", "threshold")
@@ -59,18 +66,32 @@ def _measures(time, status, risk, times, cause):
     return out[0], out[1], out[3]
 
 
-def _checks(fit, kind, n):
-    """What is doubtful about a model: convergence, proportional hazards (ph_test()), a frailty variance of 0, incidences that add up to more than one."""
-    out = [] if _crossfit.converged(fit) else ["did not converge"]
-    if kind in ("cox", "csc"):
-        try:
+def _global_p(fit):
+    """The p-values of the global tests of ph_test(); nan where the model cannot be tested."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
             t = ph_test(fit).table
-            p = np.asarray(t["p"], dtype=float)[[v == "GLOBAL" for v in t["term"]]]
-        except SurvXError:
-            p = np.empty(0)
+        return np.asarray(t["p"], dtype=float)[[v == "GLOBAL" for v in t["term"]]]
+    except SurvXError:
+        return np.array([np.nan])
+
+
+def _checks(fit, kind, n, covariates=True):
+    """What is doubtful about a model: convergence, a frailty variance of 0, incidences that add up to more than one, and effects constant over time: tested where
+    ph_test() has a test (Cox and Fine-Gray models), otherwise said to be untested; a forest and the models of the risk at chosen times do not assume them."""
+    out = [] if _crossfit.converged(fit) else ["did not converge"]
+    parts = list(fit) if isinstance(fit, (list, tuple)) else [fit]
+    of = lambda cls: all(isinstance(m, cls) for m in parts)
+    if not of(Generics):
+        out.append("assumptions not checked")
+    elif covariates and not of(SurvXForest) and not fixed_time(fit):
+        p = np.concatenate([_global_p(m) for m in parts]) if (of(CoxFit) or of(CSCFit) or of(FineGrayFit)) and not of(FrailtyFit) else np.empty(0)
         if (p < 0.05).any():
             v = pval(np.nanmin(p))[0]
             out.append(f"PH doubtful (global p {'< ' + v[1:] if v[0] == '<' else '= ' + v})")
+        if not len(p) or np.isnan(p).any():
+            out.append("constant effects not tested")
     if kind in ("cox_frailty", "parsurv_frailty") and getattr(fit, "boundary", False):
         out.append("frailty variance estimated at 0 (no clustering effect)")
     if kind == "direct_joint" and fit.diagnostics.n_exceed_range > 0:
@@ -351,7 +372,11 @@ def model_scan(formula, data, cause=1, goal="prediction", times=None, horizon=No
     the integrated Brier score.
 
     AIC is given for the models with a full likelihood of the same data only. Cox models have a partial, Fine-Gray and weighted direct models a weighted
-    pseudo-likelihood. ``checks`` names what is doubtful: convergence, proportional hazards (:func:`ph_test`), incidences that add up to more than one.
+    pseudo-likelihood. ``checks`` names what is doubtful: convergence, proportional hazards of the Cox and cause-specific Cox models and
+    proportional subdistribution hazards of the Fine-Gray models (:func:`ph_test`: "PH doubtful" when the global test has p < 0.05), incidences that add up to more
+    than one. The other models with covariate effects that are constant over time (parametric, cure, frailty, direct and penalised models) have no such test here:
+    "constant effects not tested" is neither a problem nor a confirmation. "assumptions not checked": a model of another package. "ok": every check that applies was
+    made and found nothing.
 
     A model that fails is listed under "Not fitted". Every model is fitted folds + 1 times: use ``depth="quick"`` first.
 
@@ -500,7 +525,7 @@ def model_scan(formula, data, cause=1, goal="prediction", times=None, horizon=No
                      "converged": column(_crossfit.converged(r.fit) if r.fitted else None for r in res), "loglik": ll, "npar": npar, "ibs_cv": scores["ibs_cv"], "ipa_cv": scores["ipa_cv"],
                      "auc_cv": scores["auc_cv"], "calib_cv": scores["calib_cv"], "np_distance": scores["np_distance"],
                      "folds_failed": column((r.failed if r.fitted else np.nan for r in res), float),
-                     "checks": column(_checks(r.fit, m.kind, n) if r.fitted else r.why for m, r in zip(cand, res)), "iauc_cv": scores["iauc_cv"], "ici_cv": scores["ici_cv"], "aic": aic,
+                     "checks": column(_checks(r.fit, m.kind, n, f.X.shape[1] > 0) if r.fitted else r.why for m, r in zip(cand, res)), "iauc_cv": scores["iauc_cv"], "ici_cv": scores["ici_cv"], "aic": aic,
                      "delta_aic": delta}, folds, fold_ibs)
     record = Record("model_scan", {"formula": given, "cause": cause, "goal": goal, "times": ts, "horizon": end, "folds": folds, "rng": None, "depth": depth,
                                    "models": None if models is None else [m.name for m in cand if m.family == "user"], "verbose": verbose, "families": families, "measures": chosen,

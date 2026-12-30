@@ -49,6 +49,50 @@
   list(kinds = out, names = names(fml))
 }
 
+# the arguments of a function that hold fitted models: a model that did not converge is told once per call of the user. The functions
+# with character() report the convergence of their own fits in the result. predict() is checked in .sx_predict_args().
+.sx_fit_args <- list(adjusted_risk = "fit", assess = c("x", "fit"), cif_coherent = "...", cif_data = "x", cif_plot = "x", cindex = "object", decision_curve = "risks", hazard_plot = "x",
+                     predictive_bound = c("fit", "survival", "censoring", "incidence"), roc_curve = c("x", "fit"), term_value = "fit", tt_effect = "fit",
+                     compare_models = character(), model_guide = character(), model_scan = character(), sim_study = character())
+.sx_is_fit <- function(v) S7::S7_inherits(v) && !is.function(v)
+.sx_fit_converged <- function(v) {
+  if (S7::S7_inherits(v, SurvXFGPath)) return(TRUE)          # a path is chosen from among its converged fits
+  if (S7::S7_inherits(v, LandmarkFit)) return(all(vapply(v@fits, .sx_fit_converged, NA)))
+  if (!S7::prop_exists(v, "converged") && !S7::S7_inherits(v, CSCFit) && !S7::S7_inherits(v, ParCSCFit)) return(TRUE)
+  tryCatch(.scan_converged(v), error = function(e) TRUE)
+}
+# fits: a list of values, each a model, a list of models or anything else; env: the frame of the function called. Inside another function
+# of the package that has looked at its models (the mark) nothing is said, so that a bootstrap or a figure does not repeat the warning.
+.sx_warn_converged <- function(fits, env) {
+  assign(".sx_fits_seen", TRUE, envir = env)
+  bad <- character()
+  for (a in names(fits)) {
+    v <- fits[[a]]
+    many <- is.list(v) && !is.object(v)
+    v <- if (many) v else list(v)
+    out <- which(vapply(v, function(m) .sx_is_fit(m) && !.sx_fit_converged(m), NA))
+    if (!length(out)) next
+    nm <- names(v)[out]
+    if (length(nm)) nm <- ifelse(nzchar(nm), paste0("'", nm, "'"), out)
+    bad <- c(bad, if (!many) (if (a %in% c("survival", "censoring", "incidence")) paste("the model given as", a) else "the model")
+                  else paste(if (length(out) > 1L) "models" else "model", paste(if (length(nm)) nm else out, collapse = ", ")))
+  }
+  if (!length(bad)) return(invisible(FALSE))
+  ns <- topenv()
+  outer <- NULL
+  for (i in seq_len(sys.nframe() - 1L)) {
+    fr <- sys.frame(i)
+    if (identical(fr, env)) break
+    if (!identical(environment(sys.function(i)), ns)) next
+    if (exists(".sx_fits_seen", envir = fr, inherits = FALSE)) return(invisible(FALSE))
+    if (is.null(outer)) outer <- fr
+  }
+  if (!is.null(outer)) assign(".sx_fits_seen", TRUE, envir = outer)
+  warning(paste(bad, collapse = " and "), " did not converge: the estimates are not a solution, so neither they nor the results computed from them should be used; ",
+          "print() of the model gives the reason", call. = FALSE)
+  invisible(TRUE)
+}
+
 .sx_check_args <- function() {
   fun <- sys.function(sys.parent())
   fname <- tryCatch(as.character(sys.call(sys.parent())[[1L]]), error = function(e) "")
@@ -56,7 +100,7 @@
   # do.call(directcif, ...) and a copy of the function under another name: the name is found from the function itself
   ns <- topenv()
   if (!nzchar(fname) || !identical(ns[[fname]], fun))
-    for (a in unique(unlist(.sx_domain_funs))) if (identical(ns[[a]], fun)) { fname <- a; break }
+    for (a in unique(c(unlist(.sx_domain_funs), names(.sx_fit_args)))) if (identical(ns[[a]], fun)) { fname <- a; break }
   env <- parent.frame()
   info <- if (nzchar(fname)) .sx_ca_cache[[fname]]
   if (is.null(info) || !identical(info$fun, fun)) { info <- .sx_ca_kinds(fun, fname); info$fun <- fun; if (nzchar(fname)) assign(fname, info, envir = .sx_ca_cache) }
@@ -102,6 +146,12 @@
         stop("data must be a data frame", call. = FALSE)
       if ((is.data.frame(v) || is.matrix(v)) && !nrow(v)) stop("data has no rows", call. = FALSE)
     }
+  }
+  fits <- .sx_fit_args[[fname]]
+  if (!is.null(fits) && identical(ns[[fname]], fun)) {
+    fits <- if (identical(fits, "...")) list(... = eval(quote(list(...)), env))
+            else sapply(Filter(function(a) !eval(call("missing", as.name(a)), env), fits), get, envir = env, inherits = FALSE, simplify = FALSE)
+    .sx_warn_converged(fits, env)
   }
   invisible(TRUE)
 }

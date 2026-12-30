@@ -558,6 +558,7 @@ S7::method(plot, FrailtyFit) <- function(x, which = c("frailty", "survival"), ne
                                          interval = TRUE, reference = TRUE, legend = TRUE,
                                          title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, ...) {
   .sx_check_args()
+  .sx_warn_converged(list(x = x), environment())
   .sx_method_cause(list(...), x, "plot()")
   which <- match.arg(which)
   if (which == "frailty" && !is.null(newdata)) stop("newdata is used only with which = \"survival\"", call. = FALSE)

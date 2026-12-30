@@ -124,7 +124,8 @@ p-value of every covariate and the one adjusted by the method of Holm (1979) ove
 adjusted p-value, so that many covariates do not make the verdict doubtful by chance alone. Where proportionality is not
 supported for a covariate, the calls to run take it into account: \code{cox()} with \code{tt(x)} and the logarithm of time for a numeric
 covariate (\code{goal = "effect"}), \code{strata()} for a categorical one, and \code{\link{parsurv}} with the covariate in the shape of the
-hazard (\code{anc = }). Interactions and transformed covariates are left as they are, and the text says what can be done.
+hazard (\code{anc = }; a Royston-Parmar spline unless a family was chosen). With one event type and \code{goal = "prediction"} that spline model is the
+recommended one, because a Cox model with \code{tt()} has no \code{predict()}; the Cox model with constant effects becomes an alternative. Interactions and transformed covariates are left as they are, and the text says what can be done.
 
 \strong{What the guide does not do.} The fit to the observed data (internal validity) says nothing about the plausibility of the
 extrapolated part; with much censoring that plausibility, judged from external data, expert opinion and background mortality,

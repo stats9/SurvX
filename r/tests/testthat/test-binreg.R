@@ -110,7 +110,7 @@ test_that("the forest plot names the levels, keeps long names on the page and dr
   d$sep <- as.numeric(d$status == 1 & d$time <= 3)
   s <- cifreg_binom(Event(time, status) ~ sep, d, time = 3)
   expect_false(s@converged)
-  expect_silent(plot(s))
+  expect_warning(plot(s), "did not converge")
   expect_error(plot(cifreg_binom(Event(time, status) ~ 1, d, time = 3)), "no covariate effect")
 })
 

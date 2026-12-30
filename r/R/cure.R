@@ -512,6 +512,7 @@ S7::method(plot, CureFit) <- function(x, times = NULL, col = "#0072B2", lwd = 2,
                                       title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto,
                                       main = NULL, cex = 0.85, ...) {
   .sx_check_args()
+  .sx_warn_converged(list(x = x), environment())
   .sx_method_cause(list(...), x, "plot()")
   if (is.null(title) || inherits(title, "sx_auto")) { if (!is.null(main)) title <- main }       # `main` is the earlier name of `title`
   tg <- .cure_plot_grid(x, times, list(...))

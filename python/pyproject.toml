@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "survx"
-version = "1.3.0"
+version = "1.4.0"
 description = "Survival and competing-risks analysis: estimation, regression, absolute risks, validation of predictions, trial design and simulation"
 keywords = ["survival analysis", "competing risks", "cumulative incidence", "Fine-Gray", "Cox model", "risk prediction", "calibration", "biostatistics"]
 readme = "README.md"

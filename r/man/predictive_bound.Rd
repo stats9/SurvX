@@ -62,7 +62,8 @@ R's generator after \code{set.seed(seed)}, \code{"core"} the generator of the co
 
 \item{incidence}{\code{NULL} (default: \code{fit}) or a second model of the cumulative incidence, of the classes allowed for \code{fit}, fitted to other subjects of
 the population of the calibration data. It is needed when \code{fit} was developed in another population: \code{fit} then only defines the
-bounds, and \code{incidence} is the outcome model of \code{"aipcw"} and \code{"cor"}. Not used by \code{"ipcw"}; refused with a formula.}
+bounds, and \code{incidence} is the outcome model of \code{"aipcw"} and \code{"cor"}; without it a warning says what the level rests on.
+\code{incidence = fit} states that \code{fit} belongs to the population of the calibration data: the result is that of \code{NULL}, without the warning. Not used by \code{"ipcw"}; refused with a formula.}
 }
 \value{
 an object of class \code{SurvXPredictiveBound}: \code{predict(object, newdata)} gives the bounds, \code{summary()} the
@@ -134,6 +135,8 @@ does not matter; curves that disagree show that the censoring or survival model 
   \item{"... give the all-cause survival function as survival ="}{a model of one cause (\code{fg}) and data with other causes.}
   \item{"... add up to more than 1"}{the model gives impossible incidences for some subjects; give \code{survival =}.}
   \item{"data holds the subjects that the model was fitted to"}{a warning: the bounds have no guarantee; calibrate on other subjects.}
+  \item{"the model given as fit is also the outcome model ..."}{a warning of \code{"aipcw"} and \code{"cor"} without \code{incidence}. The function cannot
+    see where \code{fit} was developed. In another population: give a local model as \code{incidence}; in the same population: \code{incidence = fit}.}
   \item{"the model has delayed entry, case weights, ..."}{the theory is for independent subjects followed from time 0.}
   \item{"the model given as incidence ..."}{the second model does not hold the cause of interest, gives missing predictions for \code{data}, or (a warning) was fitted to the
     calibration data.}
@@ -188,7 +191,8 @@ gen <- function(n) {
 }
 train <- gen(800); calib <- gen(800)
 fit <- csc(Event(time, status) ~ x, data = train)
-pb <- predictive_bound(fit, calib, alpha = 0.1, horizon = 6)
+# incidence = fit: the model is from the population of calib
+pb <- predictive_bound(fit, calib, alpha = 0.1, horizon = 6, incidence = fit)
 pb
 ## the same from one data set: the function splits it
 predictive_bound(Event(time, status) ~ x, rbind(train, calib), split = 0.5, seed = 1, horizon = 6)

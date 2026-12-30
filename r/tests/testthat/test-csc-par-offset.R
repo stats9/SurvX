@@ -138,7 +138,7 @@ test_that("parametric csc() with strata predicts per stratum and works with the 
   expect_equal(length(unique(cp$profile)), 3L)                                          # one typical profile per stratum
   cm <- cif_data(f, type = "marginal", times = c(1, 2), conf.int = FALSE)
   expect_equal(cm$cif[cm$cause == 2], unname(colMeans(predict(f, d, times = c(1, 2), cause = 2))), tolerance = 1e-12)
-  expect_no_warning(cif_data(f, newdata = d[1:2, ], times = c(1, 2)))
+  expect_warning(cif_data(f, newdata = d[1:2, ], times = c(1, 2)), "did not converge")   # the spline baseline of cause 1
   expect_no_error(cif_data(f, type = "unadjusted", times = c(1, 2)))
   expect_length(residuals(f), 2L)
   expect_no_error(with_null_device(hazard_plot(f)))

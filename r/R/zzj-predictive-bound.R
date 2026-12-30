@@ -150,7 +150,8 @@ SurvXPredictiveBound <- S7::new_class("SurvXPredictiveBound", package = "SurvX",
 #'   R's generator after \code{set.seed(seed)}, \code{"core"} the generator of the core (needs a whole-number seed).
 #' @param incidence \code{NULL} (default: \code{fit}) or a second model of the cumulative incidence, of the classes allowed for \code{fit}, fitted to other subjects of
 #'   the population of the calibration data. It is needed when \code{fit} was developed in another population: \code{fit} then only defines the
-#'   bounds, and \code{incidence} is the outcome model of \code{"aipcw"} and \code{"cor"}. Not used by \code{"ipcw"}; refused with a formula.
+#'   bounds, and \code{incidence} is the outcome model of \code{"aipcw"} and \code{"cor"}; without it a warning says what the level rests on.
+#'   \code{incidence = fit} states that \code{fit} belongs to the population of the calibration data: the result is that of \code{NULL}, without the warning. Not used by \code{"ipcw"}; refused with a formula.
 #' @param beta increasing levels in \eqn{[0, 1]}{[0, 1]} searched, starting at 0.
 #' @details
 #' Bounds are nested, \eqn{L_\beta(x) = \inf\{t \le \tau : F_1(t \mid x) \ge \beta\}}{L_beta(x) = inf{t <= tau : F1(t | x) >= beta}}
@@ -197,6 +198,8 @@ SurvXPredictiveBound <- S7::new_class("SurvXPredictiveBound", package = "SurvX",
 #'   \item{"... give the all-cause survival function as survival ="}{a model of one cause (\code{fg}) and data with other causes.}
 #'   \item{"... add up to more than 1"}{the model gives impossible incidences for some subjects; give \code{survival =}.}
 #'   \item{"data holds the subjects that the model was fitted to"}{a warning: the bounds have no guarantee; calibrate on other subjects.}
+#'   \item{"the model given as fit is also the outcome model ..."}{a warning of \code{"aipcw"} and \code{"cor"} without \code{incidence}. The function cannot
+#'     see where \code{fit} was developed. In another population: give a local model as \code{incidence}; in the same population: \code{incidence = fit}.}
 #'   \item{"the model has delayed entry, case weights, ..."}{the theory is for independent subjects followed from time 0.}
 #'   \item{"the model given as incidence ..."}{the second model does not hold the cause of interest, gives missing predictions for \code{data}, or (a warning) was fitted to the
 #'     calibration data.}
@@ -246,7 +249,8 @@ SurvXPredictiveBound <- S7::new_class("SurvXPredictiveBound", package = "SurvX",
 #' }
 #' train <- gen(800); calib <- gen(800)
 #' fit <- csc(Event(time, status) ~ x, data = train)
-#' pb <- predictive_bound(fit, calib, alpha = 0.1, horizon = 6)
+#' # incidence = fit: the model is from the population of calib
+#' pb <- predictive_bound(fit, calib, alpha = 0.1, horizon = 6, incidence = fit)
 #' pb
 #' ## the same from one data set: the function splits it
 #' predictive_bound(Event(time, status) ~ x, rbind(train, calib), split = 0.5, seed = 1, horizon = 6)
@@ -285,7 +289,12 @@ predictive_bound <- function(fit, data, time = NULL, status = NULL, cause = NULL
     return(out)
   }
   if (!is.null(split)) stop("split = is used with a formula; a fitted model was already fitted to the training data: give the calibration data as data", call. = FALSE)
-  .pb_run(fit, data, time, status, cause, alpha, horizon, method, survival, censoring, beta, cl, incidence)
+  out <- .pb_run(fit, data, time, status, cause, alpha, horizon, method, survival, censoring, beta, cl, incidence)
+  if (is.null(incidence) && method != "ipcw")
+    warning("the model given as fit is also the outcome model of method = \"", method, "\". If it was developed in another population, the level rests on ",
+            if (method == "aipcw") "the censoring model alone" else "a model that may be wrong there",
+            ": give a model fitted to other subjects of the population of data as incidence. If it was fitted in that population, incidence = fit states it (same result, no warning)", call. = FALSE)
+  out
 }
 
 # splitting of the data (folds of the core, balanced by status) and the models fitted to the training part

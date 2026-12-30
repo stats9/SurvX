@@ -252,15 +252,19 @@
 
 .scan_folds <- function(status, folds, seed) .sx_folds(status, folds, seed)
 
-.scan_checks <- function(fit, cand, n) {
+.scan_checks <- function(fit, cand, n, covariates = TRUE) {
   msg <- character(0)
   if (!.scan_converged(fit)) msg <- c(msg, "did not converge")
-  if (cand$kind %in% c("cox", "csc")) {
-    pt <- tryCatch(ph_test(fit)@table, error = function(e) NULL)
-    if (!is.null(pt)) {
-      g <- pt[pt$term == "GLOBAL", , drop = FALSE]
-      if (nrow(g) && any(g$p < 0.05)) msg <- c(msg, paste0("PH doubtful (global p ", sub("^(= )<", "< ", paste0("= ", .pval(min(g$p)))), ")"))
-    }
+  # constant effects over time: tested where ph_test() has a test (Cox and Fine-Gray models), otherwise said to be untested; a forest and
+  # the models of the risk at chosen times do not assume them
+  parts <- if (inherits(fit, "sx_scan_coherent")) fit$fits else list(fit)
+  of <- function(cl) all(vapply(parts, S7::S7_inherits, NA, class = cl))
+  if (!inherits(parts[[1L]], "S7_object")) msg <- c(msg, "assumptions not checked")
+  else if (covariates && !of(SurvXForest) && !.sx_fixed_time(fit)) {
+    p <- if ((of(CoxFit) || of(CSCFit) || of(FineGrayFit)) && !of(FrailtyFit))
+      unlist(lapply(parts, function(m) tryCatch({ t <- suppressWarnings(ph_test(m))@table; t$p[t$term == "GLOBAL"] }, error = function(e) NA_real_)))
+    if (any(p < 0.05, na.rm = TRUE)) msg <- c(msg, paste0("PH doubtful (global p ", sub("^(= )<", "< ", paste0("= ", .pval(min(p, na.rm = TRUE)))), ")"))
+    if (!length(p) || anyNA(p)) msg <- c(msg, "constant effects not tested")
   }
   if (cand$kind %in% c("cox_frailty", "parsurv_frailty") && isTRUE(tryCatch(fit@boundary, error = function(e) FALSE)))
     msg <- c(msg, "frailty variance estimated at 0 (no clustering effect)")
@@ -396,7 +400,9 @@
 #'     Cox models have a partial likelihood, Fine-Gray and weighted direct models a weighted
 #'     pseudo-likelihood: no AIC.
 #'   \item \strong{Checks.} Convergence; the test of proportional hazards (\code{\link{ph_test}}) for the
-#'     Cox models; for joint direct models, subjects whose predicted incidences add up to more than
+#'     Cox and cause-specific Cox models and of proportional subdistribution hazards for the Fine-Gray models. The other models with
+#'     covariate effects that are constant over time (parametric, cure, frailty, direct and penalised models) have no such test here, and the table says so.
+#'     For joint direct models, subjects whose predicted incidences add up to more than
 #'     one; and for every model the largest distance between its average predicted risk and the
 #'     non-parametric estimate (Kaplan-Meier or Aalen-Johansen) on the evaluation grid.
 #' }
@@ -426,8 +432,10 @@
 #'     between predicted and observed risk in ten risk groups. Small is good.}
 #'   \item{\code{dAIC}}{difference from the smallest AIC among the comparable models. Differences
 #'     below 2 are small, above 10 large (Burnham and Anderson 2002, Section 2.6).}
-#'   \item{\code{checks}}{"ok", or the problems found. A model with a problem can still predict well;
-#'     it should not be used to interpret effects without addressing the problem.}
+#'   \item{\code{checks}}{"ok" (every check that applies was made and found nothing), or the problems found. A model with a problem can still predict well;
+#'     it should not be used to interpret effects without addressing the problem. "PH doubtful": the global test of proportional
+#'     (subdistribution) hazards has p < 0.05. "constant effects not tested": an assumption that was not examined, neither a
+#'     problem nor a confirmation. "assumptions not checked": a model of another package.}
 #'   \item{Rates or risks}{with competing risks, the cause-specific models describe the rate of the
 #'     event among those still event-free; Fine-Gray and the direct models describe the cumulative
 #'     incidence. They answer different questions, and a covariate can have different effects on
@@ -666,6 +674,7 @@ model_scan <- function(formula, data, cause = 1L, goal = c("prediction", "effect
       M
     })
   }), length(at), folds, fold, verbose, fixed = it)
+  has_x <- ncol(f$X) > 0L
   for (m in seq_len(M)) {
     cd <- cand[[m]]
     if (!res[[m]]$fitted) {
@@ -698,7 +707,7 @@ model_scan <- function(formula, data, cause = 1L, goal = c("prediction", "effect
     npd <- .sx_reduce("maxabs", .sx_ew("sub", .sx_colmeans(rfull[, shown, drop = FALSE]), np_grid[shown]))
     rows[[m]] <- data.frame(model = cd$name, family = cd$family, likelihood = cd$lik, fitted = TRUE, converged = .scan_converged(full),
                             loglik = ll[1L], npar = ll[2L], ibs_cv = ibs, ipa_cv = ipa, auc_cv = aucm, calib_cv = calm,
-                            np_distance = npd, folds_failed = failed, checks = .scan_checks(full, cd, n), stringsAsFactors = FALSE)
+                            np_distance = npd, folds_failed = failed, checks = .scan_checks(full, cd, n, has_x), stringsAsFactors = FALSE)
   }
   tab <- do.call(rbind, rows)
   if (!any(tab$fitted)) stop("model_scan(): no model could be compared. ", paste0("Model '", tab$model, "' ", tab$checks, collapse = ". "), call. = FALSE)
@@ -870,8 +879,11 @@ model_scan <- function(formula, data, cause = 1L, goal = c("prediction", "effect
     out <- c(out, paste0("Among the models near the best, AIC clearly disfavours ", paste(eqa$model[eqa$delta_aic > 10], collapse = "; "),
                          " (dAIC > 10): similar predictions, but a worse description of the data."))
   ph_bad <- tab$model[tab$fitted & grepl("PH doubtful", tab$checks, fixed = TRUE)]
-  if (length(ph_bad))
-    out <- c(out, paste0("Proportional hazards are doubtful for ", paste(ph_bad, collapse = "; "), ": time_effects(x@fits[[\"", ph_bad[1L], "\"]]) shows how the effects change over time."))
+  if (length(ph_bad)) {
+    one <- ph_bad[vapply(ph_bad, function(m) inherits(x@fits[[m]], "S7_object"), NA)]      # not the coherent combination of several models
+    out <- c(out, paste0("Proportional hazards are doubtful for ", paste(ph_bad, collapse = "; "),
+                         if (length(one)) paste0(": time_effects(x@fits[[\"", one[1L], "\"]]) shows how the effects change over time"), "."))
+  }
   if (any(grepl("sum of CIFs > 1", tab$checks, fixed = TRUE)))
     out <- c(out, paste0("sum of CIFs > 1: for these subjects the model gives incidences of all causes that add up to more than 1, which is impossible; ",
                          "do not use such a fit for their absolute risks (directcif(estimation = \"constrained\") keeps the sum at most 1)."))
@@ -892,7 +904,9 @@ model_scan <- function(formula, data, cause = 1L, goal = c("prediction", "effect
     if ("auc" %in% m) "AUC: probability that a subject with the event by t has the higher predicted risk (0.5 = chance), mean over the times; iAUC: averaged over the whole range.",
     if ("calibration" %in% m) "calib, ICI: mean absolute difference between predicted and observed risk, in ten risk groups and by a smooth curve, mean over the times (smaller is better).",
     if (any(is.finite(tab$aic))) paste0("dAIC: AIC minus the smallest, for models with a full likelihood of the same data (",
-      if (x@type == "single") "parametric and cure models" else "parametric cause-specific, joint and constrained direct models", "); the others have no comparable likelihood (-).")))
+      if (x@type == "single") "parametric and cure models" else "parametric cause-specific, joint and constrained direct models", "); the others have no comparable likelihood (-)."),
+    if (any(grepl("constant effects not tested", tab$checks, fixed = TRUE)))
+      "checks: constant effects not tested = the model assumes covariate effects that do not change with time, and no test of this is made here; it is not a finding against the model."))
 }
 
 S7::method(print, ModelScan) <- function(x, ...) { cat(.scan_lines(x, detail = FALSE), sep = "\n"); invisible(x) }

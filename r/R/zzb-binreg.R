@@ -404,6 +404,7 @@ S7::method(residuals, BinRegFit) <- function(object, type = c("dfbeta", "dfbetas
 S7::method(plot, BinRegFit) <- function(x, level = 0.95, col = "#0072B2", lty = 1, lwd = 2, interval = TRUE, reference = TRUE,
                                         title = .sx_auto, subtitle = .sx_auto, xlab = .sx_auto, ylab = .sx_auto, caption = .sx_auto, main = NULL, cex = 0.85, ...) {
   .sx_check_args()
+  .sx_warn_converged(list(x = x), environment())
   .sx_method_cause(list(...), x, "plot()")
   if (is.null(title) || inherits(title, "sx_auto")) { if (!is.null(main)) title <- main }       # `main` is the earlier name of `title`
   e <- estimates(x, level = level)

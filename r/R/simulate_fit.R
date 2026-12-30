@@ -72,12 +72,14 @@
 }
 
 .sx_simulate_single <- function(object, nsim, seed, newdata, censoring, tmax, rng, step) {
+  .sx_warn_converged(list(object = object), environment())
   g <- .sx_simulate_grid(object@time, object@status, tmax, step)
   .sx_simulate_curves(function(nd, times, k) { p <- predict(object, newdata = nd, times = times, type = "survival"); matrix(.sx_ew("sub", rep(1, length(p)), as.double(p)), nrow(p)) },
                       1L, step, g$grid, nsim, seed, newdata, censoring, g$tmax, rng)
 }
 
 .sx_simulate_multi <- function(object, K, nsim, seed, newdata, censoring, tmax, rng, step) {
+  .sx_warn_converged(list(object = object), environment())
   g <- .sx_simulate_grid(object@time, object@status, tmax, step)
   .sx_simulate_curves(function(nd, times, k) as.matrix(predict(object, newdata = nd, times = times, cause = k)),
                       K, step, g$grid, nsim, seed, newdata, censoring, g$tmax, rng)

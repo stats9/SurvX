@@ -243,6 +243,7 @@ S7::method(as.data.frame, LandmarkFit) <- function(x, ...) .landmark_stack(x, fu
 
 S7::method(plot, LandmarkFit) <- function(x, which = NULL, title = .sx_auto, xlab = .sx_auto, ...) {
   .sx_check_args()
+  .sx_warn_converged(list(x = x), environment())
   nms <- names(x@fits)
   if (!is.null(which)) {
     if (!is.numeric(which) || !length(which) || any(!(which %in% x@landmarks)))

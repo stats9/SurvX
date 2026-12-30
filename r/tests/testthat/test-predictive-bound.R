@@ -130,7 +130,7 @@ test_that("a formula with split = fits the models itself, with the same coverage
 test_that("calibration on the training data is named", {
   tr <- .pb_gen(400, 81); fit <- csc(Event(time, status) ~ x, data = tr)
   expect_warning(predictive_bound(fit, tr, horizon = 5), "training data")
-  expect_no_warning(predictive_bound(fit, .pb_gen(400, 82), horizon = 5))
+  expect_no_warning(predictive_bound(fit, .pb_gen(400, 82), horizon = 5, incidence = fit))
 })
 
 test_that("a mean at 0 is not decided by rounding: without censoring the IPCW level is the last with at most n alpha events before the bound", {
@@ -179,4 +179,14 @@ test_that("with a wrong censoring model the local outcome model protects the lev
   expect_lt(abs(one(incidence = loc) - 0.8), 0.03)
   expect_lt(one(incidence = loc, method = "ipcw"), 0.76)
   expect_lt(one(), 0.72)
+})
+
+test_that("a model that is also the outcome model is named, unless the user says that it belongs to the population", {
+  fit <- csc(Event(time, status) ~ x, data = .pb_gen(400, 81)); ca <- .pb_gen(400, 82)
+  silent <- function(e) expect_no_warning(e, message = "also the outcome model")
+  expect_warning(predictive_bound(fit, ca, horizon = 5), "the level rests on the censoring model alone")
+  expect_warning(predictive_bound(fit, ca, horizon = 5, method = "cor"), "a model that may be wrong there")
+  silent(predictive_bound(fit, ca, horizon = 5, method = "ipcw"))
+  silent(predictive_bound(fit, ca, horizon = 5, incidence = fit))
+  silent(predictive_bound(Event(time, status) ~ x, ca, split = 0.5, seed = 1, horizon = 5))
 })

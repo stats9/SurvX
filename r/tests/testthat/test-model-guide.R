@@ -407,7 +407,7 @@ test_that("the calls take non-proportional covariates into account and run", {
   data$time <- 2 * rexp(n)^(ifelse(data$g == "a", 1.4, 0.5) * exp(0.6 * data$x)); data$status <- rbinom(n, 1, 0.85)
   g <- model_guide(Event(time, status) ~ x + z + g, data, goal = "effect"); m <- as.data.frame(g)
   expect_match(m$call[m$model == "cox"], "tt(x)", fixed = TRUE); expect_match(m$call[m$model == "cox"], "strata(g)", fixed = TRUE)
-  expect_match(m$call[m$model == "parsurv"], "anc = list(shape = ~", fixed = TRUE)
+  expect_match(m$call[m$model == "parsurv"], "anc = list(gamma1 = ~", fixed = TRUE)
   for (k in m$call[m$model %in% c("cox", "parsurv")]) expect_no_error(suppressWarnings(eval(str2lang(k))))
   out <- capture.output(print(g)); expect_true(any(grepl("^In short:", out))); expect_true(any(grepl("one hazard ratio does not describe", out)))
   expect_true(all(nchar(out[!grepl("run: |^Tables", out)]) <= 200L))
@@ -418,4 +418,20 @@ test_that("the calls take non-proportional covariates into account and run", {
 test_that("without covariates no regression model is recommended", {
   d <- .mg_data()
   for (a in c("effect", "prediction")) { m <- as.data.frame(model_guide(Event(time, ev) ~ 1, d, goal = a)); expect_equal(m$role[m$model == "cox"], "not for this data"); expect_match(m$why[m$model == "cox"], "at least one covariate") }
+})
+
+test_that("for a prediction without proportional hazards the spline model with effects changing over time comes first, and every parsurv() call runs", {
+  set.seed(4); n <- 500; data <- data.frame(x = rnorm(n), z = rnorm(n))
+  data$time <- 2 * rexp(n)^exp(0.6 * data$x); data$status <- rbinom(n, 1, 0.85)
+  g <- model_guide(Event(time, status) ~ x + z, data, goal = "prediction", compare = TRUE, folds = 2, seed = 1, rng = "core"); m <- as.data.frame(g)
+  expect_equal(m$role[m$model == "parsurv"], "recommended"); expect_equal(m$role[m$model == "cox"], "alternative")
+  expect_match(m$call[m$model == "parsurv"], 'baseline = "rp", df = 3, anc = list(gamma1 = ~ x)', fixed = TRUE)
+  r <- as.data.frame(g, what = "route"); expect_match(r$route[r$verdict == "recommended"][1L], "change over time")
+  expect_true("effects changing with time (rp3)" %in% as.data.frame(g@comparison)$model)
+  expect_equal(dim(predict(eval(str2lang(m$call[m$model == "parsurv"])), data[1:3, ], times = 1)), c(3L, 1L))
+  # each family has its own shape parameter; those without one take the spline
+  for (b in list(NULL, "exponential", "weibull", "gompertz", "lognormal", "loglogistic", "gengamma", "rp2", "rp4")) {
+    k <- SurvX:::.mg_calls("parsurv", Event(time, status) ~ x + z, data, "data", 1L, 1L, 1, b, "rate", relax = list(cox = list(num = "x")))
+    expect_no_error(suppressWarnings(eval(str2lang(k))))
+  }
 })

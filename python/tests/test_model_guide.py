@@ -148,6 +148,7 @@ def test_calls_with_non_proportional_covariates():
     assert "tt(x)" in call["cox"] and "strata(g)" in call["cox"] and "anc=" in call["parsurv"]
     for name in ("cox", "parsurv"):
         eval(call[name], {**vars(survx), "np": np, "data": data})
+    assert 'baseline="rp", df=3, anc={"gamma1": "~ x"}' in call["parsurv"]
     assert "In short:" in str(guide) and "one hazard ratio does not describe" in str(guide)
 
 
@@ -176,3 +177,23 @@ def test_report(tmp_path):
         assert p.count("data:image/png;base64,") == figures and "Figure not drawn" not in p and p.rstrip().endswith("</html>") and "Functions of the package for this question" in p
         assert q.model_call == f"model_guide({formula!r}, data, " + ", ".join(f"{k}={v!r}" for k, v in options.items()) + ")"
     assert "exact or right-censored times" in p
+
+
+def test_prediction_without_proportional_hazards():
+    """The spline model with effects changing over time comes first, and the parsurv() call of every family runs."""
+    from survx.model_guide import _calls
+    r = np.random.default_rng(4)
+    n = 500
+    x = r.normal(size=n)
+    data = {"x": x, "z": r.normal(size=n), "time": 2 * r.exponential(size=n) ** np.exp(0.6 * x), "status": r.binomial(1, 0.85, n)}
+    f = "Event(time, status) ~ x + z"
+    guide = survx.model_guide(f, data, goal="prediction", compare=True, folds=2, rng=1)
+    m = guide.table("models")
+    role, call = dict(zip(m["model"], m["role"])), dict(zip(m["model"], m["call"]))
+    assert role["parsurv"] == "recommended" and role["cox"] == "alternative"
+    assert 'baseline="rp", df=3, anc={"gamma1": "~ x"}' in call["parsurv"]
+    assert "effects changing with time (rp3)" in set(guide.comparison.to_frame()["model"])
+    for b in (None, "exponential", "weibull", "gompertz", "lognormal", "loglogistic", "gengamma", "rp2", "rp4"):
+        text = _calls(f, f, 1, 1, 1.0, b, None, False, {"cox": {"num": ["x"], "fac": []}}, False)["parsurv"]
+        fit = eval(text, {**vars(survx), "data": data})
+        assert np.asarray(fit.predict({"x": [0.0], "z": [0.0]}, times=1)).shape == (1, 1)

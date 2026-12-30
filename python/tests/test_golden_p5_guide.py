@@ -41,7 +41,7 @@ def python_call(text):
     tail = tail.replace("function(t) log(t)", "np.log")
     seed = ", rng=1" if text.split("(")[0] in ("turnbull", "fg_path", "rforest", "causal_forest") else ""
     return f'{head}", data{tail.replace(" = ", "=")[:-1]}{seed})' if "anc = " not in tail else \
-        f'{head}", data' + re.sub(r"list\(shape = (.*?)\)\)$", r'{"shape": "\1"})', tail).replace(" = ", "=")
+        f'{head}", data' + re.sub(r"list\((\w+) = (.*?)\)\)$", r'{"\1": "\2"})', tail).replace(" = ", "=")
 
 
 def words(text):

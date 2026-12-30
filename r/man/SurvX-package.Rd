@@ -68,7 +68,8 @@ effects as a data frame.
   \item Confidence intervals are 95\% Wald intervals unless stated; probabilities use
     transformed scales (log or complementary log-log) so that the limits stay in (0, 1).
   \item The fit of every iterative model is checked: a model that did not converge says so in its
-    print, with the reason.
+    print, with the reason. Every function that computes something from such a model (\code{predict()}, \code{plot()},
+    \code{\link{assess}}, ...) gives a warning, once for each call.
 }
 }
 

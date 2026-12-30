@@ -183,6 +183,8 @@
 # the model cannot give is never answered with the default result. fitted: the cause of the model, "single" (one event type),
 # "all" (every cause in the result) or NULL (the method has its own cause argument, or cause has no meaning).
 .sx_predict_args <- function(dots, what, fitted = NULL, allowed = character()) {
+  env <- parent.frame()
+  if (exists("object", envir = env, inherits = FALSE)) .sx_warn_converged(list(object = env$object), env)
   if (!length(dots)) return(invisible())
   nm <- names(dots)
   if (is.null(nm)) nm <- rep("", length(dots))

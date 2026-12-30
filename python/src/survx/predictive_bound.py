@@ -341,7 +341,8 @@ def predictive_bound(fit, data, time=None, status=None, cause=None, alpha=0.1, *
     incidence : fit, optional
         A second model of the cumulative incidence, fitted to other subjects of the population of the calibration data. It is needed when ``fit`` was developed
         in another population: ``fit`` then only defines the bounds, and ``incidence`` is the outcome model of "aipcw" and "cor" (and gives the training
-        data of "km"). None: ``fit``. Refused with a formula.
+        data of "km"). None: ``fit``, with a warning ("aipcw" and "cor") that says what the level rests on, because the function cannot see where ``fit`` was
+        developed. ``incidence=fit`` states that ``fit`` belongs to the population of the calibration data: the same result, without the warning. Refused with a formula.
 
     Returns
     -------
@@ -381,7 +382,7 @@ def predictive_bound(fit, data, time=None, status=None, cause=None, alpha=0.1, *
     ...     time = np.minimum(np.minimum(a, b), c)
     ...     return {"x": x, "time": time, "status": np.where(time == c, 0, np.where(time == a, 1, 2))}
     >>> fit = survx.csc("Event(time, status) ~ x", sample(800, 1))
-    >>> pb = survx.predictive_bound(fit, sample(800, 2), alpha=0.1, horizon=4)
+    >>> pb = survx.predictive_bound(fit, sample(800, 2), alpha=0.1, horizon=4, incidence=fit)      # fit is from the same population
     >>> L = pb.predict({"x": [-1, 0, 1]})
     >>> bool(L[0] > L[1] > L[2])
     True
@@ -435,6 +436,10 @@ def predictive_bound(fit, data, time=None, status=None, cause=None, alpha=0.1, *
     elif split is not None:
         raise InvalidInputError("split = is used with a formula; a fitted model was already fitted to the training data: give the calibration data as data")
     out = _run(fit, data, time, status, cause, a, tau, method, survival, censoring, levels, incidence)
+    if incidence is None and sizes is None and method != "ipcw":
+        warn(f'the model given as fit is also the outcome model of method = "{method}". If it was developed in another population, the level rests on '
+             f"{'the censoring model alone' if method == 'aipcw' else 'a model that may be wrong there'}: give a model fitted to other subjects of the population of data as incidence. "
+             "If it was fitted in that population, incidence = fit states it (same result, no warning)")
     record = Record("predictive_bound", given, seed=seed, seed_from=source)
     shown = [f"{k}={v!r}" for k, v in given.items() if v is not None and k not in ("fit", "survival", "beta") and not (k == "model" and sizes is None)]
     call = f"predictive_bound({', '.join([repr(given['fit']) if sizes else 'fit', 'data', *shown, *(['rng=rng'] if sizes else [])])})"

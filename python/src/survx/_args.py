@@ -9,10 +9,11 @@ import functools
 import inspect
 import math
 import numbers
+import threading
 
 import numpy as np
 
-from ._errors import InvalidInputError, InvalidTypeError
+from ._errors import InvalidInputError, InvalidTypeError, warn
 from ._rvalues import column_names, is_data
 from ._rng import resolve_seed
 from ._validate import _is_pandas_categorical
@@ -340,6 +341,51 @@ class UnsetFloat(float):
     """The same for a default number that is not whole."""
 
 
+# the arguments of a function that hold fitted models: a model that did not converge is told once per call of the user. The functions with () report
+# the convergence of their own fits in the result (R: .sx_fit_args)
+FIT_ARGS = {"adjusted_risk": ("fit",), "assess": ("x",), "cif_coherent": ("fits",), "cif_data": ("x",), "cif_plot": ("x",), "cindex": ("object",), "decision_curve": ("risks",),
+            "hazard_plot": ("x",), "predictive_bound": ("fit", "survival", "censoring", "incidence"), "roc_curve": ("x",), "term_value": ("fit",), "tt_effect": ("fit",),
+            "plot": ("self",), "predict": ("self",), "simulate": ("self",), "compare_models": (), "model_guide": (), "model_scan": (), "sim_study": ()}
+
+
+class _Calls(threading.local):
+    """The public functions being run: the depth, and whether one of them has looked at its models."""
+    depth, seen = 0, False
+
+
+_calls = _Calls()
+
+
+def _converged(v):
+    if not hasattr(v, "_r_class") or v._r_class == "SurvXFGPath":         # a path is chosen from among its converged fits
+        return True
+    if v._r_class == "LandmarkFit":
+        return all(map(_converged, v.fits.values()))
+    if isinstance(getattr(v, "models", None), dict):                     # one model for each cause
+        return all(bool(getattr(m, "converged", True)) for m in v.models.values())
+    ok = getattr(v, "converged", True)
+    return bool(np.all(ok))
+
+
+def _warn_converged(given, names):
+    """The warning about models that did not converge, unless a function outside this one has given it (R: .sx_warn_converged)."""
+    if _calls.seen:
+        return
+    _calls.seen, bad = True, []
+    for a in names:
+        v = given.get(a)
+        if isinstance(v, (dict, list, tuple)):
+            named = isinstance(v, dict)
+            out = [f"'{k}'" if named else str(k) for k, m in (v.items() if named else enumerate(v, 1)) if not _converged(m)]
+            if out:
+                bad.append(f"model{'s' if len(out) > 1 else ''} {', '.join(out)}")
+        elif v is not None and not _converged(v):
+            bad.append(f"the model given as {a}" if a in ("survival", "censoring", "incidence") else "the model")
+    if bad:
+        warn(f"{' and '.join(bad)} did not converge: the estimates are not a solution, so neither they nor the results computed from them should be used; "
+             "print() of the model gives the reason")
+
+
 def public(r_name=None, **choices):
     """Marks a function that has an R counterpart and checks its arguments on every call (R: .sx_check_args()).
 
@@ -355,6 +401,7 @@ def public(r_name=None, **choices):
         name = r_name or fn.__name__
         kinds = [_Kind(a, p, choices.get(a), name) for a, p in sig.parameters.items() if p.kind not in (inspect.Parameter.VAR_KEYWORD, inspect.Parameter.VAR_POSITIONAL)]
         kinds = [k for k in kinds if k.checked]
+        fits = FIT_ARGS.get(fn.__name__) if fn.__name__ in ("plot", "predict", "simulate") or names[:1] != ("self",) else None
 
         @functools.wraps(fn)
         def call(*args, **kwargs):
@@ -366,7 +413,15 @@ def public(r_name=None, **choices):
             for k in kinds:
                 if k.name in given and given[k.name] is not k.default:
                     given[k.name] = k.check(given[k.name], names, name)
-            return fn(*bound.args, **bound.kwargs) if several else fn(**given)
+            if not _calls.depth:
+                _calls.seen = False
+            _calls.depth += 1
+            try:
+                if fits is not None:
+                    _warn_converged(given, fits)
+                return fn(*bound.args, **bound.kwargs) if several else fn(**given)
+            finally:
+                _calls.depth -= 1
 
         call.__survx_r_name__, call.__survx_choices__ = name, {k: tuple(v) for k, v in choices.items()}
         return call
